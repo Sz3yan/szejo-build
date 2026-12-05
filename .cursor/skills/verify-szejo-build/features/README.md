@@ -29,4 +29,5 @@ Maintained source for verifying user-facing `szejo` behavior. Read this index, t
 - [`.szejo` discovery](./szejo-discovery.md)
 - [Secrets (sops+age)](./secrets.md)
 - [Local stack (`up` / `down` / `status`)](./up.md)
+- [Sandbox](./sandbox.md)
 - [Merge gate `make check`](./make-check.md)

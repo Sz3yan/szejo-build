@@ -8,6 +8,16 @@ from szejo import __version__
 from szejo.compose import ComposeError, down_stack, status_stack, up_stack
 from szejo.daemon import run_daemon
 from szejo.discovery import SzejoDiscoveryError, find_szejo_paths
+from szejo.sandbox import (
+    cmd_attach,
+    cmd_create,
+    cmd_down,
+    cmd_exec,
+    cmd_interrupt,
+    cmd_ls,
+    cmd_pool_fill,
+    cmd_reap,
+)
 from szejo.secrets import (
     SecretsError,
     check_secrets,
@@ -60,8 +70,39 @@ def _cmd_status(_: argparse.Namespace) -> int:
         return 1
 
 
-def _cmd_sandbox(_: argparse.Namespace) -> int:
-    return _stub("sandbox")
+def _cmd_sandbox_create(args: argparse.Namespace) -> int:
+    return cmd_create(args.id)
+
+
+def _cmd_sandbox_exec(args: argparse.Namespace) -> int:
+    command = list(args.command)
+    if command and command[0] == "--":
+        command = command[1:]
+    return cmd_exec(args.id, command)
+
+
+def _cmd_sandbox_attach(args: argparse.Namespace) -> int:
+    return cmd_attach(args.id)
+
+
+def _cmd_sandbox_interrupt(args: argparse.Namespace) -> int:
+    return cmd_interrupt(args.id)
+
+
+def _cmd_sandbox_reap(args: argparse.Namespace) -> int:
+    return cmd_reap(args.idle_minutes)
+
+
+def _cmd_sandbox_down(args: argparse.Namespace) -> int:
+    return cmd_down(args.id)
+
+
+def _cmd_sandbox_ls(_: argparse.Namespace) -> int:
+    return cmd_ls()
+
+
+def _cmd_sandbox_pool_fill(_: argparse.Namespace) -> int:
+    return cmd_pool_fill()
 
 
 def _cmd_doctor(_: argparse.Namespace) -> int:
@@ -166,11 +207,82 @@ def build_parser() -> argparse.ArgumentParser:
     p_status = sub.add_parser("status", help="show local szejo service status")
     p_status.set_defaults(func=_cmd_status)
 
-    p_sandbox = sub.add_parser(
-        "sandbox",
-        help="run a hardened throwaway sandbox (not implemented yet)",
+    p_sandbox = sub.add_parser("sandbox", help="hardened throwaway sandboxes")
+    p_sandbox.set_defaults(func=_need_subcommand(p_sandbox))
+    sandbox_sub = p_sandbox.add_subparsers(dest="sandbox_command")
+
+    p_sandbox_create = sandbox_sub.add_parser(
+        "create",
+        help="create a sandbox (claims a warm pool container when available)",
     )
-    p_sandbox.set_defaults(func=_cmd_sandbox)
+    p_sandbox_create.add_argument(
+        "--id",
+        default=None,
+        help="sandbox id (default: generate, or claim warm)",
+    )
+    p_sandbox_create.set_defaults(func=_cmd_sandbox_create)
+
+    p_sandbox_exec = sandbox_sub.add_parser(
+        "exec",
+        help="run a command in a sandbox (stream stdin/stdout/stderr)",
+    )
+    p_sandbox_exec.add_argument("id", help="sandbox id")
+    p_sandbox_exec.add_argument(
+        "command",
+        nargs=argparse.REMAINDER,
+        help="command to run (prefix with --)",
+    )
+    p_sandbox_exec.set_defaults(func=_cmd_sandbox_exec)
+
+    p_sandbox_attach = sandbox_sub.add_parser(
+        "attach",
+        help="attach an interactive shell in a sandbox",
+    )
+    p_sandbox_attach.add_argument("id", help="sandbox id")
+    p_sandbox_attach.set_defaults(func=_cmd_sandbox_attach)
+
+    p_sandbox_interrupt = sandbox_sub.add_parser(
+        "interrupt",
+        help="send SIGINT to the running sandbox exec process",
+    )
+    p_sandbox_interrupt.add_argument("id", help="sandbox id")
+    p_sandbox_interrupt.set_defaults(func=_cmd_sandbox_interrupt)
+
+    p_sandbox_reap = sandbox_sub.add_parser(
+        "reap",
+        help="stop sandboxes idle longer than idle_minutes (cron-safe)",
+    )
+    p_sandbox_reap.add_argument(
+        "--idle-minutes",
+        type=int,
+        default=None,
+        help="override spec idle_minutes for this reap",
+    )
+    p_sandbox_reap.set_defaults(func=_cmd_sandbox_reap)
+
+    p_sandbox_down = sandbox_sub.add_parser(
+        "down",
+        help="remove a sandbox (or all); safe to repeat",
+    )
+    p_sandbox_down.add_argument(
+        "id",
+        nargs="?",
+        default=None,
+        help="sandbox id (default: all sandboxes for this repo)",
+    )
+    p_sandbox_down.set_defaults(func=_cmd_sandbox_down)
+
+    p_sandbox_ls = sandbox_sub.add_parser("ls", help="list sandboxes from Docker labels")
+    p_sandbox_ls.set_defaults(func=_cmd_sandbox_ls)
+
+    p_sandbox_pool = sandbox_sub.add_parser("pool", help="warm pool commands")
+    p_sandbox_pool.set_defaults(func=_need_subcommand(p_sandbox_pool))
+    pool_sub = p_sandbox_pool.add_subparsers(dest="pool_command")
+    p_sandbox_pool_fill = pool_sub.add_parser(
+        "fill",
+        help="ensure pool.size warm sandboxes exist",
+    )
+    p_sandbox_pool_fill.set_defaults(func=_cmd_sandbox_pool_fill)
 
     p_doctor = sub.add_parser("doctor", help="check local szejo health (not implemented yet)")
     p_doctor.set_defaults(func=_cmd_doctor)

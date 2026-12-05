@@ -4,7 +4,10 @@ Infra and guardrails for any coding agent, on hardware you own, where only a hum
 
 ## Status
 
-Python CLI with sops+age secrets and `szejo up` / `down` / `status` for a local compose stack. Later PRs add hardened sandboxes and network commands. Out-of-scope deploy/OIDC/Vault surfaces stay stubbed.
+Python CLI with sops+age secrets, `szejo up` / `down` / `status` for a local
+compose stack, and hardened `szejo sandbox` containers (`--network none`). Later
+PRs add Envoy egress allowlisting and network commands. Out-of-scope
+deploy/OIDC/Vault surfaces stay stubbed.
 
 ## Setup
 
@@ -44,6 +47,21 @@ uppercase environment variables into the `docker compose` process only (no
 plaintext on disk), then `docker compose up -d --wait`. Compose file:
 `szejo-build.docker-compose.yaml` at the repo root.
 
+## Sandbox
+
+```bash
+szejo sandbox create
+szejo sandbox exec <id> -- id
+szejo sandbox ls
+szejo sandbox reap
+szejo sandbox down <id>
+szejo sandbox pool fill
+```
+
+Defaults: `.szejo/sandbox.json` or `.szejo/sandbox.example.json`. Audit JSONL:
+`.szejo/audit.json` (gitignored). Network is forced off; `egress_allowlist` is
+kept as a seam for the next PR.
+
 ## Verify
 
 ```bash
@@ -59,6 +77,9 @@ szejo secrets check
 szejo up
 szejo status
 szejo down
+szejo sandbox create
+szejo sandbox ls
+szejo sandbox down
 ```
 
 ## Layout

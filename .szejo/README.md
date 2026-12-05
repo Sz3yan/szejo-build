@@ -57,10 +57,31 @@ by name (`environment: [EXAMPLE_TOKEN]`). Plaintext never lands on disk during `
 One sops file feeds the whole stack. `szejo down` and `szejo status` are idempotent
 compose wrappers (`down --remove-orphans`, `ps`).
 
+## Sandbox contract
+
+| Name | Role |
+| --- | --- |
+| `SandboxSpec` | Parsed from `.szejo/sandbox.json`, else `.szejo/sandbox.example.json` |
+| `SandboxId` | Opaque id (`sb-` + hex). Docker label `szejo.sandbox.id` |
+| `SandboxState` | Derived only: `creating` \| `running` \| `idle` \| `stopped` \| `removed` |
+| `AuditEvent` | One JSONL object per lifecycle line (Envoy allow/deny reuse this shape later) |
+
+Identity comes from Docker labels (`szejo.sandbox`, `szejo.sandbox.id`,
+`szejo.sandbox.role`, `szejo.sandbox.repo`). There is no parallel szejo state
+file. Idle freshness uses a stamp on the sandbox workspace volume. Hardening is
+always enforced (`network none` in this release): non-root, read-only root,
+tmpfs scratch, workspace volume only, `--cap-drop ALL`, `no-new-privileges`,
+default seccomp, pids/memory/CPU limits. Weaker specs are refused at parse time.
+`egress_allowlist` is parsed and retained for the next Envoy PR; it is unused
+while network is `none`.
+
+Commands: `szejo sandbox create|exec|attach|interrupt|reap|down|ls` and
+`szejo sandbox pool fill`. All are idempotent. `reap` is safe to cron.
+
 ## Other examples
 
 - `network.example.json` — host and egress shape for later `szejo network` commands
-- `sandbox.example.json` — sandbox defaults for later `szejo sandbox`
+- `sandbox.example.json` — sandbox defaults for `szejo sandbox`
 
 Copy an example to the non-example name only on a machine you control. Never
 commit real hostnames, IPs, keys, or tokens.

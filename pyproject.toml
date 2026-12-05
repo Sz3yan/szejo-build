@@ -33,3 +33,6 @@ select = ["E", "F", "I", "UP", "W"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+markers = [
+    "docker: tests that need a working Docker daemon",
+]

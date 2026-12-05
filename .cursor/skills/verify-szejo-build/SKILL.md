@@ -43,7 +43,8 @@ Capture command, stdout, stderr, and exit code for every drive. Store under `/tm
 ## Evidence
 
 - Gate proof: full `make check` transcript with exit code 0.
-- CLI proof: help, version, and at least one stub (`szejo sandbox`) showing `not implemented yet` and exit code 1.
+- CLI proof: help, version, and at least one stub (`szejo doctor`) showing `not implemented yet` and exit code 1.
+- Sandbox proof when Docker is available: create, exec (non-root + read-only root), interrupt, ls, reap, down twice, `docker inspect` hardening, audit JSONL lines; escape suite under `tests/test_sandbox_escape.py` runs (not skipped).
 - Secrets proof: `szejo secrets init` twice (second no-op, no private key printed); `szejo secrets check` with the fixture key; a failing check when plaintext `.szejo/secrets.json` is force-tracked or decrypt fails.
 - Up proof when Docker is available: `szejo up` with the fixture key, healthy `szejo status`, idempotent second `up`, no plaintext dummy value on disk from `up`, wrong-key `up` fails closed, `szejo down` twice exits 0.
 - Discovery proof: stub from repo root succeeds discovery (stub message, not "no .szejo/"); stub from a temp dir without `.szejo/` prints the discovery error.
