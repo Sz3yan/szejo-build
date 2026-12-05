@@ -32,7 +32,7 @@ test -f .szejo/environment.json
 make check-environment
 ```
 
-Require: version prints `szejo 0.1.0` (or the current package version), help lists stub groups plus `secrets`, `sops`/`age` on `PATH`, and `make check-environment` exits 0.
+Require: version prints `szejo 0.1.0` (or the current package version), help lists `up`/`down`/`status`, stub groups, and `secrets`, `sops`/`age` on `PATH`, and `make check-environment` exits 0.
 
 ## Drive
 
@@ -43,8 +43,9 @@ Capture command, stdout, stderr, and exit code for every drive. Store under `/tm
 ## Evidence
 
 - Gate proof: full `make check` transcript with exit code 0.
-- CLI proof: help, version, and at least one stub (`szejo up`) showing `not implemented yet` and exit code 1.
+- CLI proof: help, version, and at least one stub (`szejo sandbox`) showing `not implemented yet` and exit code 1.
 - Secrets proof: `szejo secrets init` twice (second no-op, no private key printed); `szejo secrets check` with the fixture key; a failing check when plaintext `.szejo/secrets.json` is force-tracked or decrypt fails.
+- Up proof when Docker is available: `szejo up` with the fixture key, healthy `szejo status`, idempotent second `up`, no plaintext dummy value on disk from `up`, wrong-key `up` fails closed, `szejo down` twice exits 0.
 - Discovery proof: stub from repo root succeeds discovery (stub message, not "no .szejo/"); stub from a temp dir without `.szejo/` prints the discovery error.
 - Compose proof when Docker is available: `docker compose -f szejo-build.docker-compose.yaml config` exits 0.
 - Ignore proof: `git status --ignored` shows a temp `.szejo/secrets.json` (and other non-example `.szejo/*.json`) as ignored.

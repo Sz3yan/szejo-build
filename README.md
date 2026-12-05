@@ -4,7 +4,7 @@ Infra and guardrails for any coding agent, on hardware you own, where only a hum
 
 ## Status
 
-Python CLI with sops+age secrets bootstrap. Later PRs add `szejo up`, hardened sandboxes, and network commands. Out-of-scope deploy/OIDC/Vault surfaces stay stubbed.
+Python CLI with sops+age secrets and `szejo up` / `down` / `status` for a local compose stack. Later PRs add hardened sandboxes and network commands. Out-of-scope deploy/OIDC/Vault surfaces stay stubbed.
 
 ## Setup
 
@@ -14,7 +14,7 @@ python3 -m venv .venv
 pip install -e '.[dev]'
 ```
 
-Requires `sops` 3.13.3 and `age` 1.2.1 on `PATH` (pinned in `.cursor/Dockerfile`).
+Requires `sops` 3.13.3, `age` 1.2.1, and Docker Compose on `PATH` (pinned in `.cursor/Dockerfile`).
 
 ## Secrets
 
@@ -30,6 +30,20 @@ example: `.szejo/secrets.example.sops.json` (test key under `tests/fixtures/`).
 `.sops.yaml` only encrypts `*.example.sops.*`; real files use the local age
 recipient via `szejo secrets edit`.
 
+## Local stack
+
+```bash
+export SZEJO_AGE_KEY_FILE="$PWD/tests/fixtures/age-test-key.txt"
+szejo up
+szejo status
+szejo down
+```
+
+`up` runs secrets check, decrypts the sops file in memory, injects values as
+uppercase environment variables into the `docker compose` process only (no
+plaintext on disk), then `docker compose up -d --wait`. Compose file:
+`szejo-build.docker-compose.yaml` at the repo root.
+
 ## Verify
 
 ```bash
@@ -43,6 +57,8 @@ szejo --help
 szejo --version
 szejo secrets check
 szejo up
+szejo status
+szejo down
 ```
 
 ## Layout
@@ -50,5 +66,5 @@ szejo up
 - `src/szejo/` — package and CLI
 - `.szejo/` — config examples, secrets example, shared cloud-agent `environment.json` (see `.szejo/README.md`)
 - `.sops.yaml` — creation rules for `.szejo/*.sops.*`
-- `szejo-build.docker-compose.yaml` — compose file later PRs extend
+- `szejo-build.docker-compose.yaml` — local stack brought up by `szejo up`
 - `AGENTS.md` — rules for agents working in this repo

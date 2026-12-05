@@ -1,3 +1,31 @@
 name: szejo-build
 
-services: {}
+services:
+  hello:
+    image: busybox:1.37.0
+    user: "65534:65534"
+    read_only: true
+    restart: unless-stopped
+    environment:
+      - EXAMPLE_TOKEN
+    tmpfs:
+      - /tmp:size=16m,mode=1777
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        if [ -n "$${EXAMPLE_TOKEN}" ]; then
+          digest=$$(printf '%s' "$${EXAMPLE_TOKEN}" | sha256sum | cut -d' ' -f1)
+          printf 'EXAMPLE_TOKEN=set sha256=%s\n' "$${digest}" >/tmp/index.html
+        else
+          printf 'EXAMPLE_TOKEN=unset\n' >/tmp/index.html
+        fi
+        exec httpd -f -p 8080 -h /tmp
+    ports:
+      - "127.0.0.1:18080:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "-", "http://127.0.0.1:8080/"]
+      interval: 2s
+      timeout: 2s
+      retries: 10
+      start_period: 2s

@@ -8,6 +8,7 @@ Maintained source for verifying user-facing `szejo` behavior. Read this index, t
 - Dev install completed: `pip install -e '.[dev]'` so `szejo` is on `PATH`.
 - Run drives from the repo root unless a feature says otherwise.
 - Never treat a stub "not implemented yet" as a product success; for stubs, exit code 1 plus that message is the expected proof.
+- `up` / `down` / `status` are real commands; do not treat them as stubs.
 
 ## Driving conventions
 
@@ -27,4 +28,5 @@ Maintained source for verifying user-facing `szejo` behavior. Read this index, t
 - [Stub commands](./stub-commands.md)
 - [`.szejo` discovery](./szejo-discovery.md)
 - [Secrets (sops+age)](./secrets.md)
+- [Local stack (`up` / `down` / `status`)](./up.md)
 - [Merge gate `make check`](./make-check.md)

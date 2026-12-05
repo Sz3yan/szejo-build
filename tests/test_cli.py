@@ -29,6 +29,8 @@ def test_help_lists_stub_groups() -> None:
     assert result.returncode == 0
     for name in (
         "up",
+        "down",
+        "status",
         "sandbox",
         "doctor",
         "discover",
@@ -51,7 +53,6 @@ def test_version() -> None:
 @pytest.mark.parametrize(
     "args",
     [
-        ["up"],
         ["sandbox"],
         ["doctor"],
         ["discover"],
@@ -68,14 +69,14 @@ def test_stubs_exit_nonzero_with_message(args: list[str]) -> None:
 
 
 def test_stub_discovers_szejo_from_repo_root() -> None:
-    result = _run(["up"])
+    result = _run(["sandbox"])
     assert result.returncode == 1
     assert "not implemented yet" in result.stderr
     assert "no .szejo/" not in result.stderr
 
 
 def test_stub_fails_when_szejo_missing(tmp_path: Path) -> None:
-    result = _run(["up"], cwd=tmp_path)
+    result = _run(["sandbox"], cwd=tmp_path)
     assert result.returncode == 1
     assert "no .szejo/" in result.stderr
 

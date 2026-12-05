@@ -4,7 +4,7 @@ Unfinished surfaces are registered now so later PRs fill them in. Each stub disc
 
 ## Sub-features
 
-- `stub-leaf` covers `up`, `sandbox`, `doctor`, `discover`, `register`, `deploy`.
+- `stub-leaf` covers `sandbox`, `doctor`, `discover`, `register`, `deploy`.
 - `stub-nested` covers `network render` and `env sync`.
 - `stub-group-help` covers bare `network` and `env` requiring a subcommand.
 - `stub-daemon` covers `szejo daemon` / `szejod` waiting until SIGTERM.
@@ -22,7 +22,7 @@ Preconditions:
 - Editable install complete.
 - Cwd is the repo root (so `.szejo/` discovery succeeds).
 
-- **Leaf stub.** Run `szejo up`. Exit code `1`. Stderr contains `not implemented yet`.
+- **Leaf stub.** Run `szejo sandbox`. Exit code `1`. Stderr contains `not implemented yet`.
 - **Nested stub.** Run `szejo network render`. Exit code `1`. Stderr contains `not implemented yet`.
 - **Group without subcommand.** Run `szejo network`. Exit code `1`. Stderr shows usage for `network`.
 - **Daemon.** Start `szejo daemon` in the background, send SIGTERM to that PID, wait for exit code `0`.

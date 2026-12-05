@@ -5,6 +5,7 @@ import sys
 from collections.abc import Callable, Sequence
 
 from szejo import __version__
+from szejo.compose import ComposeError, down_stack, status_stack, up_stack
 from szejo.daemon import run_daemon
 from szejo.discovery import SzejoDiscoveryError, find_szejo_paths
 from szejo.secrets import (
@@ -36,7 +37,27 @@ def _stub(command: str) -> int:
 
 
 def _cmd_up(_: argparse.Namespace) -> int:
-    return _stub("up")
+    try:
+        return up_stack()
+    except (ComposeError, SzejoDiscoveryError, SecretsError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def _cmd_down(_: argparse.Namespace) -> int:
+    try:
+        return down_stack()
+    except (ComposeError, SzejoDiscoveryError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def _cmd_status(_: argparse.Namespace) -> int:
+    try:
+        return status_stack()
+    except (ComposeError, SzejoDiscoveryError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
 
 
 def _cmd_sandbox(_: argparse.Namespace) -> int:
@@ -136,8 +157,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sub = parser.add_subparsers(dest="command")
 
-    p_up = sub.add_parser("up", help="bring up local szejo services (not implemented yet)")
+    p_up = sub.add_parser("up", help="bring up local szejo services from compose")
     p_up.set_defaults(func=_cmd_up)
+
+    p_down = sub.add_parser("down", help="stop and remove local szejo services")
+    p_down.set_defaults(func=_cmd_down)
+
+    p_status = sub.add_parser("status", help="show local szejo service status")
+    p_status.set_defaults(func=_cmd_status)
 
     p_sandbox = sub.add_parser(
         "sandbox",

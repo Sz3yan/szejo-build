@@ -166,17 +166,8 @@ def edit_secrets(file_arg: str | None) -> int:
     return int(result.returncode)
 
 
-def decrypt_secrets(
-    file_arg: str | None,
-    *,
-    stdout: bool = False,
-    output: str | None = None,
-) -> int:
+def _decrypt_sops_text(target: Path) -> str:
     _require_tool("sops")
-    if stdout and output is not None:
-        raise SecretsError("use only one of --stdout or --output")
-    paths = find_szejo_paths()
-    target = _sops_file_from_args(paths, file_arg)
     if not target.is_file():
         raise SecretsError(f"missing sops file: {target}")
     require_age_key_file()
@@ -191,7 +182,44 @@ def decrypt_secrets(
     )
     if result.returncode != 0:
         raise SecretsError(result.stderr.strip() or f"sops decrypt failed: {target}")
-    plaintext = result.stdout
+    return result.stdout
+
+
+def load_secret_values(file_arg: str | None = None) -> dict[str, str]:
+    paths = find_szejo_paths()
+    target = _sops_file_from_args(paths, file_arg)
+    plaintext = _decrypt_sops_text(target)
+    try:
+        data = json.loads(plaintext)
+    except json.JSONDecodeError as exc:
+        raise SecretsError(f"decrypted secrets are not JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SecretsError("decrypted secrets must be a JSON object")
+    values: dict[str, str] = {}
+    for key, value in data.items():
+        if key == "sops":
+            continue
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise SecretsError("secret values must be string keys and string values")
+        values[key] = value
+    return values
+
+
+def load_secret_env(file_arg: str | None = None) -> dict[str, str]:
+    return {key.upper(): value for key, value in load_secret_values(file_arg).items()}
+
+
+def decrypt_secrets(
+    file_arg: str | None,
+    *,
+    stdout: bool = False,
+    output: str | None = None,
+) -> int:
+    if stdout and output is not None:
+        raise SecretsError("use only one of --stdout or --output")
+    paths = find_szejo_paths()
+    target = _sops_file_from_args(paths, file_arg)
+    plaintext = _decrypt_sops_text(target)
     if stdout:
         sys.stdout.write(plaintext)
         if plaintext and not plaintext.endswith("\n"):

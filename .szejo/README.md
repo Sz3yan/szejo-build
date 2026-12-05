@@ -43,6 +43,20 @@ Age private key resolution:
 the private key). The private key under `tests/fixtures/age-test-key.txt` is a
 labelled throwaway test fixture for decrypting the committed example only.
 
+## Compose / `szejo up` contract
+
+| Name | Role |
+| --- | --- |
+| `ComposePaths` | Repo root + `szejo-build.docker-compose.yaml` + `.szejo` paths |
+| Sops input | Same resolution as secrets: `.szejo/secrets.sops.json` if present, else `.szejo/secrets.example.sops.json` |
+| Injected env | Decrypted string map with keys uppercased (`example_token` → `EXAMPLE_TOKEN`) |
+
+`szejo up` fails closed on `secrets check`, decrypts in memory only, and passes the
+uppercase map as the environment of the `docker compose` process. Services opt in
+by name (`environment: [EXAMPLE_TOKEN]`). Plaintext never lands on disk during `up`.
+One sops file feeds the whole stack. `szejo down` and `szejo status` are idempotent
+compose wrappers (`down --remove-orphans`, `ps`).
+
 ## Other examples
 
 - `network.example.json` — host and egress shape for later `szejo network` commands
