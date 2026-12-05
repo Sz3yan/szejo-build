@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from szejo import __version__
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _run(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, "-m", "szejo", *args],
+        cwd=cwd or REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_help_lists_stub_groups() -> None:
+    result = _run(["--help"])
+    assert result.returncode == 0
+    for name in (
+        "up",
+        "sandbox",
+        "doctor",
+        "discover",
+        "register",
+        "network",
+        "env",
+        "deploy",
+        "daemon",
+    ):
+        assert name in result.stdout
+
+
+def test_version() -> None:
+    result = _run(["--version"])
+    assert result.returncode == 0
+    assert __version__ in result.stdout
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["up"],
+        ["sandbox"],
+        ["doctor"],
+        ["discover"],
+        ["register"],
+        ["deploy"],
+        ["network", "render"],
+        ["env", "sync"],
+    ],
+)
+def test_stubs_exit_nonzero_with_message(args: list[str]) -> None:
+    result = _run(args)
+    assert result.returncode == 1
+    assert "not implemented yet" in result.stderr
+
+
+def test_stub_discovers_szejo_from_repo_root() -> None:
+    result = _run(["up"])
+    assert result.returncode == 1
+    assert "not implemented yet" in result.stderr
+    assert "no .szejo/" not in result.stderr
+
+
+def test_stub_fails_when_szejo_missing(tmp_path: Path) -> None:
+    result = _run(["up"], cwd=tmp_path)
+    assert result.returncode == 1
+    assert "no .szejo/" in result.stderr
+
+
+def test_network_and_env_require_subcommand() -> None:
+    for name in ("network", "env"):
+        result = _run([name])
+        assert result.returncode == 1
+        assert "usage:" in result.stderr.lower()
+
+
+def test_daemon_exits_cleanly_on_sigterm() -> None:
+    proc = subprocess.Popen(
+        [sys.executable, "-m", "szejo", "daemon"],
+        cwd=REPO_ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    time.sleep(0.2)
+    assert proc.poll() is None
+    os.kill(proc.pid, signal.SIGTERM)
+    returncode = proc.wait(timeout=5)
+    assert returncode == 0
