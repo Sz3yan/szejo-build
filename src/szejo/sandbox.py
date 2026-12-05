@@ -891,45 +891,33 @@ def attach_sandbox(sandbox_id: str) -> int:
     return int(result.returncode)
 
 
-def _container_pids(name: str) -> list[tuple[int, str]]:
-    result = _docker(["exec", name, "ps", "-eo", "pid,args"], check=False)
-    if result.returncode != 0:
-        return []
-    rows: list[tuple[int, str]] = []
-    for line in (result.stdout or "").splitlines()[1:]:
-        parts = line.strip().split(None, 1)
-        if len(parts) != 2:
-            continue
-        try:
-            pid = int(parts[0])
-        except ValueError:
-            continue
-        rows.append((pid, parts[1]))
-    return rows
-
-
 def interrupt_sandbox(sandbox_id: str) -> int:
     spec, paths = load_sandbox_spec()
     record = find_record(paths, spec, sandbox_id)
     if record is None:
         raise SandboxError(f"sandbox not found: {sandbox_id}")
     if record.status != "running":
-        append_audit(spec, paths, "sandbox.interrupt", sandbox_id, {"matched": 0})
+        append_audit(spec, paths, "sandbox.interrupt", sandbox_id, {})
         return 0
-    matched = 0
-    for pid, _args in _container_pids(record.name):
-        if pid <= 1:
-            continue
-        if _signal_container_pid(record.name, pid, "INT"):
-            matched += 1
-    append_audit(spec, paths, "sandbox.interrupt", sandbox_id, {"matched": matched})
+    result = _docker(
+        [
+            "exec",
+            record.name,
+            "sh",
+            "-c",
+            "kill -s INT -1 2>/dev/null || kill -s INT -- -1",
+        ],
+        check=False,
+    )
+    append_audit(
+        spec,
+        paths,
+        "sandbox.interrupt",
+        sandbox_id,
+        {"ok": result.returncode == 0},
+    )
     refresh_touch(spec, record.name)
     return 0
-
-
-def _signal_container_pid(name: str, pid: int, sig: str) -> bool:
-    result = _docker(["exec", name, "kill", "-s", sig, str(pid)], check=False)
-    return result.returncode == 0
 
 
 def reap_sandboxes(*, idle_minutes: int | None = None) -> int:
