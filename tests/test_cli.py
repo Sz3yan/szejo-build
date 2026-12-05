@@ -35,6 +35,7 @@ def test_help_lists_stub_groups() -> None:
         "register",
         "network",
         "env",
+        "secrets",
         "deploy",
         "daemon",
     ):
@@ -79,8 +80,8 @@ def test_stub_fails_when_szejo_missing(tmp_path: Path) -> None:
     assert "no .szejo/" in result.stderr
 
 
-def test_network_and_env_require_subcommand() -> None:
-    for name in ("network", "env"):
+def test_network_env_secrets_require_subcommand() -> None:
+    for name in ("network", "env", "secrets"):
         result = _run([name])
         assert result.returncode == 1
         assert "usage:" in result.stderr.lower()

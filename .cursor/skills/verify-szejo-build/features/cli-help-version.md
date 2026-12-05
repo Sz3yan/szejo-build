@@ -19,7 +19,7 @@ Preconditions:
 - `szejo` is on `PATH` from an editable install.
 - Working directory is the repo root.
 
-- **Help.** Run `szejo --help`. Exit code `0`. Stdout lists `up`, `sandbox`, `doctor`, `discover`, `register`, `network`, `env`, `deploy`, and `daemon`.
+- **Help.** Run `szejo --help`. Exit code `0`. Stdout lists `up`, `sandbox`, `doctor`, `discover`, `register`, `network`, `env`, `secrets`, `deploy`, and `daemon`.
 - **Version.** Run `szejo --version`. Exit code `0`. Stdout contains `szejo` and the version from `pyproject.toml`.
 - **Proof.** Save both transcripts under `/tmp/verify-szejo-build/<run-id>/help.txt` and `version.txt`.
 

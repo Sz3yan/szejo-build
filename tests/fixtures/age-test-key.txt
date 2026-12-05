@@ -1,0 +1,6 @@
+# TEST FIXTURE ONLY — throwaway age private key for CI and local verify.
+# Do not use this key for real secrets. Public key:
+# age1p3426gzq2eshpv8z588ylky0uqgdphn4dfv8gxkml7sd7vslfuuskvmyp8
+# created: 2026-12-05T07:56:17Z
+# public key: age1p3426gzq2eshpv8z588ylky0uqgdphn4dfv8gxkml7sd7vslfuuskvmyp8
+AGE-SECRET-KEY-1JZJDRKSUFE2PPVF0TEG5F8GJL8NL3KFYTCJVHUW6NQD662NDQD4S7TVEMF
