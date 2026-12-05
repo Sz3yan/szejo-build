@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/szejo/schemas/sandbox.schema.json",
+  "title": "SandboxSpec",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "image",
+    "user",
+    "workdir",
+    "idle_minutes",
+    "audit_log",
+    "resources",
+    "pool",
+    "network",
+    "egress_allowlist"
+  ],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "image": { "type": "string", "minLength": 1 },
+    "user": {
+      "type": "string",
+      "pattern": "^[1-9][0-9]{0,9}:[0-9]{1,10}$"
+    },
+    "workdir": {
+      "type": "string",
+      "pattern": "^/[A-Za-z0-9/_.-]+$"
+    },
+    "idle_minutes": { "type": "integer", "minimum": 0 },
+    "audit_log": { "type": "string", "minLength": 1 },
+    "resources": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["memory", "cpus", "pids"],
+      "properties": {
+        "memory": { "type": "string", "minLength": 1 },
+        "cpus": { "type": "string", "minLength": 1 },
+        "pids": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "pool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size"],
+      "properties": {
+        "size": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "network": { "type": "string", "enum": ["none", "egress-proxy"] },
+    "egress_allowlist": {
+      "type": "array",
+      "items": { "$ref": "egress-rule.schema.json" }
+    }
+  }
+}

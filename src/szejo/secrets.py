@@ -253,10 +253,13 @@ def _git_ls_files(root: Path, patterns: Sequence[str]) -> list[str]:
 
 
 def _is_allowlisted_szejo_json(rel: str) -> bool:
-    name = Path(rel).name
+    path = Path(rel)
+    name = path.name
     if name == "environment.json":
         return True
     if name.endswith(".example.json"):
+        return True
+    if name.endswith(".schema.json") and "schemas" in path.parts:
         return True
     if _is_sops_name(name):
         return True

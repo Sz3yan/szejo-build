@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "services": [
+    {
+      "id": "example-api",
+      "address": "svc.example.internal",
+      "port": 8080,
+      "exposure": "tailnet",
+      "routes": [
+        {
+          "prefix": "/"
+        }
+      ],
+      "egress_allowlist": [
+        {
+          "domain": "example.com",
+          "methods": ["GET", "HEAD"],
+          "paths": ["/"],
+          "https_connect": false
+        }
+      ]
+    },
+    {
+      "id": "example-public",
+      "address": "public.example.ts.net",
+      "port": 8443,
+      "exposure": "public",
+      "routes": [
+        {
+          "prefix": "/api"
+        }
+      ],
+      "egress_allowlist": []
+    }
+  ]
+}

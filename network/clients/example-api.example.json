@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "example-api",
+  "address": "svc.example.internal",
+  "port": 8080,
+  "exposure": "tailnet",
+  "status": "present",
+  "routes": [
+    {
+      "prefix": "/"
+    }
+  ],
+  "egress_allowlist": [
+    {
+      "domain": "example.com",
+      "methods": ["GET", "HEAD"],
+      "paths": ["/"],
+      "https_connect": false
+    }
+  ]
+}

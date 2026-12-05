@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/szejo/schemas/environment.schema.json",
+  "title": "CursorEnvironment",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["name", "build", "user", "install", "start"],
+  "properties": {
+    "name": { "type": "string", "minLength": 1 },
+    "build": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dockerfile", "context"],
+      "properties": {
+        "dockerfile": { "type": "string", "minLength": 1 },
+        "context": { "type": "string", "minLength": 1 }
+      }
+    },
+    "user": { "type": "string", "minLength": 1 },
+    "install": { "type": "string" },
+    "start": { "type": "string" }
+  }
+}

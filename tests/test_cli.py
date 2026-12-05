@@ -25,23 +25,24 @@ def _run(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedPro
 
 
 def test_help_lists_stub_groups() -> None:
-    result = _run(["--help"])
-    assert result.returncode == 0
-    for name in (
-        "up",
-        "down",
-        "status",
-        "sandbox",
-        "doctor",
-        "discover",
-        "register",
-        "network",
-        "env",
-        "secrets",
-        "deploy",
-        "daemon",
-    ):
-        assert name in result.stdout
+    for args in (["--help"], ["help"]):
+        result = _run(args)
+        assert result.returncode == 0
+        for name in (
+            "up",
+            "down",
+            "status",
+            "sandbox",
+            "doctor",
+            "discover",
+            "register",
+            "network",
+            "env",
+            "secrets",
+            "deploy",
+            "daemon",
+        ):
+            assert name in result.stdout
 
 
 def test_version() -> None:
@@ -53,12 +54,7 @@ def test_version() -> None:
 @pytest.mark.parametrize(
     "args",
     [
-        ["doctor"],
-        ["discover"],
-        ["register"],
         ["deploy"],
-        ["network", "render"],
-        ["env", "sync"],
     ],
 )
 def test_stubs_exit_nonzero_with_message(args: list[str]) -> None:
@@ -68,16 +64,22 @@ def test_stubs_exit_nonzero_with_message(args: list[str]) -> None:
 
 
 def test_stub_discovers_szejo_from_repo_root() -> None:
-    result = _run(["doctor"])
+    result = _run(["deploy"])
     assert result.returncode == 1
     assert "not implemented yet" in result.stderr
     assert "no .szejo/" not in result.stderr
 
 
 def test_stub_fails_when_szejo_missing(tmp_path: Path) -> None:
-    result = _run(["doctor"], cwd=tmp_path)
+    result = _run(["deploy"], cwd=tmp_path)
     assert result.returncode == 1
     assert "no .szejo/" in result.stderr
+
+
+def test_doctor_passes_on_committed_examples() -> None:
+    result = _run(["doctor"])
+    assert result.returncode == 0, result.stderr
+    assert "doctor passed" in result.stdout
 
 
 def test_network_env_secrets_sandbox_require_subcommand() -> None:
