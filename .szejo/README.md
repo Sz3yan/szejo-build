@@ -114,7 +114,10 @@ services into `network/clients/` and marks disappeared services `missing`
 sets `approved`, which discover/register preserve. `szejo network render` turns
 client files into `network/render/ingress-envoy.json` and
 `network/render/egress-envoy.json` (reuses `egress.render_envoy_config`; render
-only). `szejo env sync` writes `.szejo/env.json` (else the example) into
+only). Ingress binds `127.0.0.1` and skips public clients until
+`public_approval` is `approved` (prints each skip). Discover/register keep
+`approved` only when address, port, and routes are unchanged; otherwise reset
+to `pending`. `szejo env sync` writes `.szejo/env.json` (else the example) into
 `szejo-build.env` without touching secrets.
 
 ## Other examples

@@ -81,6 +81,29 @@ def test_public_stays_pending_on_discover_and_register(tmp_path: Path) -> None:
     assert preserved.public_approval == "approved"
 
 
+def test_approval_resets_when_target_changes(tmp_path: Path) -> None:
+    root = _fixture_repo(tmp_path)
+    paths = find_szejo_paths(root)
+    assert discover_clients(paths) == 0
+    path = client_path(paths, "example-public")
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["public_approval"] = "approved"
+    path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    service_path = root / ".szejo" / "service.json"
+    service = json.loads(service_path.read_text(encoding="utf-8"))
+    for entry in service["services"]:
+        if entry["id"] == "example-public":
+            entry["port"] = 9443
+            entry["address"] = "public2.example.ts.net"
+            entry["routes"] = [{"prefix": "/v2"}]
+    service_path.write_text(json.dumps(service, indent=2) + "\n", encoding="utf-8")
+    assert discover_clients(paths) == 0
+    reset = load_network_client(path, paths)
+    assert reset.public_approval == "pending"
+    assert reset.port == 9443
+    assert reset.address == "public2.example.ts.net"
+
+
 def test_missing_service_marked_not_deleted(tmp_path: Path) -> None:
     root = _fixture_repo(tmp_path)
     paths = find_szejo_paths(root)

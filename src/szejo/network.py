@@ -32,12 +32,31 @@ def _cluster_name(client_id: str) -> str:
     return f"szejo_client_{client_id.replace('-', '_')}"
 
 
+def select_ingress_clients(
+    clients: list[NetworkClient],
+) -> tuple[list[NetworkClient], list[tuple[str, str]]]:
+    selected: list[NetworkClient] = []
+    skipped: list[tuple[str, str]] = []
+    for client in sorted(clients, key=lambda item: item.id):
+        if client.status != "present":
+            continue
+        if client.exposure == "public" and client.public_approval != "approved":
+            skipped.append(
+                (
+                    client.id,
+                    f"public exposure requires approved (got {client.public_approval!r})",
+                )
+            )
+            continue
+        selected.append(client)
+    return selected, skipped
+
+
 def render_ingress_config(clients: list[NetworkClient]) -> str:
-    present = [client for client in clients if client.status == "present"]
-    present.sort(key=lambda client: client.id)
+    selected, _skipped = select_ingress_clients(clients)
     clusters: list[dict[str, Any]] = []
     virtual_hosts: list[dict[str, Any]] = []
-    for client in present:
+    for client in selected:
         cluster = _cluster_name(client.id)
         clusters.append(
             {
@@ -87,7 +106,7 @@ def render_ingress_config(clients: list[NetworkClient]) -> str:
                 {
                     "address": {
                         "socket_address": {
-                            "address": "0.0.0.0",
+                            "address": "127.0.0.1",
                             "port_value": INGRESS_LISTEN_PORT,
                         }
                     },
@@ -163,6 +182,9 @@ def load_clients_for_render(paths: SzejoPaths) -> list[NetworkClient]:
 def render_network(paths: SzejoPaths | None = None) -> int:
     szejo = paths or find_szejo_paths()
     clients = load_clients_for_render(szejo)
+    _selected, skipped = select_ingress_clients(clients)
+    for client_id, reason in skipped:
+        print(f"skipped {client_id}: {reason}")
     ingress = render_ingress_config(clients)
     egress = render_envoy_config(_merge_egress_rules(clients))
     out = render_dir(szejo)

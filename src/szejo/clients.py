@@ -262,13 +262,25 @@ def load_existing_clients(paths: SzejoPaths) -> dict[str, NetworkClient]:
     return clients
 
 
+def _target_unchanged(service: ServiceEntry, existing: NetworkClient) -> bool:
+    return (
+        existing.address == service.address
+        and existing.port == service.port
+        and existing.routes == service.routes
+    )
+
+
 def _resolve_public_approval(
-    exposure: Exposure,
+    service: ServiceEntry,
     existing: NetworkClient | None,
 ) -> PublicApproval | None:
-    if exposure != "public":
+    if service.exposure != "public":
         return None
-    if existing is not None and existing.public_approval == "approved":
+    if (
+        existing is not None
+        and existing.public_approval == "approved"
+        and _target_unchanged(service, existing)
+    ):
         return "approved"
     return "pending"
 
@@ -288,7 +300,7 @@ def client_from_service(
         status=status,
         routes=service.routes,
         egress_allowlist=service.egress_allowlist,
-        public_approval=_resolve_public_approval(service.exposure, existing),
+        public_approval=_resolve_public_approval(service, existing),
     )
 
 
