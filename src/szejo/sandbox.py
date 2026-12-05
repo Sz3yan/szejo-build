@@ -1,0 +1,794 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import secrets
+import signal
+import subprocess
+import sys
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from enum import StrEnum
+from pathlib import Path
+from shutil import which
+from typing import Any
+
+from szejo.discovery import SzejoDiscoveryError, SzejoPaths, find_szejo_paths
+
+LABEL_MANAGED = "szejo.sandbox"
+LABEL_ID = "szejo.sandbox.id"
+LABEL_ROLE = "szejo.sandbox.role"
+LABEL_REPO = "szejo.sandbox.repo"
+TOUCH_NAME = ".szejo-sandbox-touch"
+ROLE_ACTIVE = "active"
+ROLE_WARM = "warm"
+KEEPALIVE_CMD = ["sh", "-c", "while true; do sleep 86400; done"]
+ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+
+
+class SandboxError(Exception):
+    pass
+
+
+class SandboxState(StrEnum):
+    CREATING = "creating"
+    RUNNING = "running"
+    IDLE = "idle"
+    STOPPED = "stopped"
+    REMOVED = "removed"
+
+
+@dataclass(frozen=True)
+class SandboxResources:
+    memory: str
+    cpus: str
+    pids: int
+
+
+@dataclass(frozen=True)
+class SandboxPoolSpec:
+    size: int
+
+
+@dataclass(frozen=True)
+class SandboxSpec:
+    version: int
+    image: str
+    user: str
+    workdir: str
+    idle_minutes: int
+    audit_log: str
+    resources: SandboxResources
+    pool: SandboxPoolSpec
+    network: str
+    egress_allowlist: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class SandboxRecord:
+    id: str
+    name: str
+    role: str
+    state: SandboxState
+    status: str
+    image: str
+    touched_at: datetime | None
+
+
+def _require_docker() -> None:
+    if which("docker") is None:
+        raise SandboxError("required tool not found on PATH: docker")
+    probe = subprocess.run(
+        ["docker", "info"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if probe.returncode != 0:
+        raise SandboxError("docker daemon is not reachable")
+
+
+def _docker(
+    args: list[str],
+    *,
+    check: bool = True,
+    capture: bool = True,
+    input_text: str | None = None,
+) -> subprocess.CompletedProcess[str]:
+    _require_docker()
+    result = subprocess.run(
+        ["docker", *args],
+        capture_output=capture,
+        text=True,
+        input=input_text,
+        check=False,
+    )
+    if check and result.returncode != 0:
+        err = (result.stderr or result.stdout or "docker command failed").strip()
+        raise SandboxError(err)
+    return result
+
+
+def _stable_repo_token(root: Path) -> str:
+    digest = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:12]
+    return f"r{digest}"
+
+
+def container_name(sandbox_id: str) -> str:
+    return f"szejo-{sandbox_id}"
+
+
+def volume_name(sandbox_id: str) -> str:
+    return f"szejo-{sandbox_id}-ws"
+
+
+def new_sandbox_id() -> str:
+    return "sb-" + secrets.token_hex(6)
+
+
+def _is_root_user(user: str) -> bool:
+    value = user.strip().lower()
+    if value in {"root", "0", "0:0"}:
+        return True
+    if value.startswith("0:"):
+        return True
+    if value.endswith(":0") and value.split(":", 1)[0] in {"root", "0"}:
+        return True
+    return False
+
+
+def _as_dict(data: Any, path: str) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        raise SandboxError(f"expected JSON object at {path}")
+    return data
+
+
+def _as_str(data: Any, field: str) -> str:
+    if not isinstance(data, str) or not data.strip():
+        raise SandboxError(f"sandbox spec field {field!r} must be a non-empty string")
+    return data.strip()
+
+
+def _as_int(data: Any, field: str, *, minimum: int | None = None) -> int:
+    if isinstance(data, bool) or not isinstance(data, int):
+        raise SandboxError(f"sandbox spec field {field!r} must be an integer")
+    if minimum is not None and data < minimum:
+        raise SandboxError(f"sandbox spec field {field!r} must be >= {minimum}")
+    return data
+
+
+def _as_float_str(data: Any, field: str) -> str:
+    if isinstance(data, bool):
+        raise SandboxError(f"sandbox spec field {field!r} must be a number or string")
+    if isinstance(data, int | float):
+        if data <= 0:
+            raise SandboxError(f"sandbox spec field {field!r} must be > 0")
+        return str(data)
+    if isinstance(data, str) and data.strip():
+        return data.strip()
+    raise SandboxError(f"sandbox spec field {field!r} must be a number or string")
+
+
+def _refuse_weak(raw: dict[str, Any]) -> None:
+    if raw.get("privileged") is True:
+        raise SandboxError("sandbox spec refuses privileged=true")
+    if raw.get("read_only") is False:
+        raise SandboxError("sandbox spec refuses read_only=false")
+    network = raw.get("network", "none")
+    if network != "none":
+        raise SandboxError("sandbox spec refuses network other than 'none' in this release")
+    if raw.get("cap_add"):
+        raise SandboxError("sandbox spec refuses cap_add")
+    for key in ("pid", "ipc", "uts"):
+        if raw.get(key) == "host":
+            raise SandboxError(f"sandbox spec refuses {key}=host")
+    mounts = raw.get("mounts") or raw.get("binds") or raw.get("host_mounts")
+    if mounts:
+        raise SandboxError("sandbox spec refuses host mounts")
+    security_opt = raw.get("security_opt") or raw.get("security-opt") or []
+    if isinstance(security_opt, str):
+        security_opt = [security_opt]
+    for opt in security_opt:
+        text = str(opt).lower()
+        if "unconfined" in text or text == "seccomp=unconfined":
+            raise SandboxError("sandbox spec refuses unconfined seccomp/apparmor")
+    if raw.get("docker_socket") or raw.get("docker.sock"):
+        raise SandboxError("sandbox spec refuses docker.sock access")
+
+
+def parse_sandbox_spec(raw: dict[str, Any]) -> SandboxSpec:
+    data = _as_dict(raw, "sandbox spec")
+    _refuse_weak(data)
+    version = _as_int(data.get("version"), "version", minimum=1)
+    if version != 1:
+        raise SandboxError(f"unsupported sandbox spec version: {version}")
+    image = _as_str(data.get("image"), "image")
+    user = _as_str(data.get("user", "65534:65534"), "user")
+    if _is_root_user(user):
+        raise SandboxError("sandbox spec refuses root user")
+    workdir = _as_str(data.get("workdir", "/workspace"), "workdir")
+    if not workdir.startswith("/"):
+        raise SandboxError("sandbox spec workdir must be absolute")
+    idle_minutes = _as_int(data.get("idle_minutes", 30), "idle_minutes", minimum=0)
+    audit_log = _as_str(data.get("audit_log", ".szejo/audit.json"), "audit_log")
+    resources_raw = _as_dict(data.get("resources", {}), "resources")
+    resources = SandboxResources(
+        memory=_as_str(resources_raw.get("memory", "256m"), "resources.memory"),
+        cpus=_as_float_str(resources_raw.get("cpus", "0.5"), "resources.cpus"),
+        pids=_as_int(resources_raw.get("pids", 64), "resources.pids", minimum=1),
+    )
+    pool_raw = _as_dict(data.get("pool", {}), "pool")
+    pool = SandboxPoolSpec(size=_as_int(pool_raw.get("size", 0), "pool.size", minimum=0))
+    allow = data.get("egress_allowlist", [])
+    if not isinstance(allow, list) or not all(isinstance(x, str) and x.strip() for x in allow):
+        raise SandboxError("sandbox spec egress_allowlist must be a list of strings")
+    return SandboxSpec(
+        version=version,
+        image=image,
+        user=user,
+        workdir=workdir,
+        idle_minutes=idle_minutes,
+        audit_log=audit_log,
+        resources=resources,
+        pool=pool,
+        network="none",
+        egress_allowlist=tuple(x.strip() for x in allow),
+    )
+
+
+def load_sandbox_spec(paths: SzejoPaths | None = None) -> tuple[SandboxSpec, SzejoPaths]:
+    szejo = paths or find_szejo_paths()
+    config = szejo.config_path("sandbox")
+    example = szejo.example_path("sandbox")
+    source = config if config.is_file() else example
+    if not source.is_file():
+        raise SandboxError(f"missing sandbox config: {config} or {example}")
+    try:
+        raw = json.loads(source.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise SandboxError(f"invalid JSON in {source}: {exc}") from exc
+    return parse_sandbox_spec(_as_dict(raw, str(source))), szejo
+
+
+def audit_path(spec: SandboxSpec, paths: SzejoPaths) -> Path:
+    path = Path(spec.audit_log)
+    if path.is_absolute():
+        return path
+    return paths.root / path
+
+
+def append_audit(
+    spec: SandboxSpec,
+    paths: SzejoPaths,
+    event_type: str,
+    sandbox_id: str | None = None,
+    data: dict[str, Any] | None = None,
+) -> None:
+    path = audit_path(spec, paths)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    event = {
+        "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
+        "type": event_type,
+        "sandbox_id": sandbox_id,
+        "data": data or {},
+    }
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(event, sort_keys=True) + "\n")
+
+
+def _parse_docker_time(value: str) -> datetime | None:
+    if not value or value.startswith("0001"):
+        return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    try:
+        return datetime.fromisoformat(text).astimezone(UTC)
+    except ValueError:
+        return None
+
+
+def _touch_path(spec: SandboxSpec) -> str:
+    return f"{spec.workdir.rstrip('/')}/{TOUCH_NAME}"
+
+
+def _read_touch(spec: SandboxSpec, name: str) -> datetime | None:
+    path = _touch_path(spec)
+    script = f"if [ -f '{path}' ]; then date -u -r '{path}' +%Y-%m-%dT%H:%M:%SZ; fi"
+    result = _docker(
+        ["exec", name, "sh", "-c", script],
+        check=False,
+    )
+    if result.returncode != 0:
+        return None
+    line = (result.stdout or "").strip()
+    if not line:
+        return None
+    return _parse_docker_time(line)
+
+
+def refresh_touch(spec: SandboxSpec, name: str) -> None:
+    path = _touch_path(spec)
+    script = f"mkdir -p '{spec.workdir}' && date -u +%Y-%m-%dT%H:%M:%SZ > '{path}'"
+    _docker(["exec", name, "sh", "-c", script], check=False)
+
+
+def _derive_state(
+    *,
+    status: str,
+    running: bool,
+    touched_at: datetime | None,
+    started_at: datetime | None,
+) -> SandboxState:
+    if status == "removing":
+        return SandboxState.REMOVED
+    if not running:
+        if status in {"created", "restarting"}:
+            return SandboxState.CREATING
+        return SandboxState.STOPPED
+    if touched_at is not None and (datetime.now(UTC) - touched_at).total_seconds() < 5:
+        return SandboxState.RUNNING
+    if touched_at is None and started_at is None:
+        return SandboxState.IDLE
+    return SandboxState.IDLE
+
+
+def _inspect_records(paths: SzejoPaths, spec: SandboxSpec) -> list[SandboxRecord]:
+    repo = _stable_repo_token(paths.root)
+    result = _docker(
+        [
+            "ps",
+            "-a",
+            "--filter",
+            f"label={LABEL_MANAGED}=1",
+            "--filter",
+            f"label={LABEL_REPO}={repo}",
+            "--format",
+            "{{.ID}}",
+        ],
+        check=False,
+    )
+    ids = [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
+    records: list[SandboxRecord] = []
+    for cid in ids:
+        inspect = _docker(["inspect", cid], check=False)
+        if inspect.returncode != 0:
+            continue
+        payload = json.loads(inspect.stdout)[0]
+        labels = payload.get("Config", {}).get("Labels") or {}
+        sandbox_id = labels.get(LABEL_ID)
+        if not sandbox_id:
+            continue
+        state = payload.get("State", {})
+        running = bool(state.get("Running"))
+        status = str(state.get("Status") or "")
+        started_at = _parse_docker_time(str(state.get("StartedAt") or ""))
+        name = payload.get("Name", "").lstrip("/")
+        role = labels.get(LABEL_ROLE, ROLE_ACTIVE)
+        touched = None
+        if running:
+            touched = _read_touch(spec, name)
+        records.append(
+            SandboxRecord(
+                id=sandbox_id,
+                name=name or container_name(sandbox_id),
+                role=role,
+                state=_derive_state(
+                    status=status,
+                    running=running,
+                    touched_at=touched,
+                    started_at=started_at,
+                ),
+                status=status,
+                image=str(payload.get("Config", {}).get("Image") or ""),
+                touched_at=touched or started_at,
+            )
+        )
+    records.sort(key=lambda r: r.id)
+    return records
+
+
+def find_record(
+    paths: SzejoPaths,
+    spec: SandboxSpec,
+    sandbox_id: str,
+) -> SandboxRecord | None:
+    for record in _inspect_records(paths, spec):
+        if record.id == sandbox_id:
+            return record
+    return None
+
+
+def _hardening_args(spec: SandboxSpec, sandbox_id: str, role: str, paths: SzejoPaths) -> list[str]:
+    return [
+        "--name",
+        container_name(sandbox_id),
+        "--label",
+        f"{LABEL_MANAGED}=1",
+        "--label",
+        f"{LABEL_ID}={sandbox_id}",
+        "--label",
+        f"{LABEL_ROLE}={role}",
+        "--label",
+        f"{LABEL_REPO}={_stable_repo_token(paths.root)}",
+        "--user",
+        spec.user,
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,nodev,size=64m",
+        "--tmpfs",
+        "/run:rw,noexec,nosuid,nodev,size=16m",
+        "--mount",
+        f"type=volume,src={volume_name(sandbox_id)},dst={spec.workdir}",
+        "--cap-drop",
+        "ALL",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--pids-limit",
+        str(spec.resources.pids),
+        "--memory",
+        spec.resources.memory,
+        "--cpus",
+        spec.resources.cpus,
+        "--network",
+        "none",
+        "--restart",
+        "no",
+    ]
+
+
+def _ensure_volume(sandbox_id: str) -> None:
+    name = volume_name(sandbox_id)
+    exists = _docker(["volume", "inspect", name], check=False)
+    if exists.returncode == 0:
+        return
+    _docker(["volume", "create", name])
+
+
+def _prepare_workspace(spec: SandboxSpec, sandbox_id: str) -> None:
+    _ensure_volume(sandbox_id)
+    user = spec.user
+    uid, _, gid = user.partition(":")
+    owner = f"{uid}:{gid or uid}"
+    _docker(
+        [
+            "run",
+            "--rm",
+            "--user",
+            "0:0",
+            "--network",
+            "none",
+            "--mount",
+            f"type=volume,src={volume_name(sandbox_id)},dst={spec.workdir}",
+            spec.image,
+            "sh",
+            "-c",
+            f"chown -R {owner} '{spec.workdir}' && chmod 755 '{spec.workdir}'",
+        ]
+    )
+
+
+def _create_container(
+    spec: SandboxSpec,
+    paths: SzejoPaths,
+    sandbox_id: str,
+    *,
+    role: str,
+) -> None:
+    if not ID_PATTERN.match(sandbox_id):
+        raise SandboxError(f"invalid sandbox id: {sandbox_id}")
+    _prepare_workspace(spec, sandbox_id)
+    name = container_name(sandbox_id)
+    existing = _docker(["inspect", name], check=False)
+    if existing.returncode == 0:
+        payload = json.loads(existing.stdout)[0]
+        labels = payload.get("Config", {}).get("Labels") or {}
+        if labels.get(LABEL_MANAGED) != "1" or labels.get(LABEL_ID) != sandbox_id:
+            raise SandboxError(f"container name conflict: {name}")
+        if payload.get("State", {}).get("Running"):
+            return
+        _docker(["start", name])
+        refresh_touch(spec, name)
+        return
+    args = [
+        "run",
+        "-d",
+        *_hardening_args(spec, sandbox_id, role, paths),
+        spec.image,
+        *KEEPALIVE_CMD,
+    ]
+    _docker(args)
+    refresh_touch(spec, name)
+
+
+def _claim_warm(spec: SandboxSpec, paths: SzejoPaths, warm: SandboxRecord) -> str:
+    name = warm.name
+    _docker(["rm", "-f", name], check=False)
+    _create_container(spec, paths, warm.id, role=ROLE_ACTIVE)
+    return warm.id
+
+
+def create_sandbox(sandbox_id: str | None = None) -> int:
+    spec, paths = load_sandbox_spec()
+    if sandbox_id:
+        if not ID_PATTERN.match(sandbox_id):
+            raise SandboxError(f"invalid sandbox id: {sandbox_id}")
+        record = find_record(paths, spec, sandbox_id)
+        if record and record.state != SandboxState.REMOVED:
+            if record.status != "running":
+                _docker(["start", record.name], check=False)
+            refresh_touch(spec, container_name(sandbox_id))
+            append_audit(spec, paths, "sandbox.create", sandbox_id, {"idempotent": True})
+            print(sandbox_id)
+            return 0
+        _create_container(spec, paths, sandbox_id, role=ROLE_ACTIVE)
+        append_audit(spec, paths, "sandbox.create", sandbox_id, {"role": ROLE_ACTIVE})
+        print(sandbox_id)
+        return 0
+
+    for record in _inspect_records(paths, spec):
+        if record.role == ROLE_WARM and record.status == "running":
+            claimed = _claim_warm(spec, paths, record)
+            append_audit(
+                spec,
+                paths,
+                "sandbox.create",
+                claimed,
+                {"role": ROLE_ACTIVE, "claimed_warm": True},
+            )
+            print(claimed)
+            return 0
+
+    sid = new_sandbox_id()
+    _create_container(spec, paths, sid, role=ROLE_ACTIVE)
+    append_audit(spec, paths, "sandbox.create", sid, {"role": ROLE_ACTIVE})
+    print(sid)
+    return 0
+
+
+def list_sandboxes() -> int:
+    spec, paths = load_sandbox_spec()
+    records = _inspect_records(paths, spec)
+    if not records:
+        return 0
+    print(f"{'ID':<18} {'ROLE':<8} {'STATE':<10} {'STATUS':<12} IMAGE")
+    for record in records:
+        print(
+            f"{record.id:<18} {record.role:<8} {record.state.value:<10} "
+            f"{record.status:<12} {record.image}"
+        )
+    return 0
+
+
+def exec_sandbox(sandbox_id: str, command: list[str]) -> int:
+    if not command:
+        raise SandboxError("exec requires a command")
+    spec, paths = load_sandbox_spec()
+    record = find_record(paths, spec, sandbox_id)
+    if record is None:
+        raise SandboxError(f"sandbox not found: {sandbox_id}")
+    if record.status != "running":
+        _docker(["start", record.name])
+    refresh_touch(spec, record.name)
+    append_audit(
+        spec,
+        paths,
+        "sandbox.exec",
+        sandbox_id,
+        {"command": command},
+    )
+    _require_docker()
+    result = subprocess.run(
+        ["docker", "exec", "-i", "-w", spec.workdir, record.name, *command],
+        check=False,
+    )
+    refresh_touch(spec, record.name)
+    return int(result.returncode)
+
+
+def attach_sandbox(sandbox_id: str) -> int:
+    spec, paths = load_sandbox_spec()
+    record = find_record(paths, spec, sandbox_id)
+    if record is None:
+        raise SandboxError(f"sandbox not found: {sandbox_id}")
+    if record.status != "running":
+        _docker(["start", record.name])
+    refresh_touch(spec, record.name)
+    append_audit(spec, paths, "sandbox.attach", sandbox_id, {})
+    shell = ["sh"]
+    probe = _docker(["exec", record.name, "sh", "-c", "command -v bash"], check=False)
+    if probe.returncode == 0 and (probe.stdout or "").strip():
+        shell = ["bash"]
+    _require_docker()
+    tty = sys.stdin.isatty() and sys.stdout.isatty()
+    args = ["docker", "exec", "-i", "-w", spec.workdir]
+    if tty:
+        args.append("-t")
+    args.extend([record.name, *shell])
+    result = subprocess.run(args, check=False)
+    refresh_touch(spec, record.name)
+    return int(result.returncode)
+
+
+def _host_pids(name: str) -> list[tuple[int, str]]:
+    result = _docker(["top", name, "-eo", "pid,args"], check=False)
+    if result.returncode != 0:
+        return []
+    lines = (result.stdout or "").splitlines()
+    rows: list[tuple[int, str]] = []
+    for line in lines[1:]:
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        try:
+            pid = int(parts[0])
+        except ValueError:
+            continue
+        rows.append((pid, parts[1]))
+    return rows
+
+
+def interrupt_sandbox(sandbox_id: str) -> int:
+    spec, paths = load_sandbox_spec()
+    record = find_record(paths, spec, sandbox_id)
+    if record is None:
+        raise SandboxError(f"sandbox not found: {sandbox_id}")
+    if record.status != "running":
+        append_audit(spec, paths, "sandbox.interrupt", sandbox_id, {"matched": 0})
+        return 0
+    inspect = _docker(["inspect", record.name])
+    main_pid = int(json.loads(inspect.stdout)[0].get("State", {}).get("Pid") or 0)
+    matched = 0
+    for pid, _args in _host_pids(record.name):
+        if main_pid and pid == main_pid:
+            continue
+        if _signal_pid(pid, signal.SIGINT):
+            matched += 1
+    append_audit(spec, paths, "sandbox.interrupt", sandbox_id, {"matched": matched})
+    refresh_touch(spec, record.name)
+    return 0
+
+
+def _signal_pid(pid: int, sig: signal.Signals) -> bool:
+    try:
+        os.kill(pid, sig)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        result = subprocess.run(
+            ["sudo", "-n", "kill", f"-{int(sig)}", str(pid)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        return result.returncode == 0
+
+
+def reap_sandboxes(*, idle_minutes: int | None = None) -> int:
+    spec, paths = load_sandbox_spec()
+    cutoff = spec.idle_minutes if idle_minutes is None else idle_minutes
+    if cutoff < 0:
+        raise SandboxError("idle minutes must be >= 0")
+    now = datetime.now(UTC)
+    reaped: list[str] = []
+    for record in _inspect_records(paths, spec):
+        if record.status != "running":
+            continue
+        touched = record.touched_at
+        if touched is None:
+            continue
+        age_minutes = (now - touched).total_seconds() / 60.0
+        if age_minutes >= cutoff:
+            _docker(["stop", record.name], check=False)
+            reaped.append(record.id)
+            append_audit(
+                spec,
+                paths,
+                "sandbox.reap",
+                record.id,
+                {"age_minutes": round(age_minutes, 3), "idle_minutes": cutoff},
+            )
+    if reaped:
+        print("\n".join(reaped))
+    return 0
+
+
+def down_sandbox(sandbox_id: str | None = None) -> int:
+    spec, paths = load_sandbox_spec()
+    records = _inspect_records(paths, spec)
+    if sandbox_id:
+        targets = [r for r in records if r.id == sandbox_id]
+        if not targets:
+            append_audit(spec, paths, "sandbox.down", sandbox_id, {"missing": True})
+            return 0
+    else:
+        targets = records
+    for record in targets:
+        _docker(["rm", "-f", record.name], check=False)
+        _docker(["volume", "rm", "-f", volume_name(record.id)], check=False)
+        append_audit(spec, paths, "sandbox.down", record.id, {})
+    return 0
+
+
+def pool_fill() -> int:
+    spec, paths = load_sandbox_spec()
+    desired = spec.pool.size
+    warm = [
+        r for r in _inspect_records(paths, spec) if r.role == ROLE_WARM and r.status == "running"
+    ]
+    created: list[str] = []
+    while len(warm) + len(created) < desired:
+        sid = new_sandbox_id()
+        _create_container(spec, paths, sid, role=ROLE_WARM)
+        created.append(sid)
+        append_audit(spec, paths, "sandbox.pool_fill", sid, {"role": ROLE_WARM})
+    if created:
+        print("\n".join(created))
+    return 0
+
+
+def cmd_create(sandbox_id: str | None = None) -> int:
+    try:
+        return create_sandbox(sandbox_id)
+    except (SandboxError, SzejoDiscoveryError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def cmd_ls() -> int:
+    try:
+        return list_sandboxes()
+    except (SandboxError, SzejoDiscoveryError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def cmd_exec(sandbox_id: str, command: list[str]) -> int:
+    try:
+        return exec_sandbox(sandbox_id, command)
+    except (SandboxError, SzejoDiscoveryError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def cmd_attach(sandbox_id: str) -> int:
+    try:
+        return attach_sandbox(sandbox_id)
+    except (SandboxError, SzejoDiscoveryError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def cmd_interrupt(sandbox_id: str) -> int:
+    try:
+        return interrupt_sandbox(sandbox_id)
+    except (SandboxError, SzejoDiscoveryError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def cmd_reap(idle_minutes: int | None = None) -> int:
+    try:
+        return reap_sandboxes(idle_minutes=idle_minutes)
+    except (SandboxError, SzejoDiscoveryError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def cmd_down(sandbox_id: str | None = None) -> int:
+    try:
+        return down_sandbox(sandbox_id)
+    except (SandboxError, SzejoDiscoveryError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def cmd_pool_fill() -> int:
+    try:
+        return pool_fill()
+    except (SandboxError, SzejoDiscoveryError) as exc:
+        print(str(exc), file=sys.stderr)
+        return 1

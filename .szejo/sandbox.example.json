@@ -1,6 +1,19 @@
 {
   "version": 1,
-  "image": "example.com/szejo/sandbox:latest",
+  "image": "busybox:1.37.0",
+  "user": "65534:65534",
+  "workdir": "/workspace",
+  "idle_minutes": 30,
+  "audit_log": ".szejo/audit.json",
+  "resources": {
+    "memory": "256m",
+    "cpus": "0.5",
+    "pids": 64
+  },
+  "pool": {
+    "size": 1
+  },
+  "network": "none",
   "egress_allowlist": [
     "example.com"
   ]

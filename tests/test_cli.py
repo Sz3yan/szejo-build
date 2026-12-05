@@ -53,7 +53,6 @@ def test_version() -> None:
 @pytest.mark.parametrize(
     "args",
     [
-        ["sandbox"],
         ["doctor"],
         ["discover"],
         ["register"],
@@ -69,23 +68,30 @@ def test_stubs_exit_nonzero_with_message(args: list[str]) -> None:
 
 
 def test_stub_discovers_szejo_from_repo_root() -> None:
-    result = _run(["sandbox"])
+    result = _run(["doctor"])
     assert result.returncode == 1
     assert "not implemented yet" in result.stderr
     assert "no .szejo/" not in result.stderr
 
 
 def test_stub_fails_when_szejo_missing(tmp_path: Path) -> None:
-    result = _run(["sandbox"], cwd=tmp_path)
+    result = _run(["doctor"], cwd=tmp_path)
     assert result.returncode == 1
     assert "no .szejo/" in result.stderr
 
 
-def test_network_env_secrets_require_subcommand() -> None:
-    for name in ("network", "env", "secrets"):
+def test_network_env_secrets_sandbox_require_subcommand() -> None:
+    for name in ("network", "env", "secrets", "sandbox"):
         result = _run([name])
         assert result.returncode == 1
         assert "usage:" in result.stderr.lower()
+
+
+def test_sandbox_help_lists_lifecycle() -> None:
+    result = _run(["sandbox", "--help"])
+    assert result.returncode == 0
+    for name in ("create", "exec", "attach", "interrupt", "reap", "down", "ls", "pool"):
+        assert name in result.stdout
 
 
 def test_daemon_exits_cleanly_on_sigterm() -> None:
