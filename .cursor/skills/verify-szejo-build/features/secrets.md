@@ -5,10 +5,11 @@ Bootstrap for local age keys and committed encrypted examples. Dummy values only
 ## Sub-features
 
 - `secrets-init` creates `$SZEJO_AGE_KEY_FILE` or `~/.config/sops/age/keys.txt` when missing; second run is a no-op; private key is never printed.
-- `secrets-check` decrypts every committed `.szejo/*.sops.*` with the configured key and fails if plaintext `.szejo/secrets.json` (or other non-allowlisted `.szejo/*.json`) is tracked.
+- `secrets-check` decrypts every committed `.szejo/*.sops.*` with the configured key, fails if plaintext `.szejo/secrets.json` is tracked, and fails if a non-example sops file is encrypted to the public test fixture recipient.
 - `secrets-decrypt` writes plaintext to a temp file by default, or to `--output` / `--stdout` when asked.
-- `secrets-edit` wraps `sops` against a `.szejo/*.sops.*` file.
+- `secrets-edit` wraps `sops`; for non-example files it passes `--age` from the local key and refuses fixture-recipient files.
 - `secrets-ignore` keeps local `.szejo/secrets.json` gitignored.
+- `.sops.yaml` creation rules cover `.szejo/*.example.sops.*` only.
 
 ## How to get to it (user POV)
 
@@ -28,6 +29,8 @@ Preconditions:
 - **Check fixture.** `szejo secrets check` exits `0` and prints `secrets check passed`.
 - **Negative tracked plaintext.** In a throwaway git repo with `.szejo/secrets.json` force-added, `szejo secrets check` exits `1` and mentions a tracked plaintext secret file.
 - **Negative decrypt.** Point `SZEJO_AGE_KEY_FILE` at a fresh unrelated age key; `szejo secrets check` exits `1` with decrypt failure.
+- **Negative fixture recipient on real file.** Copy the example sops blob to `.szejo/secrets.sops.json`; `szejo secrets check` and `szejo secrets edit` exit `1` mentioning the test fixture recipient.
+- **Real encrypt.** With a local age key and a non-interactive `EDITOR`, `szejo secrets edit .szejo/secrets.sops.json` writes a file whose `sops.age[].recipient` is the local public key (not the fixture).
 - **Ignore.** Create `.szejo/secrets.json` from the example; `git status --ignored` lists it under ignored files.
 - **Help.** `szejo --help` lists `secrets`.
 - **Proof.** Save transcripts under `/tmp/verify-szejo-build/<run-id>/secrets/`.

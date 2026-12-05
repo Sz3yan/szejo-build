@@ -28,7 +28,11 @@ keys to string values (dummy example: `{"example_token": "not-a-real-secret"}`).
 | `secrets.example.sops.json` | Committed encrypted example (test age key only). |
 | `secrets.sops.json` | Local encrypted secrets. Gitignored. |
 
-Encrypted files match `.szejo/*.sops.*`. Creation rules live in repo-root `.sops.yaml`.
+Encrypted files match `.szejo/*.sops.*`. Repo-root `.sops.yaml` only covers
+`.szejo/*.example.sops.*` (test fixture recipient). Real files never use that rule:
+`szejo secrets edit` derives the recipient from the local age key and passes
+`--age` explicitly. `check` / `edit` fail closed if a non-example sops file is
+encrypted to the public test fixture recipient.
 
 Age private key resolution:
 

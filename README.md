@@ -27,6 +27,8 @@ szejo secrets decrypt --stdout .szejo/secrets.example.sops.json
 Age key: `$SZEJO_AGE_KEY_FILE`, else `~/.config/sops/age/keys.txt`.
 Plaintext `.szejo/secrets.json` is local-only (gitignored). Committed encrypted
 example: `.szejo/secrets.example.sops.json` (test key under `tests/fixtures/`).
+`.sops.yaml` only encrypts `*.example.sops.*`; real files use the local age
+recipient via `szejo secrets edit`.
 
 ## Verify
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -14,6 +15,7 @@ SZEJO_AGE_KEY_ENV = "SZEJO_AGE_KEY_FILE"
 SOPS_AGE_KEY_ENV = "SOPS_AGE_KEY_FILE"
 DEFAULT_AGE_KEY_REL = Path(".config") / "sops" / "age" / "keys.txt"
 PLAINTEXT_SECRET_NAME = "secrets.json"
+TEST_FIXTURE_AGE_RECIPIENT = "age1p3426gzq2eshpv8z588ylky0uqgdphn4dfv8gxkml7sd7vslfuuskvmyp8"
 
 
 class SecretsError(Exception):
@@ -42,6 +44,30 @@ def _require_tool(name: str) -> None:
         raise SecretsError(f"required tool not found on PATH: {name}")
 
 
+def require_age_key_file() -> Path:
+    path = resolve_age_key_file()
+    if not path.is_file():
+        raise SecretsError(f"age key not found: {path} (run: szejo secrets init)")
+    return path
+
+
+def local_age_recipient() -> str:
+    key = require_age_key_file()
+    _require_tool("age-keygen")
+    result = subprocess.run(
+        ["age-keygen", "-y", str(key)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise SecretsError(result.stderr.strip() or "failed to read public key")
+    recipient = result.stdout.strip()
+    if not recipient:
+        raise SecretsError(f"empty public key from {key}")
+    return recipient
+
+
 def init_age_key() -> int:
     _require_tool("age-keygen")
     path = resolve_age_key_file()
@@ -58,17 +84,17 @@ def init_age_key() -> int:
     if result.returncode != 0:
         raise SecretsError(result.stderr.strip() or "age-keygen failed")
     path.chmod(0o600)
-    pub = subprocess.run(
-        ["age-keygen", "-y", str(path)],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if pub.returncode != 0:
-        raise SecretsError(pub.stderr.strip() or "failed to read public key")
     print(f"created age key at {path}")
-    print(f"public key: {pub.stdout.strip()}")
+    print(f"public key: {local_age_recipient()}")
     return 0
+
+
+def _is_sops_name(name: str) -> bool:
+    return ".sops." in name
+
+
+def _is_example_sops(path: Path) -> bool:
+    return ".example.sops." in path.name
 
 
 def _sops_file_from_args(paths: SzejoPaths, file_arg: str | None) -> Path:
@@ -86,16 +112,57 @@ def _sops_file_from_args(paths: SzejoPaths, file_arg: str | None) -> Path:
     raise SecretsError("no sops file given and no .szejo/secrets.sops.json found")
 
 
+def _age_recipients_in_file(path: Path) -> list[str]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SecretsError(f"cannot read sops metadata from {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SecretsError(f"expected JSON object in {path}")
+    sops_meta = data.get("sops")
+    if not isinstance(sops_meta, dict):
+        raise SecretsError(f"missing sops metadata in {path}")
+    age_entries = sops_meta.get("age") or []
+    if not isinstance(age_entries, list):
+        raise SecretsError(f"invalid sops.age metadata in {path}")
+    recipients: list[str] = []
+    for entry in age_entries:
+        if isinstance(entry, dict):
+            recipient = entry.get("recipient")
+            if isinstance(recipient, str) and recipient:
+                recipients.append(recipient)
+    return recipients
+
+
+def _fixture_recipient_error(path: Path) -> str:
+    return (
+        f"{path} is encrypted to the public test fixture age recipient; "
+        "re-encrypt with your local age key (szejo secrets init)"
+    )
+
+
+def reject_fixture_recipient(path: Path) -> None:
+    if _is_example_sops(path):
+        return
+    if TEST_FIXTURE_AGE_RECIPIENT in _age_recipients_in_file(path):
+        raise SecretsError(_fixture_recipient_error(path))
+
+
 def edit_secrets(file_arg: str | None) -> int:
     _require_tool("sops")
     paths = find_szejo_paths()
     target = _sops_file_from_args(paths, file_arg)
-    if not target.is_file():
-        raise SecretsError(f"missing sops file: {target}")
-    key = resolve_age_key_file()
-    if not key.is_file():
-        raise SecretsError(f"age key not found: {key} (run: szejo secrets init)")
-    result = subprocess.run(["sops", str(target)], env=_sops_env(), check=False)
+    recipient = local_age_recipient()
+    if _is_example_sops(target):
+        if not target.is_file():
+            raise SecretsError(f"missing sops file: {target}")
+        cmd = ["sops", str(target)]
+    else:
+        if target.is_file():
+            reject_fixture_recipient(target)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        cmd = ["sops", "--config", os.devnull, "--age", recipient, str(target)]
+    result = subprocess.run(cmd, env=_sops_env(), check=False)
     return int(result.returncode)
 
 
@@ -112,9 +179,9 @@ def decrypt_secrets(
     target = _sops_file_from_args(paths, file_arg)
     if not target.is_file():
         raise SecretsError(f"missing sops file: {target}")
-    key = resolve_age_key_file()
-    if not key.is_file():
-        raise SecretsError(f"age key not found: {key} (run: szejo secrets init)")
+    require_age_key_file()
+    if not _is_example_sops(target):
+        reject_fixture_recipient(target)
     result = subprocess.run(
         ["sops", "-d", str(target)],
         env=_sops_env(),
@@ -157,28 +224,25 @@ def _git_ls_files(root: Path, patterns: Sequence[str]) -> list[str]:
     return [p for p in result.stdout.decode("utf-8").split("\0") if p]
 
 
-def _is_sops_relpath(rel: str) -> bool:
-    name = Path(rel).name
-    return ".sops." in name
-
-
 def _is_allowlisted_szejo_json(rel: str) -> bool:
     name = Path(rel).name
     if name == "environment.json":
         return True
     if name.endswith(".example.json"):
         return True
-    if _is_sops_relpath(rel):
+    if _is_sops_name(name):
         return True
     return False
+
+
+def _local_sops_files(paths: SzejoPaths) -> list[Path]:
+    return sorted(p for p in paths.szejo_dir.glob("*.sops.*") if p.is_file())
 
 
 def check_secrets() -> int:
     _require_tool("sops")
     paths = find_szejo_paths()
-    key = resolve_age_key_file()
-    if not key.is_file():
-        raise SecretsError(f"age key not found: {key} (run: szejo secrets init)")
+    require_age_key_file()
 
     tracked = _git_ls_files(paths.root, [".szejo"])
     failures: list[str] = []
@@ -191,7 +255,7 @@ def check_secrets() -> int:
         if path.suffix == ".json" and not _is_allowlisted_szejo_json(rel):
             failures.append(f"plaintext .szejo JSON is tracked by git: {rel}")
 
-    sops_files = [rel for rel in tracked if _is_sops_relpath(rel)]
+    sops_files = [rel for rel in tracked if _is_sops_name(Path(rel).name)]
     if not sops_files:
         failures.append("no committed .szejo/*.sops.* files found")
 
@@ -207,6 +271,14 @@ def check_secrets() -> int:
         if result.returncode != 0:
             msg = result.stderr.strip() or "decrypt failed"
             failures.append(f"decrypt failed for {rel}: {msg}")
+
+    for target in _local_sops_files(paths):
+        if _is_example_sops(target):
+            continue
+        try:
+            reject_fixture_recipient(target)
+        except SecretsError as exc:
+            failures.append(str(exc))
 
     if failures:
         for line in failures:

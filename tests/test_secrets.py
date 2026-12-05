@@ -169,6 +169,77 @@ def test_check_fails_when_decrypt_impossible(tmp_path: Path) -> None:
     assert "decrypt failed" in result.stderr
 
 
+def test_check_fails_when_real_file_uses_fixture_recipient(tmp_path: Path) -> None:
+    local_key = tmp_path / "local.txt"
+    gen = subprocess.run(
+        ["age-keygen", "-o", str(local_key)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert gen.returncode == 0, gen.stderr
+    real = REPO_ROOT / ".szejo" / "secrets.sops.json"
+    real.write_text(EXAMPLE_SOPS.read_text(encoding="utf-8"), encoding="utf-8")
+    try:
+        check = _run(["secrets", "check"], env=_fixture_env())
+        assert check.returncode == 1
+        assert "test fixture age recipient" in check.stderr
+        edit = _run(
+            ["secrets", "edit", str(real)],
+            env={"SZEJO_AGE_KEY_FILE": str(local_key)},
+        )
+        assert edit.returncode == 1
+        assert "test fixture age recipient" in edit.stderr
+    finally:
+        real.unlink(missing_ok=True)
+
+
+def test_edit_encrypts_real_file_to_local_recipient(tmp_path: Path) -> None:
+    local_key = tmp_path / "local.txt"
+    gen = subprocess.run(
+        ["age-keygen", "-o", str(local_key)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert gen.returncode == 0, gen.stderr
+    pub = subprocess.run(
+        ["age-keygen", "-y", str(local_key)],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    assert pub.startswith("age1")
+    assert pub != "age1p3426gzq2eshpv8z588ylky0uqgdphn4dfv8gxkml7sd7vslfuuskvmyp8"
+
+    real = REPO_ROOT / ".szejo" / "secrets.sops.json"
+    plain = tmp_path / "plain.json"
+    plain.write_text('{"example_token": "not-a-real-secret"}\n', encoding="utf-8")
+    editor = tmp_path / "editor.sh"
+    editor.write_text(f"#!/bin/sh\ncp '{plain}' \"$1\"\n", encoding="utf-8")
+    editor.chmod(0o755)
+    real.unlink(missing_ok=True)
+    try:
+        result = _run(
+            ["secrets", "edit", str(real)],
+            env={
+                "SZEJO_AGE_KEY_FILE": str(local_key),
+                "EDITOR": str(editor),
+                "SOPS_EDITOR": str(editor),
+            },
+        )
+        assert result.returncode == 0, result.stderr
+        assert real.is_file()
+        data = json.loads(real.read_text(encoding="utf-8"))
+        recipients = [entry["recipient"] for entry in data["sops"]["age"]]
+        assert recipients == [pub]
+        assert "age1p3426gzq2eshpv8z588ylky0uqgdphn4dfv8gxkml7sd7vslfuuskvmyp8" not in recipients
+        check = _run(["secrets", "check"], env=_fixture_env())
+        assert check.returncode == 0, check.stderr
+    finally:
+        real.unlink(missing_ok=True)
+
+
 @pytest.mark.skipif(not FIXTURE_KEY.is_file(), reason="fixture key missing")
 def test_fixture_key_is_labelled() -> None:
     text = FIXTURE_KEY.read_text(encoding="utf-8")
