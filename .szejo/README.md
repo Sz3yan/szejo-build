@@ -89,10 +89,39 @@ sandbox uses them.
 Commands: `szejo sandbox create|exec|attach|interrupt|reap|down|ls` and
 `szejo sandbox pool fill`. All are idempotent. `reap` is safe to cron.
 
+## Network contract
+
+| Name | Role |
+| --- | --- |
+| `ServiceDocument` | `.szejo/service.json` (`version`, `services[]`) |
+| `ServiceEntry` | `id`, `address`, `port`, `exposure` (`tailnet`\|`public`), `routes`, `egress_allowlist` |
+| `NetworkClient` | `network/clients/<id>.json`; `status` is `present` or `missing` |
+| `PublicApproval` | For `exposure=public` only: `pending` or `approved` (human-only) |
+| Schemas | `.szejo/schemas/*.schema.json` (draft 2020-12) |
+
+| Path | Role |
+| --- | --- |
+| `service.example.json` | Committed service fixture |
+| `env.example.json` | Committed non-secret compose env map |
+| `schemas/` | Committed JSON Schemas for service, client, sandbox, environment, env |
+| `../network/clients/*.example.json` | Committed client fixtures |
+
+`szejo doctor` validates every present schema-mapped `.szejo/` file and names
+the file, JSON path, and reason on failure. `szejo discover` upserts all
+services into `network/clients/` and marks disappeared services `missing`
+(never deletes). `szejo register <id>` upserts one. Both are idempotent
+(atomic temp + rename). Public clients are written `pending`; only a human edit
+sets `approved`, which discover/register preserve. `szejo network render` turns
+client files into `network/render/ingress-envoy.json` and
+`network/render/egress-envoy.json` (reuses `egress.render_envoy_config`; render
+only). `szejo env sync` writes `.szejo/env.json` (else the example) into
+`szejo-build.env` without touching secrets.
+
 ## Other examples
 
-- `network.example.json` — host and egress shape for later `szejo network` commands
 - `sandbox.example.json` — sandbox defaults for `szejo sandbox`
+- `service.example.json` — services for `discover` / `register`
+- `env.example.json` — non-secret compose env for `env sync`
 
 Copy an example to the non-example name only on a machine you control. Never
 commit real hostnames, IPs, keys, or tokens.

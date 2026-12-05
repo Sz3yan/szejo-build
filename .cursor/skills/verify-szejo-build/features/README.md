@@ -30,4 +30,5 @@ Maintained source for verifying user-facing `szejo` behavior. Read this index, t
 - [Secrets (sops+age)](./secrets.md)
 - [Local stack (`up` / `down` / `status`)](./up.md)
 - [Sandbox](./sandbox.md)
+- [Network contract](./network-contract.md)
 - [Merge gate `make check`](./make-check.md)

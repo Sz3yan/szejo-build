@@ -5,9 +5,10 @@ Infra and guardrails for any coding agent, on hardware you own, where only a hum
 ## Status
 
 Python CLI with sops+age secrets, `szejo up` / `down` / `status` for a local
-compose stack, and hardened `szejo sandbox` containers (`network: none` or
-`network: egress-proxy` with an Envoy allowlist). Later PRs add network
-commands. Out-of-scope deploy/OIDC/Vault surfaces stay stubbed.
+compose stack, hardened `szejo sandbox` containers (`network: none` or
+`network: egress-proxy` with an Envoy allowlist), and a network contract
+(`doctor`, `discover` / `register`, `network render`, `env sync`). Out-of-scope
+deploy/OIDC/Vault surfaces stay stubbed.
 
 ## Setup
 
@@ -65,6 +66,23 @@ proxy; `egress_allowlist` is a list of rule objects (domain / methods / paths /
 `https_connect`). Method and path apply to HTTP; HTTPS is CONNECT to host:443
 only (no MITM).
 
+## Network contract
+
+```bash
+szejo doctor
+cp .szejo/service.example.json .szejo/service.json
+szejo discover
+szejo register example-api
+szejo network render
+szejo env sync
+```
+
+Schemas live under `.szejo/schemas/`. `discover` / `register` write
+`network/clients/<id>.json` (idempotent, atomic). Public exposure stays
+`pending` until a human sets `approved`. `network render` writes Envoy ingress
+and egress JSON under `network/render/` (no live reload). `env sync` writes
+non-secret keys from `.szejo/env.json` into `szejo-build.env`.
+
 ## Verify
 
 ```bash
@@ -74,9 +92,10 @@ make check
 Also exercise the CLI:
 
 ```bash
-szejo --help
-szejo --version
-szejo secrets check
+bin/szejo --help
+bin/szejo --version
+bin/szejo doctor
+bin/szejo secrets check
 szejo up
 szejo status
 szejo down
@@ -88,7 +107,9 @@ szejo sandbox down
 ## Layout
 
 - `src/szejo/` — package and CLI
-- `.szejo/` — config examples, secrets example, shared cloud-agent `environment.json` (see `.szejo/README.md`)
+- `bin/szejo` — repo-local CLI entry
+- `.szejo/` — config examples, schemas, secrets example, shared cloud-agent `environment.json` (see `.szejo/README.md`)
+- `network/clients/` — discovered client fixtures (`*.example.json` committed)
 - `.sops.yaml` — creation rules for `.szejo/*.sops.*`
 - `szejo-build.docker-compose.yaml` — local stack brought up by `szejo up`
 - `AGENTS.md` — rules for agents working in this repo

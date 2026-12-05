@@ -5,9 +5,13 @@ import sys
 from collections.abc import Callable, Sequence
 
 from szejo import __version__
+from szejo.clients import cmd_discover, cmd_register
 from szejo.compose import ComposeError, down_stack, status_stack, up_stack
 from szejo.daemon import run_daemon
 from szejo.discovery import SzejoDiscoveryError, find_szejo_paths
+from szejo.doctor import run_doctor
+from szejo.envsync import cmd_env_sync
+from szejo.network import cmd_network_render
 from szejo.sandbox import (
     cmd_attach,
     cmd_create,
@@ -106,15 +110,25 @@ def _cmd_sandbox_pool_fill(_: argparse.Namespace) -> int:
 
 
 def _cmd_doctor(_: argparse.Namespace) -> int:
-    return _stub("doctor")
+    try:
+        return run_doctor()
+    except SzejoDiscoveryError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
 
 
 def _cmd_discover(_: argparse.Namespace) -> int:
-    return _stub("discover")
+    err = _discover_or_fail()
+    if err is not None:
+        return err
+    return cmd_discover()
 
 
-def _cmd_register(_: argparse.Namespace) -> int:
-    return _stub("register")
+def _cmd_register(args: argparse.Namespace) -> int:
+    err = _discover_or_fail()
+    if err is not None:
+        return err
+    return cmd_register(args.id)
 
 
 def _cmd_deploy(_: argparse.Namespace) -> int:
@@ -122,11 +136,17 @@ def _cmd_deploy(_: argparse.Namespace) -> int:
 
 
 def _cmd_network_render(_: argparse.Namespace) -> int:
-    return _stub("network render")
+    err = _discover_or_fail()
+    if err is not None:
+        return err
+    return cmd_network_render()
 
 
 def _cmd_env_sync(_: argparse.Namespace) -> int:
-    return _stub("env sync")
+    err = _discover_or_fail()
+    if err is not None:
+        return err
+    return cmd_env_sync()
 
 
 def _cmd_secrets_init(_: argparse.Namespace) -> int:
@@ -178,6 +198,14 @@ def _cmd_daemon(_: argparse.Namespace) -> int:
     return run_daemon()
 
 
+def _cmd_help(parser: argparse.ArgumentParser) -> Callable[[argparse.Namespace], int]:
+    def _inner(_: argparse.Namespace) -> int:
+        parser.print_help()
+        return 0
+
+    return _inner
+
+
 def _need_subcommand(parser: argparse.ArgumentParser) -> Callable[[argparse.Namespace], int]:
     def _inner(_: argparse.Namespace) -> int:
         parser.print_help(sys.stderr)
@@ -197,6 +225,9 @@ def build_parser() -> argparse.ArgumentParser:
         version=f"szejo {__version__}",
     )
     sub = parser.add_subparsers(dest="command")
+
+    p_help = sub.add_parser("help", help="show this help message")
+    p_help.set_defaults(func=_cmd_help(parser))
 
     p_up = sub.add_parser("up", help="bring up local szejo services from compose")
     p_up.set_defaults(func=_cmd_up)
@@ -284,19 +315,23 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_sandbox_pool_fill.set_defaults(func=_cmd_sandbox_pool_fill)
 
-    p_doctor = sub.add_parser("doctor", help="check local szejo health (not implemented yet)")
+    p_doctor = sub.add_parser(
+        "doctor",
+        help="validate present .szejo config files against committed schemas",
+    )
     p_doctor.set_defaults(func=_cmd_doctor)
 
     p_discover = sub.add_parser(
         "discover",
-        help="discover network peers (not implemented yet)",
+        help="write network/clients from .szejo/service.json (idempotent)",
     )
     p_discover.set_defaults(func=_cmd_discover)
 
     p_register = sub.add_parser(
         "register",
-        help="register this host (not implemented yet)",
+        help="write one network/clients/<id>.json from .szejo/service.json",
     )
+    p_register.add_argument("id", help="service id to register")
     p_register.set_defaults(func=_cmd_register)
 
     p_deploy = sub.add_parser(
@@ -316,7 +351,7 @@ def build_parser() -> argparse.ArgumentParser:
     network_sub = p_network.add_subparsers(dest="network_command")
     p_network_render = network_sub.add_parser(
         "render",
-        help="render network config (not implemented yet)",
+        help="render Envoy ingress and egress configs from network/clients",
     )
     p_network_render.set_defaults(func=_cmd_network_render)
 
@@ -325,7 +360,7 @@ def build_parser() -> argparse.ArgumentParser:
     env_sub = p_env.add_subparsers(dest="env_command")
     p_env_sync = env_sub.add_parser(
         "sync",
-        help="sync environment config (not implemented yet)",
+        help="write non-secret .szejo/env.json into szejo-build.env",
     )
     p_env_sync.set_defaults(func=_cmd_env_sync)
 

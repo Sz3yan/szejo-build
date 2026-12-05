@@ -14,7 +14,8 @@ def test_find_szejo_paths_from_repo() -> None:
     assert paths.root == REPO_ROOT
     assert paths.szejo_dir == REPO_ROOT / ".szejo"
     assert paths.config_path("environment").is_file()
-    assert paths.example_path("network").is_file()
+    assert paths.example_path("service").is_file()
+    assert paths.example_path("sandbox").is_file()
 
 
 def test_find_szejo_paths_from_nested_cwd(tmp_path: Path) -> None:

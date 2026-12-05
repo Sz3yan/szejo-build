@@ -17,3 +17,8 @@ build/
 !.szejo/environment.json
 .szejo/*.sops.yaml
 !.szejo/*.example.sops.yaml
+
+network/clients/*.json
+!network/clients/*.example.json
+network/render/
+szejo-build.env
