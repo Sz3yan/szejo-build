@@ -7,6 +7,13 @@ from collections.abc import Callable, Sequence
 from szejo import __version__
 from szejo.daemon import run_daemon
 from szejo.discovery import SzejoDiscoveryError, find_szejo_paths
+from szejo.secrets import (
+    SecretsError,
+    check_secrets,
+    decrypt_secrets,
+    edit_secrets,
+    init_age_key,
+)
 
 STUB_MESSAGE = "not implemented yet"
 
@@ -58,6 +65,51 @@ def _cmd_network_render(_: argparse.Namespace) -> int:
 
 def _cmd_env_sync(_: argparse.Namespace) -> int:
     return _stub("env sync")
+
+
+def _cmd_secrets_init(_: argparse.Namespace) -> int:
+    try:
+        return init_age_key()
+    except SecretsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def _cmd_secrets_edit(args: argparse.Namespace) -> int:
+    err = _discover_or_fail()
+    if err is not None:
+        return err
+    try:
+        return edit_secrets(args.file)
+    except SecretsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def _cmd_secrets_decrypt(args: argparse.Namespace) -> int:
+    err = _discover_or_fail()
+    if err is not None:
+        return err
+    try:
+        return decrypt_secrets(
+            args.file,
+            stdout=bool(args.stdout),
+            output=args.output,
+        )
+    except SecretsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+
+def _cmd_secrets_check(_: argparse.Namespace) -> int:
+    err = _discover_or_fail()
+    if err is not None:
+        return err
+    try:
+        return check_secrets()
+    except SecretsError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
 
 
 def _cmd_daemon(_: argparse.Namespace) -> int:
@@ -137,6 +189,57 @@ def build_parser() -> argparse.ArgumentParser:
         help="sync environment config (not implemented yet)",
     )
     p_env_sync.set_defaults(func=_cmd_env_sync)
+
+    p_secrets = sub.add_parser("secrets", help="sops+age secrets bootstrap")
+    p_secrets.set_defaults(func=_need_subcommand(p_secrets))
+    secrets_sub = p_secrets.add_subparsers(dest="secrets_command")
+
+    p_secrets_init = secrets_sub.add_parser(
+        "init",
+        help="create a local age key if missing (never overwrites)",
+    )
+    p_secrets_init.set_defaults(func=_cmd_secrets_init)
+
+    p_secrets_edit = secrets_sub.add_parser(
+        "edit",
+        help="edit an encrypted .szejo/*.sops.* file via sops",
+    )
+    p_secrets_edit.add_argument(
+        "file",
+        nargs="?",
+        default=None,
+        help="sops file (default: .szejo/secrets.sops.json or the example)",
+    )
+    p_secrets_edit.set_defaults(func=_cmd_secrets_edit)
+
+    p_secrets_decrypt = secrets_sub.add_parser(
+        "decrypt",
+        help="decrypt a sops file to a temp file, --output path, or --stdout",
+    )
+    p_secrets_decrypt.add_argument(
+        "file",
+        nargs="?",
+        default=None,
+        help="sops file (default: .szejo/secrets.sops.json or the example)",
+    )
+    p_secrets_decrypt.add_argument(
+        "--stdout",
+        action="store_true",
+        help="write plaintext to stdout (default: temp file path only)",
+    )
+    p_secrets_decrypt.add_argument(
+        "--output",
+        metavar="PATH",
+        default=None,
+        help="write plaintext to PATH instead of a temp file",
+    )
+    p_secrets_decrypt.set_defaults(func=_cmd_secrets_decrypt)
+
+    p_secrets_check = secrets_sub.add_parser(
+        "check",
+        help="verify committed sops files decrypt and no plaintext secrets are tracked",
+    )
+    p_secrets_check.set_defaults(func=_cmd_secrets_check)
 
     return parser
 

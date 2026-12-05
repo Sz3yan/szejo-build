@@ -26,4 +26,5 @@ Maintained source for verifying user-facing `szejo` behavior. Read this index, t
 - [CLI help and version](./cli-help-version.md)
 - [Stub commands](./stub-commands.md)
 - [`.szejo` discovery](./szejo-discovery.md)
+- [Secrets (sops+age)](./secrets.md)
 - [Merge gate `make check`](./make-check.md)

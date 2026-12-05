@@ -13,4 +13,7 @@ build/
 
 .szejo/*.json
 !.szejo/*.example.json
+!.szejo/*.example.sops.json
 !.szejo/environment.json
+.szejo/*.sops.yaml
+!.szejo/*.example.sops.yaml
