@@ -1,0 +1,11 @@
+{
+  "name": "szejo-build",
+  "build": {
+    "dockerfile": "Dockerfile",
+    "context": ".."
+  },
+  "user": "ubuntu",
+  "install": "[ ! -d '/agent/repos/szejo-build' ] || cd '/agent/repos/szejo-build' || exit $?\nbash .cursor/install.sh",
+  "start": "[ ! -d '/agent/repos/szejo-build' ] || cd '/agent/repos/szejo-build' || exit $?\nbash .cursor/start.sh",
+  "generated": true
+}
