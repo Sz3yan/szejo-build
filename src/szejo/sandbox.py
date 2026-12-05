@@ -26,6 +26,8 @@ ROLE_ACTIVE = "active"
 ROLE_WARM = "warm"
 KEEPALIVE_CMD = ["sh", "-c", "while true; do sleep 86400; done"]
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+USER_PATTERN = re.compile(r"^([1-9][0-9]*):([0-9]+)$")
+WORKDIR_PATTERN = re.compile(r"^/[A-Za-z0-9/_.-]*$")
 
 
 class SandboxError(Exception):
@@ -128,15 +130,20 @@ def new_sandbox_id() -> str:
     return "sb-" + secrets.token_hex(6)
 
 
-def _is_root_user(user: str) -> bool:
-    value = user.strip().lower()
-    if value in {"root", "0", "0:0"}:
-        return True
-    if value.startswith("0:"):
-        return True
-    if value.endswith(":0") and value.split(":", 1)[0] in {"root", "0"}:
-        return True
-    return False
+def _parse_user(user: str) -> str:
+    match = USER_PATTERN.fullmatch(user.strip())
+    if match is None:
+        raise SandboxError("sandbox spec user must be numeric uid:gid with uid != 0")
+    return f"{match.group(1)}:{match.group(2)}"
+
+
+def _parse_workdir(workdir: str) -> str:
+    value = workdir.strip()
+    if ".." in value or not WORKDIR_PATTERN.fullmatch(value):
+        raise SandboxError(
+            "sandbox spec workdir must be an absolute path of [A-Za-z0-9/_.-] without '..'"
+        )
+    return value
 
 
 def _as_dict(data: Any, path: str) -> dict[str, Any]:
@@ -205,12 +212,8 @@ def parse_sandbox_spec(raw: dict[str, Any]) -> SandboxSpec:
     if version != 1:
         raise SandboxError(f"unsupported sandbox spec version: {version}")
     image = _as_str(data.get("image"), "image")
-    user = _as_str(data.get("user", "65534:65534"), "user")
-    if _is_root_user(user):
-        raise SandboxError("sandbox spec refuses root user")
-    workdir = _as_str(data.get("workdir", "/workspace"), "workdir")
-    if not workdir.startswith("/"):
-        raise SandboxError("sandbox spec workdir must be absolute")
+    user = _parse_user(_as_str(data.get("user", "65534:65534"), "user"))
+    workdir = _parse_workdir(_as_str(data.get("workdir", "/workspace"), "workdir"))
     idle_minutes = _as_int(data.get("idle_minutes", 30), "idle_minutes", minimum=0)
     audit_log = _as_str(data.get("audit_log", ".szejo/audit.json"), "audit_log")
     resources_raw = _as_dict(data.get("resources", {}), "resources")
@@ -447,27 +450,44 @@ def _ensure_volume(sandbox_id: str) -> None:
     _docker(["volume", "create", name])
 
 
+def _prepare_helper_args(spec: SandboxSpec, sandbox_id: str) -> list[str]:
+    return [
+        "run",
+        "--rm",
+        "--user",
+        "0:0",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,nodev,size=64m",
+        "--tmpfs",
+        "/run:rw,noexec,nosuid,nodev,size=16m",
+        "--mount",
+        f"type=volume,src={volume_name(sandbox_id)},dst={spec.workdir}",
+        "--cap-drop",
+        "ALL",
+        "--cap-add",
+        "CHOWN",
+        "--cap-add",
+        "FOWNER",
+        "--security-opt",
+        "no-new-privileges:true",
+        "--pids-limit",
+        str(spec.resources.pids),
+        "--memory",
+        spec.resources.memory,
+        "--cpus",
+        spec.resources.cpus,
+        "--network",
+        "none",
+        spec.image,
+    ]
+
+
 def _prepare_workspace(spec: SandboxSpec, sandbox_id: str) -> None:
     _ensure_volume(sandbox_id)
-    user = spec.user
-    uid, _, gid = user.partition(":")
-    owner = f"{uid}:{gid or uid}"
-    _docker(
-        [
-            "run",
-            "--rm",
-            "--user",
-            "0:0",
-            "--network",
-            "none",
-            "--mount",
-            f"type=volume,src={volume_name(sandbox_id)},dst={spec.workdir}",
-            spec.image,
-            "sh",
-            "-c",
-            f"chown -R {owner} '{spec.workdir}' && chmod 755 '{spec.workdir}'",
-        ]
-    )
+    base = _prepare_helper_args(spec, sandbox_id)
+    _docker([*base, "chown", "-R", spec.user, spec.workdir])
+    _docker([*base, "chmod", "755", spec.workdir])
 
 
 def _create_container(
