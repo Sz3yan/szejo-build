@@ -7,10 +7,12 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
-from szejo.sandbox import SandboxError, parse_sandbox_spec
+import szejo.sandbox as sandbox_mod
+from szejo.sandbox import SandboxError, interrupt_sandbox, parse_sandbox_spec
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ESCAPE_IMAGE = "szejo-sandbox-escape:test"
@@ -245,6 +247,92 @@ def test_host_network_spec_rejected() -> None:
                 "network": "host",
             }
         )
+
+
+def test_interrupt_uses_docker_exec_not_host_pids(monkeypatch: pytest.MonkeyPatch) -> None:
+    record = sandbox_mod.SandboxRecord(
+        id="sb-test",
+        name="szejo-sb-test",
+        role=sandbox_mod.ROLE_ACTIVE,
+        state=sandbox_mod.SandboxState.RUNNING,
+        status="running",
+        image=ESCAPE_IMAGE,
+        touched_at=None,
+    )
+    calls: list[list[str]] = []
+
+    def fake_docker(
+        args: list[str],
+        *,
+        check: bool = True,
+        capture: bool = True,
+        input_text: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        del check, capture, input_text
+        calls.append(list(args))
+        if args[:3] == ["exec", record.name, "ps"]:
+            return subprocess.CompletedProcess(
+                args=["docker", *args],
+                returncode=0,
+                stdout="PID COMMAND\n    1 sh -c while true; do sleep 86400; done\n"
+                "    7 sleep 86400\n   28 sleep 60\n",
+                stderr="",
+            )
+        if args[:3] == ["exec", record.name, "kill"]:
+            return subprocess.CompletedProcess(
+                args=["docker", *args],
+                returncode=0,
+                stdout="",
+                stderr="",
+            )
+        raise AssertionError(f"unexpected docker args: {args}")
+
+    monkeypatch.setattr(
+        sandbox_mod,
+        "load_sandbox_spec",
+        lambda: (MagicMock(), MagicMock()),
+    )
+    monkeypatch.setattr(sandbox_mod, "find_record", lambda *_a, **_k: record)
+    monkeypatch.setattr(sandbox_mod, "_docker", fake_docker)
+    monkeypatch.setattr(sandbox_mod, "append_audit", lambda *_a, **_k: None)
+    monkeypatch.setattr(sandbox_mod, "refresh_touch", lambda *_a, **_k: None)
+
+    assert interrupt_sandbox(record.id) == 0
+    assert any(c[:3] == ["exec", record.name, "ps"] for c in calls)
+    kill_calls = [c for c in calls if c[:3] == ["exec", record.name, "kill"]]
+    assert kill_calls
+    assert all(c[3:5] == ["-s", "INT"] for c in kill_calls)
+    assert {c[5] for c in kill_calls} == {"7", "28"}
+    assert not any(c and c[0] == "top" for c in calls)
+
+
+def test_proxy_ready_uses_docker_exec_not_host_tcp(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_docker(
+        args: list[str],
+        *,
+        check: bool = True,
+        capture: bool = True,
+        input_text: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        del check, capture, input_text
+        calls.append(list(args))
+        assert args[0] == "exec"
+        assert args[1] == "szejo-sb-proxy"
+        assert args[2] == "bash"
+        return subprocess.CompletedProcess(
+            args=["docker", *args],
+            returncode=0,
+            stdout="",
+            stderr="",
+        )
+
+    monkeypatch.setattr(sandbox_mod, "_docker", fake_docker)
+    assert sandbox_mod._proxy_ready("szejo-sb-proxy") is True
+    assert calls
+    assert "15001" in " ".join(calls[0])
+    assert not any("IPAddress" in str(c) for c in calls)
 
 
 def test_lifecycle_interrupt_and_inspect(escape_spec_file: None) -> None:

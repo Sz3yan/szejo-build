@@ -2,11 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import re
 import secrets
-import signal
-import socket
 import subprocess
 import sys
 import time
@@ -575,21 +572,27 @@ def _ensure_proxy(spec: SandboxSpec, paths: SzejoPaths, sandbox_id: str) -> None
         if inspect.returncode != 0:
             time.sleep(0.2)
             continue
-        networks = json.loads(inspect.stdout)[0].get("NetworkSettings", {}).get("Networks") or {}
-        internal = networks.get(network_name(sandbox_id)) or {}
-        ip = str(internal.get("IPAddress") or "")
-        if ip and _tcp_open(ip, PROXY_LISTEN_PORT):
+        if not json.loads(inspect.stdout)[0].get("State", {}).get("Running"):
+            time.sleep(0.2)
+            continue
+        if _proxy_ready(name):
             return
         time.sleep(0.2)
     raise SandboxError(f"envoy proxy failed to become ready: {name}")
 
 
-def _tcp_open(host: str, port: int) -> bool:
-    try:
-        with socket.create_connection((host, port), timeout=0.5):
-            return True
-    except OSError:
-        return False
+def _proxy_ready(name: str) -> bool:
+    probe = _docker(
+        [
+            "exec",
+            name,
+            "bash",
+            "-c",
+            f"timeout 0.5 bash -c '</dev/tcp/127.0.0.1/{PROXY_LISTEN_PORT}'",
+        ],
+        check=False,
+    )
+    return probe.returncode == 0
 
 
 def sync_egress_audit(spec: SandboxSpec, paths: SzejoPaths, sandbox_id: str) -> None:
@@ -888,13 +891,12 @@ def attach_sandbox(sandbox_id: str) -> int:
     return int(result.returncode)
 
 
-def _host_pids(name: str) -> list[tuple[int, str]]:
-    result = _docker(["top", name, "-eo", "pid,args"], check=False)
+def _container_pids(name: str) -> list[tuple[int, str]]:
+    result = _docker(["exec", name, "ps", "-eo", "pid,args"], check=False)
     if result.returncode != 0:
         return []
-    lines = (result.stdout or "").splitlines()
     rows: list[tuple[int, str]] = []
-    for line in lines[1:]:
+    for line in (result.stdout or "").splitlines()[1:]:
         parts = line.strip().split(None, 1)
         if len(parts) != 2:
             continue
@@ -914,33 +916,20 @@ def interrupt_sandbox(sandbox_id: str) -> int:
     if record.status != "running":
         append_audit(spec, paths, "sandbox.interrupt", sandbox_id, {"matched": 0})
         return 0
-    inspect = _docker(["inspect", record.name])
-    main_pid = int(json.loads(inspect.stdout)[0].get("State", {}).get("Pid") or 0)
     matched = 0
-    for pid, _args in _host_pids(record.name):
-        if main_pid and pid == main_pid:
+    for pid, _args in _container_pids(record.name):
+        if pid <= 1:
             continue
-        if _signal_pid(pid, signal.SIGINT):
+        if _signal_container_pid(record.name, pid, "INT"):
             matched += 1
     append_audit(spec, paths, "sandbox.interrupt", sandbox_id, {"matched": matched})
     refresh_touch(spec, record.name)
     return 0
 
 
-def _signal_pid(pid: int, sig: signal.Signals) -> bool:
-    try:
-        os.kill(pid, sig)
-        return True
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        result = subprocess.run(
-            ["sudo", "-n", "kill", f"-{int(sig)}", str(pid)],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        return result.returncode == 0
+def _signal_container_pid(name: str, pid: int, sig: str) -> bool:
+    result = _docker(["exec", name, "kill", "-s", sig, str(pid)], check=False)
+    return result.returncode == 0
 
 
 def reap_sandboxes(*, idle_minutes: int | None = None) -> int:
