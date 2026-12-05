@@ -5,9 +5,9 @@ Infra and guardrails for any coding agent, on hardware you own, where only a hum
 ## Status
 
 Python CLI with sops+age secrets, `szejo up` / `down` / `status` for a local
-compose stack, and hardened `szejo sandbox` containers (`--network none`). Later
-PRs add Envoy egress allowlisting and network commands. Out-of-scope
-deploy/OIDC/Vault surfaces stay stubbed.
+compose stack, and hardened `szejo sandbox` containers (`network: none` or
+`network: egress-proxy` with an Envoy allowlist). Later PRs add network
+commands. Out-of-scope deploy/OIDC/Vault surfaces stay stubbed.
 
 ## Setup
 
@@ -59,8 +59,11 @@ szejo sandbox pool fill
 ```
 
 Defaults: `.szejo/sandbox.json` or `.szejo/sandbox.example.json`. Audit JSONL:
-`.szejo/audit.json` (gitignored). Network is forced off; `egress_allowlist` is
-kept as a seam for the next PR.
+`.szejo/audit.json` (gitignored). `network: none` is fully offline.
+`network: egress-proxy` uses a per-sandbox internal network and Envoy forward
+proxy; `egress_allowlist` is a list of rule objects (domain / methods / paths /
+`https_connect`). Method and path apply to HTTP; HTTPS is CONNECT to host:443
+only (no MITM).
 
 ## Verify
 

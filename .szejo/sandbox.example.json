@@ -15,6 +15,11 @@
   },
   "network": "none",
   "egress_allowlist": [
-    "example.com"
+    {
+      "domain": "example.com",
+      "methods": ["GET", "HEAD"],
+      "paths": ["/"],
+      "https_connect": false
+    }
   ]
 }

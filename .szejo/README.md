@@ -64,16 +64,27 @@ compose wrappers (`down --remove-orphans`, `ps`).
 | `SandboxSpec` | Parsed from `.szejo/sandbox.json`, else `.szejo/sandbox.example.json` |
 | `SandboxId` | Opaque id (`sb-` + hex). Docker label `szejo.sandbox.id` |
 | `SandboxState` | Derived only: `creating` \| `running` \| `idle` \| `stopped` \| `removed` |
-| `AuditEvent` | One JSONL object per lifecycle line (Envoy allow/deny reuse this shape later) |
+| `EgressRule` | `domain` (exact or `*.` suffix), `methods`, `paths`, `https_connect` |
+| `AuditEvent` | One JSONL object per lifecycle line and per egress allow/deny |
 
 Identity comes from Docker labels (`szejo.sandbox`, `szejo.sandbox.id`,
 `szejo.sandbox.role`, `szejo.sandbox.repo`). There is no parallel szejo state
 file. Idle freshness uses a stamp on the sandbox workspace volume. Hardening is
-always enforced (`network none` in this release): non-root, read-only root,
-tmpfs scratch, workspace volume only, `--cap-drop ALL`, `no-new-privileges`,
-default seccomp, pids/memory/CPU limits. Weaker specs are refused at parse time.
-`egress_allowlist` is parsed and retained for the next Envoy PR; it is unused
-while network is `none`.
+always enforced: non-root, read-only root, tmpfs scratch, workspace volume only,
+`--cap-drop ALL`, `no-new-privileges`, default seccomp, pids/memory/CPU limits.
+`network` is `none` (strictest) or `egress-proxy` (internal Docker network plus
+pinned Envoy forward proxy). Weaker specs are refused at parse time.
+
+`egress_allowlist` is a list of `EgressRule` objects. String entries are
+rejected. Method and path filters apply to plain HTTP. `https_connect: true`
+allows `CONNECT` to `domain:443` only; szejo never MITMs TLS, so method/path
+inside HTTPS are not visible and are not enforced. Bare domain `*` is refused.
+
+In `egress-proxy` mode each sandbox gets an `--internal` network and an Envoy
+container that also joins the shared `szejo-egress` network. The sandbox receives
+`HTTP_PROXY`/`HTTPS_PROXY` pointing at Envoy. Everything not matched returns 403
+and an audit deny event. `down` removes the proxy and internal network once no
+sandbox uses them.
 
 Commands: `szejo sandbox create|exec|attach|interrupt|reap|down|ls` and
 `szejo sandbox pool fill`. All are idempotent. `reap` is safe to cron.
