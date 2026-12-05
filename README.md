@@ -79,9 +79,10 @@ szejo env sync
 
 Schemas live under `.szejo/schemas/`. `discover` / `register` write
 `network/clients/<id>.json` (idempotent, atomic). Public exposure stays
-`pending` until a human sets `approved`. `network render` writes Envoy ingress
-and egress JSON under `network/render/` (no live reload). `env sync` writes
-non-secret keys from `.szejo/env.json` into `szejo-build.env`.
+`pending` until a human sets `approved` (reset if address/port/routes change).
+`network render` writes Envoy ingress and egress JSON under `network/render/`
+(ingress on `127.0.0.1`; public clients skipped until approved; no live reload).
+`env sync` writes non-secret keys from `.szejo/env.json` into `szejo-build.env`.
 
 ## Verify
 
