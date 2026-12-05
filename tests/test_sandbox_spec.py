@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from szejo.egress import render_envoy_config
+from szejo.egress import access_log_to_audit_data, parse_egress_allowlist, render_envoy_config
 from szejo.sandbox import SandboxError, parse_sandbox_spec
 
 
@@ -83,6 +83,39 @@ def test_envoy_render_is_byte_identical() -> None:
     assert first == second
     assert first.endswith("\n")
     assert '"action": "ALLOW"' in first
+    assert "%RESPONSE_CODE_DETAILS%" in first
+
+
+def test_audit_decision_follows_rbac_not_upstream_status() -> None:
+    rules = parse_egress_allowlist([_rule(paths=["/gone", "/get"])])
+    allow_404_type, allow_404 = access_log_to_audit_data(
+        rules,
+        {
+            "authority": "example.com",
+            "method": "GET",
+            "path": "/gone",
+            "response_code": "404",
+            "response_code_details": "via_upstream",
+            "response_flags": "-",
+        },
+    )
+    assert allow_404_type == "sandbox.egress.allow"
+    assert allow_404["decision"] == "allow"
+    assert allow_404["response_code"] == 404
+    deny_type, deny = access_log_to_audit_data(
+        rules,
+        {
+            "authority": "example.com",
+            "method": "POST",
+            "path": "/get",
+            "response_code": "403",
+            "response_code_details": "rbac_access_denied_matched_policy[none]",
+            "response_flags": "-",
+        },
+    )
+    assert deny_type == "sandbox.egress.deny"
+    assert deny["decision"] == "deny"
+    assert deny["response_code"] == 403
 
 
 @pytest.mark.parametrize(

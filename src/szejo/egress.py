@@ -406,7 +406,7 @@ def render_envoy_config(
                                                         "type.googleapis.com/envoy.extensions"
                                                         ".access_loggers.file.v3.FileAccessLog"
                                                     ),
-                                                    "path": "/etc/envoy/access.json",
+                                                    "path": "/var/log/envoy/access.json",
                                                     "json_format": {
                                                         "authority": "%REQ(:AUTHORITY)%",
                                                         "method": "%REQ(:METHOD)%",
@@ -414,6 +414,10 @@ def render_envoy_config(
                                                             "%REQ(X-ENVOY-ORIGINAL-PATH?:PATH)%"
                                                         ),
                                                         "response_code": "%RESPONSE_CODE%",
+                                                        "response_code_details": (
+                                                            "%RESPONSE_CODE_DETAILS%"
+                                                        ),
+                                                        "response_flags": "%RESPONSE_FLAGS%",
                                                     },
                                                 },
                                             }
@@ -430,6 +434,16 @@ def render_envoy_config(
     return json.dumps(config, sort_keys=True, indent=2) + "\n"
 
 
+def _envoy_denied(entry: dict[str, Any], response_code: int) -> bool:
+    details = str(entry.get("response_code_details") or "")
+    flags = str(entry.get("response_flags") or "")
+    if details.startswith("rbac_access_denied"):
+        return True
+    if "RBAC" in flags.upper():
+        return True
+    return response_code == 0
+
+
 def access_log_to_audit_data(
     rules: tuple[EgressRule, ...],
     entry: dict[str, Any],
@@ -443,9 +457,7 @@ def access_log_to_audit_data(
     except (TypeError, ValueError):
         code = 0
     matched = match_rule(rules, host=authority, method=method, path=path_value)
-    decision = "allow" if 200 <= code < 400 else "deny"
-    if code == 0:
-        decision = "deny"
+    decision = "deny" if _envoy_denied(entry, code) else "allow"
     event_type = f"sandbox.egress.{decision}"
     data = {
         "decision": decision,

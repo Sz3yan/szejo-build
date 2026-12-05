@@ -111,7 +111,11 @@ def _egress_spec() -> dict[str, object]:
         "pool": {"size": 0},
         "network": "egress-proxy",
         "egress_allowlist": [
-            _rule(methods=["GET", "HEAD"], paths=["/get"], https_connect=True),
+            _rule(
+                methods=["GET", "HEAD"],
+                paths=["/get", "/gone"],
+                https_connect=True,
+            ),
         ],
     }
 
@@ -219,6 +223,45 @@ def test_allowed_http_get_succeeds(egress_env: str) -> None:
         and str((e.get("data") or {}).get("host", "")).startswith(UPSTREAM_ALIAS)
         for e in events
     )
+
+
+def test_allowed_upstream_404_logged_as_allow(egress_env: str) -> None:
+    before = len(_egress_events(egress_env))
+    result = _curl(
+        egress_env,
+        ["-o", "/dev/null", "-w", "%{http_code}", f"http://{UPSTREAM_ALIAS}/gone"],
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "404"
+    events = _egress_events(egress_env)[before:]
+    assert any(
+        e.get("type") == "sandbox.egress.allow"
+        and (e.get("data") or {}).get("decision") == "allow"
+        and (e.get("data") or {}).get("response_code") == 404
+        and (e.get("data") or {}).get("path") == "/gone"
+        for e in events
+    )
+
+
+def test_proxy_hardening(egress_env: str) -> None:
+    inspect = _docker(["inspect", proxy_name(egress_env)])
+    assert inspect.returncode == 0, inspect.stderr
+    payload = json.loads(inspect.stdout)[0]
+    host_config = payload["HostConfig"]
+    assert host_config.get("ReadonlyRootfs") is True
+    assert host_config.get("Privileged") is False
+    assert "ALL" in (host_config.get("CapDrop") or [])
+    assert host_config.get("CapAdd") in (None, [], [""])
+    security = host_config.get("SecurityOpt") or []
+    assert any("no-new-privileges" in str(opt) for opt in security)
+    assert host_config.get("PidsLimit") == 64
+    assert int(host_config.get("Memory") or 0) > 0
+    assert int(host_config.get("NanoCpus") or 0) > 0
+    assert payload["Config"]["User"] == "101:101"
+    mounts = payload.get("Mounts") or []
+    config_mounts = [m for m in mounts if m.get("Destination") == "/etc/envoy/envoy.json"]
+    assert config_mounts
+    assert config_mounts[0].get("RW") is False
 
 
 def test_disallowed_method_denied(egress_env: str) -> None:

@@ -442,8 +442,12 @@ def _envoy_config_path(paths: SzejoPaths, sandbox_id: str) -> Path:
     return _envoy_dir(paths, sandbox_id) / "envoy.json"
 
 
+def _envoy_log_dir(paths: SzejoPaths, sandbox_id: str) -> Path:
+    return _envoy_dir(paths, sandbox_id) / "logs"
+
+
 def _envoy_access_log_path(paths: SzejoPaths, sandbox_id: str) -> Path:
-    return _envoy_dir(paths, sandbox_id) / "access.json"
+    return _envoy_log_dir(paths, sandbox_id) / "access.json"
 
 
 def _ensure_egress_network() -> None:
@@ -486,24 +490,27 @@ def _ensure_sandbox_network(sandbox_id: str, paths: SzejoPaths) -> None:
 
 def _write_envoy_config(spec: SandboxSpec, paths: SzejoPaths, sandbox_id: str) -> Path:
     directory = _envoy_dir(paths, sandbox_id)
+    log_dir = _envoy_log_dir(paths, sandbox_id)
     directory.mkdir(parents=True, exist_ok=True)
+    log_dir.mkdir(parents=True, exist_ok=True)
     config_path = _envoy_config_path(paths, sandbox_id)
     access_log = _envoy_access_log_path(paths, sandbox_id)
     if not access_log.exists():
         access_log.write_text("", encoding="utf-8")
     access_log.chmod(0o666)
+    log_dir.chmod(0o777)
     rendered = render_envoy_config(spec.egress_allowlist)
     if not config_path.is_file() or config_path.read_text(encoding="utf-8") != rendered:
         config_path.write_text(rendered, encoding="utf-8")
     config_path.chmod(0o644)
-    directory.chmod(0o777)
     return config_path
 
 
 def _ensure_proxy(spec: SandboxSpec, paths: SzejoPaths, sandbox_id: str) -> None:
     _ensure_egress_network()
     _ensure_sandbox_network(sandbox_id, paths)
-    _write_envoy_config(spec, paths, sandbox_id)
+    config_path = _write_envoy_config(spec, paths, sandbox_id)
+    log_dir = _envoy_log_dir(paths, sandbox_id)
     name = proxy_name(sandbox_id)
     existing = _docker(["inspect", name], check=False)
     if existing.returncode == 0:
@@ -514,7 +521,6 @@ def _ensure_proxy(spec: SandboxSpec, paths: SzejoPaths, sandbox_id: str) -> None
         if not payload.get("State", {}).get("Running"):
             _docker(["start", name])
         return
-    directory = _envoy_dir(paths, sandbox_id)
     _docker(
         [
             "run",
@@ -533,13 +539,27 @@ def _ensure_proxy(spec: SandboxSpec, paths: SzejoPaths, sandbox_id: str) -> None
             network_name(sandbox_id),
             "--network-alias",
             name,
-            "--restart",
-            "no",
+            "--user",
+            "101:101",
             "--read-only",
+            "--cap-drop",
+            "ALL",
+            "--security-opt",
+            "no-new-privileges:true",
+            "--pids-limit",
+            str(spec.resources.pids),
+            "--memory",
+            spec.resources.memory,
+            "--cpus",
+            spec.resources.cpus,
             "--tmpfs",
             "/tmp:rw,noexec,nosuid,nodev,size=64m",
             "--mount",
-            f"type=bind,src={directory},dst=/etc/envoy",
+            f"type=bind,src={config_path},dst=/etc/envoy/envoy.json,readonly",
+            "--mount",
+            f"type=bind,src={log_dir},dst=/var/log/envoy",
+            "--restart",
+            "no",
             ENVOY_IMAGE,
             "-c",
             "/etc/envoy/envoy.json",
@@ -972,9 +992,14 @@ def _remove_proxy_and_network(paths: SzejoPaths, sandbox_id: str) -> None:
         _docker(["network", "rm", EGRESS_NETWORK], check=False)
     envoy_dir = _envoy_dir(paths, sandbox_id)
     if envoy_dir.is_dir():
-        for child in sorted(envoy_dir.iterdir()):
+        for child in sorted(envoy_dir.rglob("*"), reverse=True):
             if child.is_file():
                 child.unlink(missing_ok=True)
+            elif child.is_dir():
+                try:
+                    child.rmdir()
+                except OSError:
+                    pass
         try:
             envoy_dir.rmdir()
         except OSError:
