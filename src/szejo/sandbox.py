@@ -6,8 +6,10 @@ import os
 import re
 import secrets
 import signal
+import socket
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -16,6 +18,15 @@ from shutil import which
 from typing import Any
 
 from szejo.discovery import SzejoDiscoveryError, SzejoPaths, find_szejo_paths
+from szejo.egress import (
+    ENVOY_IMAGE,
+    PROXY_LISTEN_PORT,
+    EgressError,
+    EgressRule,
+    access_log_to_audit_data,
+    parse_egress_allowlist,
+    render_envoy_config,
+)
 
 LABEL_MANAGED = "szejo.sandbox"
 LABEL_ID = "szejo.sandbox.id"
@@ -24,10 +35,14 @@ LABEL_REPO = "szejo.sandbox.repo"
 TOUCH_NAME = ".szejo-sandbox-touch"
 ROLE_ACTIVE = "active"
 ROLE_WARM = "warm"
+ROLE_PROXY = "proxy"
 KEEPALIVE_CMD = ["sh", "-c", "while true; do sleep 86400; done"]
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 USER_PATTERN = re.compile(r"^([1-9][0-9]*):([0-9]+)$")
 WORKDIR_PATTERN = re.compile(r"^/[A-Za-z0-9/_.-]*$")
+EGRESS_NETWORK = "szejo-egress"
+NETWORK_NONE = "none"
+NETWORK_EGRESS_PROXY = "egress-proxy"
 
 
 class SandboxError(Exception):
@@ -65,7 +80,7 @@ class SandboxSpec:
     resources: SandboxResources
     pool: SandboxPoolSpec
     network: str
-    egress_allowlist: tuple[str, ...]
+    egress_allowlist: tuple[EgressRule, ...]
 
 
 @dataclass(frozen=True)
@@ -126,6 +141,14 @@ def volume_name(sandbox_id: str) -> str:
     return f"szejo-{sandbox_id}-ws"
 
 
+def network_name(sandbox_id: str) -> str:
+    return f"szejo-{sandbox_id}-net"
+
+
+def proxy_name(sandbox_id: str) -> str:
+    return f"szejo-{sandbox_id}-proxy"
+
+
 def new_sandbox_id() -> str:
     return "sb-" + secrets.token_hex(6)
 
@@ -183,9 +206,12 @@ def _refuse_weak(raw: dict[str, Any]) -> None:
         raise SandboxError("sandbox spec refuses privileged=true")
     if raw.get("read_only") is False:
         raise SandboxError("sandbox spec refuses read_only=false")
-    network = raw.get("network", "none")
-    if network != "none":
-        raise SandboxError("sandbox spec refuses network other than 'none' in this release")
+    network = raw.get("network", NETWORK_NONE)
+    if network not in {NETWORK_NONE, NETWORK_EGRESS_PROXY}:
+        raise SandboxError(
+            "sandbox spec network must be 'none' or 'egress-proxy' "
+            "(host/bridge and other modes are refused)"
+        )
     if raw.get("cap_add"):
         raise SandboxError("sandbox spec refuses cap_add")
     for key in ("pid", "ipc", "uts"):
@@ -224,9 +250,11 @@ def parse_sandbox_spec(raw: dict[str, Any]) -> SandboxSpec:
     )
     pool_raw = _as_dict(data.get("pool", {}), "pool")
     pool = SandboxPoolSpec(size=_as_int(pool_raw.get("size", 0), "pool.size", minimum=0))
-    allow = data.get("egress_allowlist", [])
-    if not isinstance(allow, list) or not all(isinstance(x, str) and x.strip() for x in allow):
-        raise SandboxError("sandbox spec egress_allowlist must be a list of strings")
+    network = _as_str(data.get("network", NETWORK_NONE), "network")
+    try:
+        allowlist = parse_egress_allowlist(data.get("egress_allowlist", []))
+    except EgressError as exc:
+        raise SandboxError(str(exc)) from exc
     return SandboxSpec(
         version=version,
         image=image,
@@ -236,8 +264,8 @@ def parse_sandbox_spec(raw: dict[str, Any]) -> SandboxSpec:
         audit_log=audit_log,
         resources=resources,
         pool=pool,
-        network="none",
-        egress_allowlist=tuple(x.strip() for x in allow),
+        network=network,
+        egress_allowlist=allowlist,
     )
 
 
@@ -364,12 +392,14 @@ def _inspect_records(paths: SzejoPaths, spec: SandboxSpec) -> list[SandboxRecord
         sandbox_id = labels.get(LABEL_ID)
         if not sandbox_id:
             continue
+        role = labels.get(LABEL_ROLE, ROLE_ACTIVE)
+        if role == ROLE_PROXY:
+            continue
         state = payload.get("State", {})
         running = bool(state.get("Running"))
         status = str(state.get("Status") or "")
         started_at = _parse_docker_time(str(state.get("StartedAt") or ""))
         name = payload.get("Name", "").lstrip("/")
-        role = labels.get(LABEL_ROLE, ROLE_ACTIVE)
         touched = None
         if running:
             touched = _read_touch(spec, name)
@@ -404,7 +434,206 @@ def find_record(
     return None
 
 
+def _envoy_dir(paths: SzejoPaths, sandbox_id: str) -> Path:
+    return paths.szejo_dir / "envoy" / sandbox_id
+
+
+def _envoy_config_path(paths: SzejoPaths, sandbox_id: str) -> Path:
+    return _envoy_dir(paths, sandbox_id) / "envoy.json"
+
+
+def _envoy_access_log_path(paths: SzejoPaths, sandbox_id: str) -> Path:
+    return _envoy_dir(paths, sandbox_id) / "access.json"
+
+
+def _ensure_egress_network() -> None:
+    exists = _docker(["network", "inspect", EGRESS_NETWORK], check=False)
+    if exists.returncode == 0:
+        return
+    _docker(
+        [
+            "network",
+            "create",
+            "--label",
+            f"{LABEL_MANAGED}=1",
+            "--label",
+            f"{LABEL_ROLE}=egress",
+            EGRESS_NETWORK,
+        ]
+    )
+
+
+def _ensure_sandbox_network(sandbox_id: str, paths: SzejoPaths) -> None:
+    name = network_name(sandbox_id)
+    exists = _docker(["network", "inspect", name], check=False)
+    if exists.returncode == 0:
+        return
+    _docker(
+        [
+            "network",
+            "create",
+            "--internal",
+            "--label",
+            f"{LABEL_MANAGED}=1",
+            "--label",
+            f"{LABEL_ID}={sandbox_id}",
+            "--label",
+            f"{LABEL_REPO}={_stable_repo_token(paths.root)}",
+            name,
+        ]
+    )
+
+
+def _write_envoy_config(spec: SandboxSpec, paths: SzejoPaths, sandbox_id: str) -> Path:
+    directory = _envoy_dir(paths, sandbox_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    config_path = _envoy_config_path(paths, sandbox_id)
+    access_log = _envoy_access_log_path(paths, sandbox_id)
+    if not access_log.exists():
+        access_log.write_text("", encoding="utf-8")
+    access_log.chmod(0o666)
+    rendered = render_envoy_config(spec.egress_allowlist)
+    if not config_path.is_file() or config_path.read_text(encoding="utf-8") != rendered:
+        config_path.write_text(rendered, encoding="utf-8")
+    config_path.chmod(0o644)
+    directory.chmod(0o777)
+    return config_path
+
+
+def _ensure_proxy(spec: SandboxSpec, paths: SzejoPaths, sandbox_id: str) -> None:
+    _ensure_egress_network()
+    _ensure_sandbox_network(sandbox_id, paths)
+    _write_envoy_config(spec, paths, sandbox_id)
+    name = proxy_name(sandbox_id)
+    existing = _docker(["inspect", name], check=False)
+    if existing.returncode == 0:
+        payload = json.loads(existing.stdout)[0]
+        labels = payload.get("Config", {}).get("Labels") or {}
+        if labels.get(LABEL_MANAGED) != "1" or labels.get(LABEL_ID) != sandbox_id:
+            raise SandboxError(f"proxy name conflict: {name}")
+        if not payload.get("State", {}).get("Running"):
+            _docker(["start", name])
+        return
+    directory = _envoy_dir(paths, sandbox_id)
+    _docker(
+        [
+            "run",
+            "-d",
+            "--name",
+            name,
+            "--label",
+            f"{LABEL_MANAGED}=1",
+            "--label",
+            f"{LABEL_ID}={sandbox_id}",
+            "--label",
+            f"{LABEL_ROLE}={ROLE_PROXY}",
+            "--label",
+            f"{LABEL_REPO}={_stable_repo_token(paths.root)}",
+            "--network",
+            network_name(sandbox_id),
+            "--network-alias",
+            name,
+            "--restart",
+            "no",
+            "--read-only",
+            "--tmpfs",
+            "/tmp:rw,noexec,nosuid,nodev,size=64m",
+            "--mount",
+            f"type=bind,src={directory},dst=/etc/envoy",
+            ENVOY_IMAGE,
+            "-c",
+            "/etc/envoy/envoy.json",
+            "--log-level",
+            "error",
+            "--file-flush-interval-msec",
+            "100",
+        ]
+    )
+    _docker(["network", "connect", EGRESS_NETWORK, name], check=False)
+    for _ in range(50):
+        inspect = _docker(["inspect", name], check=False)
+        if inspect.returncode != 0:
+            time.sleep(0.2)
+            continue
+        networks = json.loads(inspect.stdout)[0].get("NetworkSettings", {}).get("Networks") or {}
+        internal = networks.get(network_name(sandbox_id)) or {}
+        ip = str(internal.get("IPAddress") or "")
+        if ip and _tcp_open(ip, PROXY_LISTEN_PORT):
+            return
+        time.sleep(0.2)
+    raise SandboxError(f"envoy proxy failed to become ready: {name}")
+
+
+def _tcp_open(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+def sync_egress_audit(spec: SandboxSpec, paths: SzejoPaths, sandbox_id: str) -> None:
+    if spec.network != NETWORK_EGRESS_PROXY:
+        return
+    access_log = _envoy_access_log_path(paths, sandbox_id)
+    if not access_log.is_file():
+        return
+    time.sleep(0.15)
+    cursor_path = _envoy_dir(paths, sandbox_id) / "access.offset"
+    offset = 0
+    if cursor_path.is_file():
+        try:
+            offset = int(cursor_path.read_text(encoding="utf-8").strip() or "0")
+        except ValueError:
+            offset = 0
+    raw = access_log.read_bytes()
+    if offset > len(raw):
+        offset = 0
+    chunk = raw[offset:].decode("utf-8", errors="replace")
+    if not chunk:
+        return
+    consumed = offset
+    for line in chunk.splitlines(keepends=True):
+        consumed += len(line.encode("utf-8"))
+        text = line.strip()
+        if not text:
+            continue
+        try:
+            entry = json.loads(text)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        event_type, data = access_log_to_audit_data(spec.egress_allowlist, entry)
+        append_audit(spec, paths, event_type, sandbox_id, data)
+    cursor_path.write_text(str(consumed), encoding="utf-8")
+
+
+def _proxy_url(sandbox_id: str) -> str:
+    return f"http://{proxy_name(sandbox_id)}:{PROXY_LISTEN_PORT}"
+
+
 def _hardening_args(spec: SandboxSpec, sandbox_id: str, role: str, paths: SzejoPaths) -> list[str]:
+    if spec.network == NETWORK_EGRESS_PROXY:
+        network_args = ["--network", network_name(sandbox_id)]
+        proxy = _proxy_url(sandbox_id)
+        env_args = [
+            "--env",
+            f"HTTP_PROXY={proxy}",
+            "--env",
+            f"HTTPS_PROXY={proxy}",
+            "--env",
+            f"http_proxy={proxy}",
+            "--env",
+            f"https_proxy={proxy}",
+            "--env",
+            "NO_PROXY=",
+            "--env",
+            "no_proxy=",
+        ]
+    else:
+        network_args = ["--network", "none"]
+        env_args = []
     return [
         "--name",
         container_name(sandbox_id),
@@ -435,8 +664,8 @@ def _hardening_args(spec: SandboxSpec, sandbox_id: str, role: str, paths: SzejoP
         spec.resources.memory,
         "--cpus",
         spec.resources.cpus,
-        "--network",
-        "none",
+        *network_args,
+        *env_args,
         "--restart",
         "no",
     ]
@@ -499,6 +728,8 @@ def _create_container(
 ) -> None:
     if not ID_PATTERN.match(sandbox_id):
         raise SandboxError(f"invalid sandbox id: {sandbox_id}")
+    if spec.network == NETWORK_EGRESS_PROXY:
+        _ensure_proxy(spec, paths, sandbox_id)
     _prepare_workspace(spec, sandbox_id)
     name = container_name(sandbox_id)
     existing = _docker(["inspect", name], check=False)
@@ -537,6 +768,8 @@ def create_sandbox(sandbox_id: str | None = None) -> int:
             raise SandboxError(f"invalid sandbox id: {sandbox_id}")
         record = find_record(paths, spec, sandbox_id)
         if record and record.state != SandboxState.REMOVED:
+            if spec.network == NETWORK_EGRESS_PROXY:
+                _ensure_proxy(spec, paths, sandbox_id)
             if record.status != "running":
                 _docker(["start", record.name], check=False)
             refresh_touch(spec, container_name(sandbox_id))
@@ -591,6 +824,8 @@ def exec_sandbox(sandbox_id: str, command: list[str]) -> int:
         raise SandboxError(f"sandbox not found: {sandbox_id}")
     if record.status != "running":
         _docker(["start", record.name])
+        if spec.network == NETWORK_EGRESS_PROXY:
+            _ensure_proxy(spec, paths, sandbox_id)
     refresh_touch(spec, record.name)
     append_audit(
         spec,
@@ -604,6 +839,7 @@ def exec_sandbox(sandbox_id: str, command: list[str]) -> int:
         ["docker", "exec", "-i", "-w", spec.workdir, record.name, *command],
         check=False,
     )
+    sync_egress_audit(spec, paths, sandbox_id)
     refresh_touch(spec, record.name)
     return int(result.returncode)
 
@@ -716,19 +952,51 @@ def reap_sandboxes(*, idle_minutes: int | None = None) -> int:
     return 0
 
 
+def _remove_proxy_and_network(paths: SzejoPaths, sandbox_id: str) -> None:
+    _docker(["rm", "-f", proxy_name(sandbox_id)], check=False)
+    _docker(["network", "rm", network_name(sandbox_id)], check=False)
+    remaining = _docker(
+        [
+            "ps",
+            "-a",
+            "--filter",
+            f"label={LABEL_MANAGED}=1",
+            "--filter",
+            f"label={LABEL_ROLE}={ROLE_PROXY}",
+            "--format",
+            "{{.ID}}",
+        ],
+        check=False,
+    )
+    if not (remaining.stdout or "").strip():
+        _docker(["network", "rm", EGRESS_NETWORK], check=False)
+    envoy_dir = _envoy_dir(paths, sandbox_id)
+    if envoy_dir.is_dir():
+        for child in sorted(envoy_dir.iterdir()):
+            if child.is_file():
+                child.unlink(missing_ok=True)
+        try:
+            envoy_dir.rmdir()
+        except OSError:
+            pass
+
+
 def down_sandbox(sandbox_id: str | None = None) -> int:
     spec, paths = load_sandbox_spec()
     records = _inspect_records(paths, spec)
     if sandbox_id:
         targets = [r for r in records if r.id == sandbox_id]
         if not targets:
+            _remove_proxy_and_network(paths, sandbox_id)
             append_audit(spec, paths, "sandbox.down", sandbox_id, {"missing": True})
             return 0
     else:
         targets = records
     for record in targets:
+        sync_egress_audit(spec, paths, record.id)
         _docker(["rm", "-f", record.name], check=False)
         _docker(["volume", "rm", "-f", volume_name(record.id)], check=False)
+        _remove_proxy_and_network(paths, record.id)
         append_audit(spec, paths, "sandbox.down", record.id, {})
     return 0
 

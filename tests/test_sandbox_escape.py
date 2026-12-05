@@ -89,7 +89,14 @@ def escape_spec_file() -> Iterator[None]:
         "resources": {"memory": "64m", "cpus": "0.5", "pids": 32},
         "pool": {"size": 0},
         "network": "none",
-        "egress_allowlist": ["example.com"],
+        "egress_allowlist": [
+            {
+                "domain": "example.com",
+                "methods": ["GET", "HEAD"],
+                "paths": ["/"],
+                "https_connect": False,
+            }
+        ],
     }
     previous = SANDBOX_JSON.read_text(encoding="utf-8") if SANDBOX_JSON.is_file() else None
     SANDBOX_JSON.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
