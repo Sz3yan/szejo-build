@@ -7,14 +7,17 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
-from szejo.sandbox import SandboxError, parse_sandbox_spec
+import szejo.sandbox as sandbox_mod
+from szejo.sandbox import SandboxError, interrupt_sandbox, parse_sandbox_spec
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ESCAPE_IMAGE = "szejo-sandbox-escape:test"
 ESCAPE_DOCKERFILE = REPO_ROOT / "tests" / "fixtures" / "sandbox-escape" / "Dockerfile"
+SLIM_IMAGE = "debian:bookworm-slim"
 SANDBOX_JSON = REPO_ROOT / ".szejo" / "sandbox.json"
 
 
@@ -247,6 +250,94 @@ def test_host_network_spec_rejected() -> None:
         )
 
 
+def test_interrupt_uses_docker_exec_not_host_pids(monkeypatch: pytest.MonkeyPatch) -> None:
+    record = sandbox_mod.SandboxRecord(
+        id="sb-test",
+        name="szejo-sb-test",
+        role=sandbox_mod.ROLE_ACTIVE,
+        state=sandbox_mod.SandboxState.RUNNING,
+        status="running",
+        image=ESCAPE_IMAGE,
+        touched_at=None,
+    )
+    calls: list[list[str]] = []
+    audits: list[dict[str, object]] = []
+
+    def fake_docker(
+        args: list[str],
+        *,
+        check: bool = True,
+        capture: bool = True,
+        input_text: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        del check, capture, input_text
+        calls.append(list(args))
+        assert args[:4] == ["exec", record.name, "sh", "-c"]
+        assert "kill -s INT -1" in args[4]
+        assert "ps" not in args
+        return subprocess.CompletedProcess(
+            args=["docker", *args],
+            returncode=0,
+            stdout="",
+            stderr="",
+        )
+
+    monkeypatch.setattr(
+        sandbox_mod,
+        "load_sandbox_spec",
+        lambda: (MagicMock(), MagicMock()),
+    )
+    monkeypatch.setattr(sandbox_mod, "find_record", lambda *_a, **_k: record)
+    monkeypatch.setattr(sandbox_mod, "_docker", fake_docker)
+
+    def capture_audit(
+        _spec: object,
+        _paths: object,
+        _event_type: str,
+        _sandbox_id: str | None = None,
+        data: dict[str, object] | None = None,
+    ) -> None:
+        audits.append(dict(data or {}))
+
+    monkeypatch.setattr(sandbox_mod, "append_audit", capture_audit)
+    monkeypatch.setattr(sandbox_mod, "refresh_touch", lambda *_a, **_k: None)
+
+    assert interrupt_sandbox(record.id) == 0
+    assert len(calls) == 1
+    assert calls[0][:4] == ["exec", record.name, "sh", "-c"]
+    assert not any(c and c[0] == "top" for c in calls)
+    assert audits and audits[0].get("ok") is True
+
+
+def test_proxy_ready_uses_docker_exec_not_host_tcp(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+
+    def fake_docker(
+        args: list[str],
+        *,
+        check: bool = True,
+        capture: bool = True,
+        input_text: str | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        del check, capture, input_text
+        calls.append(list(args))
+        assert args[0] == "exec"
+        assert args[1] == "szejo-sb-proxy"
+        assert args[2] == "bash"
+        return subprocess.CompletedProcess(
+            args=["docker", *args],
+            returncode=0,
+            stdout="",
+            stderr="",
+        )
+
+    monkeypatch.setattr(sandbox_mod, "_docker", fake_docker)
+    assert sandbox_mod._proxy_ready("szejo-sb-proxy") is True
+    assert calls
+    assert "15001" in " ".join(calls[0])
+    assert not any("IPAddress" in str(c) for c in calls)
+
+
 def test_lifecycle_interrupt_and_inspect(escape_spec_file: None) -> None:
     created = _run(["sandbox", "create"])
     assert created.returncode == 0, created.stderr
@@ -288,3 +379,75 @@ def test_lifecycle_interrupt_and_inspect(escape_spec_file: None) -> None:
     assert payload["Config"]["User"] == "65534:65534"
     _run(["sandbox", "down", sid])
     _run(["sandbox", "down", sid])
+
+
+def test_interrupt_without_procps() -> None:
+    if not _docker_ready():
+        pytest.skip("docker daemon not available")
+    pull = subprocess.run(
+        ["docker", "pull", SLIM_IMAGE],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert pull.returncode == 0, pull.stderr or pull.stdout
+    no_ps = subprocess.run(
+        ["docker", "run", "--rm", SLIM_IMAGE, "sh", "-c", "command -v ps"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert no_ps.returncode != 0
+
+    payload = {
+        "version": 1,
+        "image": SLIM_IMAGE,
+        "user": "65534:65534",
+        "workdir": "/workspace",
+        "idle_minutes": 30,
+        "audit_log": ".szejo/audit-slim.json",
+        "resources": {"memory": "64m", "cpus": "0.5", "pids": 32},
+        "pool": {"size": 0},
+        "network": "none",
+        "egress_allowlist": [
+            {
+                "domain": "example.com",
+                "methods": ["GET", "HEAD"],
+                "paths": ["/"],
+                "https_connect": False,
+            }
+        ],
+    }
+    previous = SANDBOX_JSON.read_text(encoding="utf-8") if SANDBOX_JSON.is_file() else None
+    SANDBOX_JSON.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    sid = ""
+    try:
+        created = _run(["sandbox", "create"])
+        assert created.returncode == 0, created.stderr
+        sid = created.stdout.strip()
+        proc = subprocess.Popen(
+            [sys.executable, "-m", "szejo", "sandbox", "exec", sid, "--", "sleep", "60"],
+            cwd=REPO_ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        time.sleep(1)
+        assert proc.poll() is None
+        interrupted = _run(["sandbox", "interrupt", sid])
+        assert interrupted.returncode == 0, interrupted.stderr
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            raise AssertionError("sleep was not interrupted without procps") from None
+        assert proc.returncode is not None and proc.returncode != 0
+    finally:
+        if sid:
+            _run(["sandbox", "down", sid])
+        _run(["sandbox", "down"])
+        if previous is None:
+            SANDBOX_JSON.unlink(missing_ok=True)
+        else:
+            SANDBOX_JSON.write_text(previous, encoding="utf-8")
+        (REPO_ROOT / ".szejo" / "audit-slim.json").unlink(missing_ok=True)
