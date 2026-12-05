@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "szejo"
+version = "0.1.0"
+description = "Infra and guardrails for coding agents on hardware you own"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Sz3yan" }]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["ruff>=0.8", "pytest>=8"]
+
+[project.scripts]
+szejo = "szejo.cli:main"
+szejod = "szejo.daemon:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py312"
+src = ["src", "tests"]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "W"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

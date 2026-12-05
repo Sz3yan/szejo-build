@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "image": "example.com/szejo/sandbox:latest",
+  "egress_allowlist": [
+    "example.com"
+  ]
+}
