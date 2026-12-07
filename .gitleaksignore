@@ -1,0 +1,2 @@
+tests/fixtures/age-test-key.txt:age-secret-key:6
+tests/fixtures/age-test-key.txt:generic-api-key:5
