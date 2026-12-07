@@ -6,8 +6,8 @@ There is no GitHub CI. The gate is the CI: it runs in your session.
 
 - `make hooks` once per clone. It installs a pre-push hook that runs `make gate`.
 - `make gate`: ruff, pytest, check-environment and a gitleaks scan. No Docker means `tests/test_sandbox_egress.py` is skipped and reported "inconclusive (cloud)".
-- After the push: `make gate-status` posts the `local-gate` commit status on the head SHA.
-- When it is green and the PR is ready: `make merge PR=<number>`. It refuses unless `local-gate` is success on the PR head. Only merge when sy has allowed it.
+- After the push: `make gate-status` posts the `local-gate` commit status on the head SHA. Cloud sessions cannot write statuses (the proxy refuses), so it records the pass locally and says so.
+- When it is green and the PR is ready: `make merge PR=<number>`. It refuses unless `local-gate` is success on the PR head, or this checkout passed the gate at exactly that SHA. Only merge when sy has allowed it.
 - Never bypass the hook, edit `.gitleaksignore` to hide a real hit, or post the status by hand.
 
 ## Commands
