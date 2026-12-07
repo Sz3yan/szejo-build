@@ -61,7 +61,7 @@
         "build",
         "atlas"
       ],
-      "description": "szejo-bot accepts mainframe, vault, mcp, bot today; build and atlas need a follow-up PR there"
+      "description": "szejo-bot accepts all six"
     }
   }
 }

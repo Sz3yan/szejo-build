@@ -72,10 +72,10 @@ Lifted from szejo-bot: `/health`, `audit append`, `audit verify`, the event shap
 | `schemas/audit-event.v1.schema.json` | The audit event, same as `audit.json` entries |
 | `../tests/test_api_contract.py` | Fails if a route lacks an event, auth or scope, or a secret-looking field appears |
 
-## Open points for sy
+## Decisions and open points
 
-- `vault://` grammar is a guess (`vault://service/name#vN`). Confirm.
-- szejo-bot accepts audit sources `mainframe`, `vault`, `mcp`, `bot`. `build` and `atlas` are in the contract and need a bot PR.
+- Settled by sy, 7 Dec 2026: `vault://service/name#vN` for now. AWS-style ARNs may come later.
+- szejo-bot accepts `build` and `atlas` as audit sources (szejo-bot PR 2).
 - Atlas today uses tenant bearer tokens and unprefixed `/v1/*`. Moving to scoped keys and `/v1/atlas/*` is a follow-up in szejo-atlas.
 - Only `/health` is a real HTTP route today. Everything marked cli-only has no server yet.
 
