@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/szejo/api/v1/audit-event.schema.json",
+  "title": "szejo audit event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sequence",
+    "event_id",
+    "recorded_at",
+    "source",
+    "action",
+    "data",
+    "previous_hash",
+    "hash"
+  ],
+  "properties": {
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "recorded_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "action": {
+      "type": "string",
+      "pattern": "^[a-z]+(\\.[a-z_]+){2}$",
+      "description": "Equals the x-audit-event of the route that wrote it"
+    },
+    "data": {
+      "type": "object"
+    },
+    "previous_hash": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "sha256 of the event without hash: sorted keys, compact separators, ascii"
+    }
+  },
+  "$defs": {
+    "source": {
+      "enum": [
+        "mainframe",
+        "vault",
+        "mcp",
+        "bot",
+        "build",
+        "atlas"
+      ],
+      "description": "szejo-bot accepts mainframe, vault, mcp, bot today; build and atlas need a follow-up PR there"
+    }
+  }
+}

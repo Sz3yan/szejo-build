@@ -1,0 +1,1773 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "szejo API",
+    "version": "1.0.0-draft.1",
+    "x-contract": "szejo.api/v1",
+    "license": {
+      "name": "Apache-2.0",
+      "identifier": "Apache-2.0"
+    },
+    "description": "One contract for bot, build and atlas. Home: szejo-build api/. Draft: nothing here is final until sy merges it."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:8080",
+      "description": "Local, loopback only"
+    },
+    {
+      "url": "https://bot.example.com",
+      "description": "Placeholder"
+    }
+  ],
+  "tags": [
+    {
+      "name": "bot",
+      "description": "Mainframe, Vault and audit log"
+    },
+    {
+      "name": "build",
+      "description": "Sandbox, secrets, discovery"
+    },
+    {
+      "name": "atlas",
+      "description": "Later. Malware triage"
+    }
+  ],
+  "security": [
+    {
+      "mainframe": []
+    },
+    {
+      "scopedKey": []
+    }
+  ],
+  "paths": {
+    "/v1/bot/health": {
+      "get": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botHealth",
+        "summary": "Liveness. Today served at /health on port 8080.",
+        "x-audit-event": "bot.health.checked",
+        "x-audit-sink": "log",
+        "x-status": "implemented",
+        "x-public": true,
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Service is up",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/audit/events": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botAuditAppend",
+        "summary": "Append one event to audit.json. Today: szejo-bot audit append.",
+        "x-audit-event": "bot.audit.appended",
+        "x-audit-sink": "chain",
+        "x-status": "cli-only",
+        "security": [
+          {
+            "mainframe": [
+              "bot:audit:write"
+            ]
+          },
+          {
+            "scopedKey": [
+              "bot:audit:write"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuditAppend"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Appended",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Unknown source, empty action or secret-looking field",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/audit/verify": {
+      "get": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botAuditVerify",
+        "summary": "Verify the hash chain; fails closed. Today: szejo-bot audit verify.",
+        "x-audit-event": "bot.audit.verified",
+        "x-audit-sink": "chain",
+        "x-status": "cli-only",
+        "security": [
+          {
+            "mainframe": [
+              "bot:audit:read"
+            ]
+          },
+          {
+            "scopedKey": [
+              "bot:audit:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Chain is valid",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditVerified"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Chain is broken",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/build/doctor": {
+      "get": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildDoctor",
+        "summary": "Check the environment against its schema. Today: szejo doctor.",
+        "x-audit-event": "build.doctor.ran",
+        "x-audit-sink": "chain",
+        "x-status": "cli-only",
+        "security": [
+          {
+            "mainframe": [
+              "build:read"
+            ]
+          },
+          {
+            "scopedKey": [
+              "build:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Report",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DoctorReport"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/build/services": {
+      "get": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildServicesList",
+        "summary": "Discover services on the local network contract. Today: szejo discover.",
+        "x-audit-event": "build.services.discovered",
+        "x-audit-sink": "chain",
+        "x-status": "cli-only",
+        "security": [
+          {
+            "mainframe": [
+              "build:read"
+            ]
+          },
+          {
+            "scopedKey": [
+              "build:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Services",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Service"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/build/services/{id}/register": {
+      "post": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildServiceRegister",
+        "summary": "Register a discovered service. Today: szejo register.",
+        "x-audit-event": "build.service.registered",
+        "x-audit-sink": "chain",
+        "x-status": "cli-only",
+        "security": [
+          {
+            "mainframe": [
+              "build:services"
+            ]
+          },
+          {
+            "scopedKey": [
+              "build:services"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Registered",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Service"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown service",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/build/sandboxes": {
+      "post": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildSandboxCreate",
+        "summary": "Create a hardened throwaway sandbox. Today: szejo sandbox create.",
+        "x-audit-event": "build.sandbox.created",
+        "x-audit-sink": "chain",
+        "x-status": "cli-only",
+        "security": [
+          {
+            "mainframe": [
+              "build:sandbox"
+            ]
+          },
+          {
+            "scopedKey": [
+              "build:sandbox"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SandboxSpec"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Sandbox"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Spec is invalid or a secret is not a vault:// reference",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildSandboxList",
+        "summary": "List sandboxes. Today: szejo sandbox ls.",
+        "x-audit-event": "build.sandbox.listed",
+        "x-audit-sink": "chain",
+        "x-status": "cli-only",
+        "security": [
+          {
+            "mainframe": [
+              "build:read"
+            ]
+          },
+          {
+            "scopedKey": [
+              "build:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sandboxes",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/Sandbox"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/build/sandboxes/{id}/exec": {
+      "post": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildSandboxExec",
+        "summary": "Run one command in a sandbox. Today: szejo sandbox exec.",
+        "x-audit-event": "build.sandbox.executed",
+        "x-audit-sink": "chain",
+        "x-status": "cli-only",
+        "security": [
+          {
+            "mainframe": [
+              "build:sandbox"
+            ]
+          },
+          {
+            "scopedKey": [
+              "build:sandbox"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SandboxExec"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Result",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SandboxExecResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown sandbox",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/build/sandboxes/{id}": {
+      "delete": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildSandboxRemove",
+        "summary": "Remove a sandbox. Today: szejo sandbox down.",
+        "x-audit-event": "build.sandbox.removed",
+        "x-audit-sink": "chain",
+        "x-status": "cli-only",
+        "security": [
+          {
+            "mainframe": [
+              "build:sandbox"
+            ]
+          },
+          {
+            "scopedKey": [
+              "build:sandbox"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Removed",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown sandbox",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/build/secrets/check": {
+      "post": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildSecretsCheck",
+        "summary": "Say whether each vault:// reference resolves. Never returns a value.",
+        "x-audit-event": "build.secrets.checked",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "security": [
+          {
+            "mainframe": [
+              "build:secrets"
+            ]
+          },
+          {
+            "scopedKey": [
+              "build:secrets"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretRefs"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Per-reference answer",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretRefsResult"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/atlas/analyses": {
+      "post": {
+        "tags": [
+          "atlas"
+        ],
+        "operationId": "atlasAnalysisSubmit",
+        "summary": "Submit a file. Bytes are attacker-controlled and never executed on the host.",
+        "x-audit-event": "atlas.analysis.submitted",
+        "x-audit-sink": "chain",
+        "x-status": "later",
+        "security": [
+          {
+            "mainframe": [
+              "atlas:analyse"
+            ]
+          },
+          {
+            "scopedKey": [
+              "atlas:analyse"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": false,
+            "description": "Display name only. Never identity.",
+            "schema": {
+              "type": "string",
+              "maxLength": 255
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Queued",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AtlasJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Over the upload limit",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/atlas/analyses/{id}": {
+      "get": {
+        "tags": [
+          "atlas"
+        ],
+        "operationId": "atlasAnalysisGet",
+        "summary": "Job status; evidence when done.",
+        "x-audit-event": "atlas.analysis.read",
+        "x-audit-sink": "chain",
+        "x-status": "later",
+        "security": [
+          {
+            "mainframe": [
+              "atlas:read"
+            ]
+          },
+          {
+            "scopedKey": [
+              "atlas:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Job",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AtlasJob"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such analysis for this identity",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/atlas/verify": {
+      "post": {
+        "tags": [
+          "atlas"
+        ],
+        "operationId": "atlasClaimsVerify",
+        "summary": "Check an agent's claims against the file's bytes.",
+        "x-audit-event": "atlas.claims.verified",
+        "x-audit-sink": "chain",
+        "x-status": "later",
+        "security": [
+          {
+            "mainframe": [
+              "atlas:analyse"
+            ]
+          },
+          {
+            "scopedKey": [
+              "atlas:analyse"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AtlasVerifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Verification",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AtlasVerification"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/atlas/files/{sha256}/triage": {
+      "get": {
+        "tags": [
+          "atlas"
+        ],
+        "operationId": "atlasTriageExport",
+        "summary": "Export triage. Defanged unless live is set; live exports are audited.",
+        "x-audit-event": "atlas.triage.exported",
+        "x-audit-sink": "chain",
+        "x-status": "later",
+        "security": [
+          {
+            "mainframe": [
+              "atlas:read"
+            ]
+          },
+          {
+            "scopedKey": [
+              "atlas:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9a-fA-F]{64}$"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "default": "json"
+            }
+          },
+          {
+            "name": "live",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Triage",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/atlas/usage": {
+      "get": {
+        "tags": [
+          "atlas"
+        ],
+        "operationId": "atlasUsage",
+        "summary": "Usage for the caller, for metering inside bot.",
+        "x-audit-event": "atlas.usage.read",
+        "x-audit-sink": "chain",
+        "x-status": "later",
+        "security": [
+          {
+            "mainframe": [
+              "atlas:read"
+            ]
+          },
+          {
+            "scopedKey": [
+              "atlas:read"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "since",
+            "in": "query",
+            "schema": {
+              "type": "number",
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Usage",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "mainframe": {
+        "type": "openIdConnect",
+        "openIdConnectUrl": "https://mainframe.example.com/.well-known/openid-configuration",
+        "description": "Mainframe sign-in. The server verifies the token and derives identity; no header or body field is identity."
+      },
+      "scopedKey": {
+        "type": "http",
+        "scheme": "bearer",
+        "bearerFormat": "szejo scoped key",
+        "description": "Machine caller. Created in Mainframe, bound to one identity and a scope list, resolved server-side."
+      }
+    },
+    "headers": {
+      "AuditEventId": {
+        "description": "event_id of the one audit event this call wrote",
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      }
+    },
+    "schemas": {
+      "VaultRef": {
+        "type": "string",
+        "pattern": "^vault://[a-z0-9][a-z0-9-]*/[a-z0-9][a-z0-9._-]*(#v[0-9]+)?$",
+        "examples": [
+          "vault://atlas/virustotal#v2"
+        ],
+        "description": "A pointer, never a value. Exact grammar still to be confirmed by sy."
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string",
+                "description": "Never holds a secret value"
+              }
+            }
+          }
+        }
+      },
+      "Health": {
+        "type": "object",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "status": {
+            "const": "ok"
+          }
+        }
+      },
+      "AuditEvent": {
+        "$ref": "schemas/audit-event.v1.schema.json"
+      },
+      "AuditAppend": {
+        "type": "object",
+        "required": [
+          "source",
+          "action"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "source": {
+            "$ref": "schemas/audit-event.v1.schema.json#/$defs/source"
+          },
+          "action": {
+            "type": "string",
+            "minLength": 1
+          },
+          "data": {
+            "type": "object",
+            "default": {}
+          }
+        }
+      },
+      "AuditVerified": {
+        "type": "object",
+        "required": [
+          "status",
+          "events"
+        ],
+        "properties": {
+          "status": {
+            "const": "valid"
+          },
+          "events": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "DoctorReport": {
+        "type": "object",
+        "required": [
+          "ok",
+          "checks"
+        ],
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "checks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "ok"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "ok": {
+                  "type": "boolean"
+                },
+                "detail": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Service": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "registered": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "SandboxSpec": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Mirrors .szejo/schemas/sandbox.schema.json, plus secret_refs.",
+        "properties": {
+          "image": {
+            "type": "string"
+          },
+          "user": {
+            "type": "string"
+          },
+          "workdir": {
+            "type": "string"
+          },
+          "idle_minutes": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "network": {
+            "enum": [
+              "none",
+              "egress-proxy"
+            ]
+          },
+          "egress_allowlist": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "secret_refs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VaultRef"
+            }
+          }
+        }
+      },
+      "Sandbox": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "network": {
+            "enum": [
+              "none",
+              "egress-proxy"
+            ]
+          }
+        }
+      },
+      "SandboxExec": {
+        "type": "object",
+        "required": [
+          "argv"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "argv": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "SandboxExecResult": {
+        "type": "object",
+        "required": [
+          "exit_code"
+        ],
+        "properties": {
+          "exit_code": {
+            "type": "integer"
+          },
+          "stdout": {
+            "type": "string"
+          },
+          "stderr": {
+            "type": "string"
+          }
+        }
+      },
+      "SecretRefs": {
+        "type": "object",
+        "required": [
+          "refs"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "refs": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/VaultRef"
+            }
+          }
+        }
+      },
+      "SecretRefsResult": {
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "ref",
+                "resolves"
+              ],
+              "properties": {
+                "ref": {
+                  "$ref": "#/components/schemas/VaultRef"
+                },
+                "resolves": {
+                  "type": "boolean"
+                }
+              }
+            }
+          }
+        }
+      },
+      "AtlasJob": {
+        "type": "object",
+        "required": [
+          "id",
+          "sha256",
+          "status",
+          "submitted_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "done",
+              "failed"
+            ]
+          },
+          "submitted_at": {
+            "type": "number"
+          },
+          "started_at": {
+            "type": "number"
+          },
+          "finished_at": {
+            "type": "number"
+          },
+          "error": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "object",
+            "description": "atlas.evidence/v1, schema lives in szejo-atlas schemas/. Verdict words: proven-malicious, not-proven only."
+          }
+        }
+      },
+      "AtlasVerifyRequest": {
+        "type": "object",
+        "required": [
+          "sha256",
+          "claims"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$"
+          },
+          "claims": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "value"
+              ],
+              "properties": {
+                "value": {
+                  "type": "string"
+                },
+                "offset": {}
+              }
+            }
+          }
+        }
+      },
+      "AtlasVerification": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "atlas.evidence/v1 verification result"
+      }
+    }
+  }
+}
