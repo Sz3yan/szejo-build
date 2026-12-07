@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+GITLEAKS_VERSION=8.30.0
+CONTEXT=local-gate
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+stamp=$(git rev-parse --git-path local-gate-pass)
+repo=$(git remote get-url origin | sed -E 's#(\.git)?/?$##; s#^.*github\.com[:/]##')
+default_branch=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)
+default_branch=${default_branch:-main}
+
+ensure_gitleaks() {
+  if command -v gitleaks >/dev/null 2>&1; then
+    return
+  fi
+  local os arch sum dir
+  case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; *) echo "gate: unsupported OS" >&2; exit 1 ;; esac
+  case "$(uname -m)" in x86_64|amd64) arch=x64 ;; arm64|aarch64) arch=arm64 ;; *) echo "gate: unsupported CPU" >&2; exit 1 ;; esac
+  case "${os}_${arch}" in
+    linux_x64) sum=79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e ;;
+    linux_arm64) sum=b4cbbb6ddf7d1b2a603088cd03a4e3f7ce48ee7fd449b51f7de6ee2906f5fa2f ;;
+    darwin_x64) sum=ca221d012d247080c2f6f61f4b7a83bffa2453806b0c195c795bbe9a8c775ed5 ;;
+    darwin_arm64) sum=b251ab2bcd4cd8ba9e56ff37698c033ebf38582b477d21ebd86586d927cf87e7 ;;
+  esac
+  dir=$(mktemp -d)
+  curl -fsSL -o "$dir/g.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${os}_${arch}.tar.gz"
+  echo "$sum  $dir/g.tgz" | { sha256sum -c - >/dev/null 2>&1 || shasum -a 256 -c - >/dev/null 2>&1; }
+  tar -xzf "$dir/g.tgz" -C "$dir" gitleaks
+  mkdir -p "$HOME/.local/bin"
+  install -m 0755 "$dir/gitleaks" "$HOME/.local/bin/gitleaks"
+  rm -rf "$dir"
+  export PATH="$HOME/.local/bin:$PATH"
+}
+
+scan_secrets() {
+  ensure_gitleaks
+  test ! -e .gitleaks.toml
+  local ignore args
+  ignore=$(mktemp)
+  git show "origin/${default_branch}:.gitleaksignore" > "$ignore" 2>/dev/null || : > "$ignore"
+  args=(--no-banner --redact --ignore-gitleaks-allow --gitleaks-ignore-path "$ignore")
+  gitleaks dir "${args[@]}" .
+  if git rev-parse --verify --quiet "origin/${default_branch}" >/dev/null; then
+    gitleaks git "${args[@]}" --log-opts="origin/${default_branch}..HEAD" .
+  fi
+  rm -f "$ignore"
+}
+
+require_clean() {
+  if ! git diff --quiet || ! git diff --cached --quiet; then
+    echo "gate: commit your changes first" >&2
+    exit 1
+  fi
+}
+
+run_gate() {
+  require_clean
+  make gate-checks
+  scan_secrets
+  git rev-parse HEAD > "$stamp"
+  echo "gate: passed at $(git rev-parse --short HEAD)"
+}
+
+post_status() {
+  local sha
+  sha=$(git rev-parse HEAD)
+  if [ "$(cat "$stamp" 2>/dev/null || true)" != "$sha" ]; then
+    run_gate
+  fi
+  if gh api "repos/${repo}/statuses/${sha}" -f state=success -f context="$CONTEXT" -f description="gate passed locally" --jq '.state + " " + .context' 2>/dev/null; then
+    return
+  fi
+  echo "gate: could not post the ${CONTEXT} status from here; the local pass at ${sha:0:7} is recorded and make merge accepts it"
+}
+
+merge_pr() {
+  local number=$1 sha draft state
+  read -r sha draft state < <(gh api "repos/${repo}/pulls/${number}" --jq '[.head.sha, .draft, .state] | @tsv')
+  if [ "$state" != "open" ]; then
+    echo "gate: PR ${number} is not open" >&2
+    exit 1
+  fi
+  local result
+  result=$(gh api "repos/${repo}/commits/${sha}/statuses" --jq "[.[] | select(.context==\"${CONTEXT}\")][0].state // \"none\"")
+  if [ "$result" != "success" ] && [ "$(cat "$stamp" 2>/dev/null || true)" != "$sha" ]; then
+    echo "gate: no ${CONTEXT} pass for ${sha}; check out the PR head and run make gate-status" >&2
+    exit 1
+  fi
+  if [ "$draft" = "true" ]; then
+    gh api -X POST "repos/${repo}/pulls/${number}/ccr/ready_for_review" >/dev/null
+  fi
+  gh api -X PUT "repos/${repo}/pulls/${number}/merge" -f merge_method=squash -f sha="$sha" --jq '"merged: " + (.merged | tostring)'
+}
+
+case "${1:-}" in
+  run) run_gate ;;
+  status) post_status ;;
+  merge) merge_pr "${2:?usage: gate merge <pr-number>}" ;;
+  hooks) git config core.hooksPath .githooks; echo "gate: pre-push hook installed" ;;
+  *) echo "usage: gate run|status|merge <pr>|hooks" >&2; exit 2 ;;
+esac
