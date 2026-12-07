@@ -1,8 +1,18 @@
 @AGENTS.md
 
+## Local gate
+
+There is no GitHub CI. The gate is the CI: it runs in your session.
+
+- `make hooks` once per clone. It installs a pre-push hook that runs `make gate`.
+- `make gate`: ruff, pytest, check-environment and a gitleaks scan. No Docker means `tests/test_sandbox_egress.py` is skipped and reported "inconclusive (cloud)".
+- After the push: `make gate-status` posts the `local-gate` commit status on the head SHA.
+- When it is green and the PR is ready: `make merge PR=<number>`. It refuses unless `local-gate` is success on the PR head. Only merge when sy has allowed it.
+- Never bypass the hook, edit `.gitleaksignore` to hide a real hit, or post the status by hand.
+
 ## Commands
 
-- `make check`: ruff check, ruff format --check, pytest, check-environment.
+- `make check`: the older full check. Without Docker it ends with the 11 egress errors.
 - `szejo --help`: run the changed surface through the real CLI.
 
 ## Cloud environment
