@@ -7,3 +7,4 @@
 - Do not push to `main`. Open a PR. Do not force-push. Do not merge.
 - Prefer the simplest thing that works. Commands must be idempotent.
 - Keep `.szejo/environment.json` and `make environment` / `make check-environment` working.
+- The shared API contract `szejo.api/v1` lives in `api/`. Change it first, in its own PR; `make check` must pass its tests.

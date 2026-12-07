@@ -10,6 +10,10 @@ compose stack, hardened `szejo sandbox` containers (`network: none` or
 (`doctor`, `discover` / `register`, `network render`, `env sync`). Out-of-scope
 deploy/OIDC/Vault surfaces stay stubbed.
 
+## API contract
+
+`api/` holds `szejo.api/v1`, the one contract bot, build and atlas share. See `api/README.md`.
+
 ## Setup
 
 ```bash
