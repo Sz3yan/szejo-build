@@ -1431,7 +1431,7 @@
         "examples": [
           "vault://atlas/virustotal#v2"
         ],
-        "description": "A pointer, never a value. Exact grammar still to be confirmed by sy."
+        "description": "A pointer, never a value. Grammar settled for now: vault://service/name#vN."
       },
       "Error": {
         "type": "object",
