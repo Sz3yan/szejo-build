@@ -6,11 +6,11 @@ szejo --help | grep -q sandbox
 szejo doctor | grep -q 'doctor passed'
 
 set +e
-out=$(szejo deploy 2>&1)
+szejo deploy >/dev/null 2>&1
 code=$?
 set -e
-if [ "$code" -ne 1 ] || ! grep -q 'not implemented yet' <<<"$out"; then
-  echo "verify-smoke: deploy stub did not fail closed" >&2
+if [ "$code" -eq 0 ]; then
+  echo "verify-smoke: szejo deploy without a service id exited 0" >&2
   exit 1
 fi
 
@@ -24,4 +24,4 @@ if [ "$code" -eq 0 ] || ! grep -q 'no .szejo/ directory found' <<<"$out"; then
   echo "verify-smoke: doctor passed outside a szejo repo" >&2
   exit 1
 fi
-echo "verify-smoke: version, help, doctor, deploy stub and discovery error all held"
+echo "verify-smoke: version, help, doctor, deploy without an id and discovery error all held"
