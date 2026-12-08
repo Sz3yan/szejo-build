@@ -8,5 +8,5 @@ while read -r _ local_sha _ _; do
   fi
 done
 if [ "$push" = 1 ]; then
-  exec "$(git rev-parse --show-toplevel)/scripts/gate" run
+  exec "$(git rev-parse --show-toplevel)/scripts/gate" prepush
 fi

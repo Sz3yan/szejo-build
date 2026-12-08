@@ -41,11 +41,23 @@ scan_secrets() {
   ignore=$(mktemp)
   git show "origin/${default_branch}:.gitleaksignore" > "$ignore" 2>/dev/null || : > "$ignore"
   args=(--no-banner --redact --ignore-gitleaks-allow --gitleaks-ignore-path "$ignore")
-  gitleaks dir "${args[@]}" .
+  local snap
+  snap=$(mktemp -d)
+  git ls-files -z --cached --others --exclude-standard | tar --null --ignore-failed-read -T - -cf - 2>/dev/null | tar -xf - -C "$snap"
+  (cd "$snap" && gitleaks dir "${args[@]}" .)
+  rm -rf "$snap"
   if git rev-parse --verify --quiet "origin/${default_branch}" >/dev/null; then
     gitleaks git "${args[@]}" --log-opts="origin/${default_branch}..HEAD" .
   fi
   rm -f "$ignore"
+}
+
+stamp_value() {
+  printf '%s %s\n' "$(git rev-parse HEAD)" "$(cat scripts/gate Makefile | sha256sum | cut -d' ' -f1)"
+}
+
+passed_here() {
+  [ "$(cat "$stamp" 2>/dev/null || true)" = "$(stamp_value)" ]
 }
 
 require_clean() {
@@ -59,14 +71,14 @@ run_gate() {
   require_clean
   make gate-checks
   scan_secrets
-  git rev-parse HEAD > "$stamp"
+  stamp_value > "$stamp"
   echo "gate: passed at $(git rev-parse --short HEAD)"
 }
 
 post_status() {
   local sha
   sha=$(git rev-parse HEAD)
-  if [ "$(cat "$stamp" 2>/dev/null || true)" != "$sha" ]; then
+  if ! passed_here; then
     run_gate
   fi
   if gh api "repos/${repo}/statuses/${sha}" -f state=success -f context="$CONTEXT" -f description="gate passed locally" --jq '.state + " " + .context' 2>/dev/null; then
@@ -84,7 +96,11 @@ merge_pr() {
   fi
   local result
   result=$(gh api "repos/${repo}/commits/${sha}/statuses" --jq "[.[] | select(.context==\"${CONTEXT}\")][0].state // \"none\"")
-  if [ "$result" != "success" ] && [ "$(cat "$stamp" 2>/dev/null || true)" != "$sha" ]; then
+  local here=no
+  if [ "$(git rev-parse HEAD)" = "$sha" ] && passed_here; then
+    here=yes
+  fi
+  if [ "$result" != "success" ] && [ "$here" != "yes" ]; then
     echo "gate: no ${CONTEXT} pass for ${sha}; check out the PR head and run make gate-status" >&2
     exit 1
   fi
@@ -94,10 +110,30 @@ merge_pr() {
   gh api -X PUT "repos/${repo}/pulls/${number}/merge" -f merge_method=squash -f sha="$sha" --jq '"merged: " + (.merged | tostring)'
 }
 
+ship_pr() {
+  local branch number owner
+  branch=$(git branch --show-current)
+  if [ -z "$branch" ] || [ "$branch" = "$default_branch" ]; then
+    echo "gate: ship from a work branch, not ${default_branch}" >&2
+    exit 1
+  fi
+  owner=${repo%%/*}
+  run_gate
+  git push -u origin HEAD
+  number=${1:-$(gh api "repos/${repo}/pulls?head=${owner}:${branch}&state=open" --jq '.[0].number // empty')}
+  if [ -z "$number" ]; then
+    echo "gate: pushed ${branch}; open a PR for it, then run make ship again" >&2
+    exit 1
+  fi
+  merge_pr "$number"
+}
+
 case "${1:-}" in
   run) run_gate ;;
   status) post_status ;;
   merge) merge_pr "${2:?usage: gate merge <pr-number>}" ;;
+  ship) ship_pr "${2:-}" ;;
+  prepush) if passed_here; then echo "gate: already passed at $(git rev-parse --short HEAD)"; else run_gate; fi ;;
   hooks) git config core.hooksPath .githooks; echo "gate: pre-push hook installed" ;;
-  *) echo "usage: gate run|status|merge <pr>|hooks" >&2; exit 2 ;;
+  *) echo "usage: gate run|status|merge <pr>|ship [pr]|hooks" >&2; exit 2 ;;
 esac
