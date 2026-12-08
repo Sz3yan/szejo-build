@@ -110,7 +110,9 @@ merge_pr() {
     exit 1
   fi
   if [ "$draft" = "true" ]; then
-    gh api -X POST "repos/${repo}/pulls/${number}/ccr/ready_for_review" >/dev/null
+    if ! gh api -X POST "repos/${repo}/pulls/${number}/ccr/ready_for_review" >/dev/null 2>&1; then
+      gh pr ready "$number" --repo "$repo" >/dev/null
+    fi
   fi
   gh api -X PUT "repos/${repo}/pulls/${number}/merge" -f merge_method=squash -f sha="$sha" --jq '"merged: " + (.merged | tostring)'
 }
