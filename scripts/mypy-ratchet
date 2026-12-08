@@ -23,27 +23,44 @@ def current() -> Counter[str]:
     return counts
 
 
-def baseline() -> Counter[str]:
+def parse(text: str) -> Counter[str]:
     counts: Counter[str] = Counter()
-    if BASELINE.exists():
-        for line in BASELINE.read_text().splitlines():
-            key, _, number = line.rpartition(" ")
-            if key:
-                counts[key] = int(number)
+    for line in text.splitlines():
+        key, _, number = line.rpartition(" ")
+        if key:
+            counts[key] = int(number)
     return counts
+
+
+def baseline() -> Counter[str]:
+    return parse(BASELINE.read_text()) if BASELINE.exists() else Counter()
+
+
+def trusted() -> Counter[str] | None:
+    head = subprocess.run(
+        ["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    if not head:
+        return None
+    shown = subprocess.run(["git", "show", f"{head}:{BASELINE}"], capture_output=True, text=True)
+    return parse(shown.stdout) if shown.returncode == 0 else None
 
 
 def main() -> int:
     now, was = current(), baseline()
+    base = trusted()
+    allowed = was if base is None else base
     if "--update" in sys.argv:
-        raised = {k: (was.get(k, 0), n) for k, n in now.items() if n > was.get(k, 0)}
+        raised = {k: (allowed.get(k, 0), n) for k, n in now.items() if n > allowed.get(k, 0)}
         if raised and BASELINE.exists():
             print(f"refusing to raise the baseline: {sorted(raised)}", file=sys.stderr)
             return 1
         BASELINE.write_text("".join(f"{k} {n}\n" for k, n in sorted(now.items())))
         print(f"mypy-ratchet: baseline now {sum(now.values())} strict errors")
         return 0
-    worse = {k: (was.get(k, 0), n) for k, n in now.items() if n > was.get(k, 0)}
+    worse = {k: (allowed.get(k, 0), n) for k, n in now.items() if n > allowed.get(k, 0)}
     if worse:
         for key, (before, after) in sorted(worse.items()):
             print(f"mypy-ratchet: {key}: {before} -> {after}", file=sys.stderr)

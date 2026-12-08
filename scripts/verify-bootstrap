@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+set -euo pipefail
+venv=${1:?usage: verify-bootstrap <venv-dir>}
+python3 -m venv "$venv"
+"$venv/bin/pip" install --quiet --require-hashes -r requirements.lock
+"$venv/bin/pip" install --quiet --no-deps -e .
