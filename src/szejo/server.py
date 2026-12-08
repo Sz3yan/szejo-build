@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from szejo import audit, clients, doctor, gate, release_key, sandbox
+from szejo import audit, clients, doctor, gate, release, release_key, sandbox
 from szejo.auth import AuthError, Identity, Verifier, bearer_token, require_scope
 from szejo.discovery import SzejoDiscoveryError, SzejoPaths
 from szejo.schemautil import ContractError
@@ -33,6 +33,7 @@ SERVED = (
     "buildDeployApprove",
     "buildDeployReject",
     "buildDeployApply",
+    "buildDeployRollback",
 )
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8470
@@ -211,7 +212,9 @@ class Service:
         verifier: Verifier,
         settings: Settings,
         runner: gate.ComposeRunner | None = None,
+        health: release.Health | None = None,
     ) -> None:
+        self.health = health or release.HttpHealth()
         self.paths = paths
         self.runner = runner or gate.DockerCompose()
         self.verifier = verifier
@@ -228,6 +231,7 @@ class Service:
             "buildDeployApprove": self.deploy_approve,
             "buildDeployReject": self.deploy_reject,
             "buildDeployApply": self.deploy_apply,
+            "buildDeployRollback": self.deploy_rollback,
         }
 
     @property
@@ -310,7 +314,10 @@ class Service:
         return 200, gate.reject(self.paths, request.params["id"], request.body, request.identity)
 
     def deploy_apply(self, request: Request) -> tuple[int, Any]:
-        return 200, gate.apply(self.paths, request.params["id"], self.runner)
+        return 200, gate.apply(self.paths, request.params["id"], self.runner, self.health)
+
+    def deploy_rollback(self, request: Request) -> tuple[int, Any]:
+        return 200, gate.rollback(self.paths, request.params["id"], self.runner)
 
 
 def _actor(identity: Identity) -> dict[str, Any]:

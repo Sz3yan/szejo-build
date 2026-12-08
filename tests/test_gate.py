@@ -21,6 +21,7 @@ class FakeUp:
     def __init__(self) -> None:
         self.ups: list[list[str]] = []
         self.removes: list[list[str]] = []
+        self.restores: list[tuple[list[str], str, str]] = []
         self.fail = False
 
     def up(self, _paths: SzejoPaths, names: list[str]) -> None:
@@ -30,6 +31,9 @@ class FakeUp:
 
     def remove(self, _paths: SzejoPaths, names: list[str]) -> None:
         self.removes.append(names)
+
+    def restore(self, _paths: SzejoPaths, names: list[str], ref: str, digest: str) -> None:
+        self.restores.append((names, ref, digest))
 
 
 class Api:
@@ -77,14 +81,20 @@ def fake_up() -> FakeUp:
 
 
 @pytest.fixture
+def health() -> FakeHealth:
+    return FakeHealth()
+
+
+@pytest.fixture
 def api(
     repo: Path,  # noqa: F811
     compose: FakeCompose,  # noqa: F811
     key: Path,
     fake_up: FakeUp,
+    health: FakeHealth,
 ) -> Iterator[Api]:
     release_key.generate(paths(repo))
-    service = server.Service(paths(repo), mf.verifier(), server.Settings(port=0), fake_up)
+    service = server.Service(paths(repo), mf.verifier(), server.Settings(port=0), fake_up, health)
     httpd = server.make_server(service, "127.0.0.1", 0, allow_non_loopback=False)
     thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05})
     thread.start()
@@ -142,6 +152,7 @@ def test_propose_approve_apply_is_audited_and_chained(
         "build.deploy.approved",
         "build.release.signed",
         "build.deploy.applied",
+        "build.release.healthy",
     ]
     assert audit.verify(audit.resolve_path(repo)).ok
     approved = api.events()[1]
@@ -328,3 +339,138 @@ def test_key_file_is_private_and_a_loose_key_is_refused(
         release_key.sign(paths(repo), "a" * 64, None)
     with pytest.raises(release_key.ReleaseKeyError):
         release_key.generate(paths(repo))
+
+
+class FakeHealth:
+    def __init__(self) -> None:
+        self.results: list[tuple[bool, str]] = []
+        self.calls = 0
+
+    def wait(self, _paths: SzejoPaths, _service_id: str) -> tuple[bool, str]:
+        self.calls += 1
+        return self.results.pop(0) if self.results else (True, "healthy")
+
+
+def release_one(api: Api, root: Path, compose: FakeCompose) -> dict[str, Any]:  # noqa: F811
+    from szejo.clients import register
+
+    plan = deploy.plan("example-api", paths(root))
+    status, _ = api.post(
+        f"/v1/build/deploys/{plan['id']}/approve", person("build:approve"), approve_body(plan)
+    )
+    assert status == 200
+    status, record = api.post(f"/v1/build/deploys/{plan['id']}/apply", machine("build:deploy"))
+    assert status == 200, record
+    register(paths(root), "example-api")
+    return record
+
+
+def second_release(api: Api, root: Path, compose: FakeCompose) -> dict[str, Any]:  # noqa: F811
+    compose.image_version = "2"
+    return release_one(api, root, compose)
+
+
+def test_healthy_release_is_kept_and_audited(
+    api: Api,
+    repo: Path,  # noqa: F811
+    compose: FakeCompose,  # noqa: F811
+) -> None:
+    record = release_one(api, repo, compose)
+    assert record["status"] == "applied"
+    assert record["health"] == "healthy"
+    assert "build.release.healthy" in actions(api)
+    [item] = json.loads((repo / ".szejo" / "releases.json").read_text())["releases"]
+    assert item["status"] == "current"
+    assert item["image_digest"] == record["image_digest"]
+
+
+def test_failing_health_reverts_to_the_last_good_release(
+    api: Api,
+    repo: Path,  # noqa: F811
+    compose: FakeCompose,  # noqa: F811
+    fake_up: FakeUp,
+    health: FakeHealth,
+) -> None:
+    first = release_one(api, repo, compose)
+    health.results = [(False, "status 503")]
+    record = second_release(api, repo, compose)
+    assert record["status"] == "rolled_back"
+    assert record["health"] == "rolled_back"
+    assert "status 503" in record["reason"]
+    assert fake_up.restores == [(["app"], "demo-app", first["image_digest"])]
+    rolled = [e for e in api.events() if e["action"] == "build.release.rolled_back"]
+    assert len(rolled) == 1
+    assert rolled[0]["data"]["automatic"] is True
+    assert rolled[0]["data"]["to_digest"] == first["image_digest"]
+    assert audit.verify(audit.resolve_path(repo)).ok
+    releases = json.loads((repo / ".szejo" / "releases.json").read_text())["releases"]
+    assert [item["status"] for item in releases] == ["restored", "rolled_back"]
+
+
+def test_first_release_has_no_previous_and_is_not_invented(
+    api: Api,
+    repo: Path,  # noqa: F811
+    compose: FakeCompose,  # noqa: F811
+    fake_up: FakeUp,
+    health: FakeHealth,
+) -> None:
+    health.results = [(False, "unreachable")]
+    record = release_one(api, repo, compose)
+    assert record["status"] == "applied"
+    assert "no previous release" in record["reason"]
+    assert fake_up.restores == []
+    status, payload = api.post(
+        f"/v1/build/deploys/{record['id']}/rollback", machine("build:deploy")
+    )
+    assert (status, payload["error"]["code"]) == (409, "no_previous_release")
+
+
+def test_manual_rollback_is_audited_and_needs_no_approval(
+    api: Api,
+    repo: Path,  # noqa: F811
+    compose: FakeCompose,  # noqa: F811
+    fake_up: FakeUp,
+) -> None:
+    first = release_one(api, repo, compose)
+    second = second_release(api, repo, compose)
+    status, record = api.post(f"/v1/build/deploys/{second['id']}/rollback", machine("build:deploy"))
+    assert status == 200, record
+    assert record["status"] == "rolled_back"
+    assert fake_up.restores[-1][2] == first["image_digest"]
+    last = api.events()[-1]
+    assert last["action"] == "build.release.rolled_back"
+    assert last["data"]["automatic"] is False
+    status, payload = api.post(
+        f"/v1/build/deploys/{second['id']}/rollback", machine("build:deploy")
+    )
+    assert (status, payload["error"]["code"]) == (409, "not_applied")
+
+
+def test_rollback_needs_the_scope(
+    api: Api,
+    repo: Path,  # noqa: F811
+    compose: FakeCompose,  # noqa: F811
+) -> None:
+    record = release_one(api, repo, compose)
+    status, _ = api.post(f"/v1/build/deploys/{record['id']}/rollback", machine("build:sandbox"))
+    assert status == 403
+    assert actions(api)[-1] == "build.auth.denied"
+
+
+def test_previous_release_with_a_bad_signature_is_not_restored(
+    api: Api,
+    repo: Path,  # noqa: F811
+    compose: FakeCompose,  # noqa: F811
+    fake_up: FakeUp,
+) -> None:
+    release_one(api, repo, compose)
+    second = second_release(api, repo, compose)
+    path = repo / ".szejo" / "releases.json"
+    document = json.loads(path.read_text())
+    document["releases"][0]["signature"] = "AAAA"
+    path.write_text(json.dumps(document))
+    status, payload = api.post(
+        f"/v1/build/deploys/{second['id']}/rollback", machine("build:deploy")
+    )
+    assert (status, payload["error"]["code"]) == (409, "previous_unsigned")
+    assert fake_up.restores == []

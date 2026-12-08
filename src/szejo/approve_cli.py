@@ -125,3 +125,15 @@ def cmd_key_generate() -> int:
         return _fail(str(exc))
     print(f"release key {key} written to {path} (mode 0600); seal it with age or sops")
     return 0
+
+
+def cmd_rollback(deploy_id: str) -> int:
+    try:
+        paths = find_szejo_paths()
+        record = gate.rollback(paths, deploy_id, gate.DockerCompose())
+    except gate.GateError as exc:
+        return _fail(f"rollback refused ({exc.code}): {exc}")
+    except (deploy.DeployError, SzejoDiscoveryError, ContractError, OSError) as exc:
+        return _fail(str(exc))
+    print(f"rolled back: {record['id']} is {record['status']}")
+    return 0
