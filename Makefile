@@ -1,4 +1,4 @@
-.PHONY: environment check-environment check gate gate-checks gate-status hooks merge ship verify-smoke
+.PHONY: types environment check-environment check gate gate-checks gate-status hooks merge ship verify-smoke
 
 SZEJO_ENV := .szejo/environment.json
 CURSOR_ENV := .cursor/environment.json
@@ -9,14 +9,22 @@ environment:
 check-environment:
 	python3 -c 'import json, pathlib, sys; src=json.loads(pathlib.Path("$(SZEJO_ENV)").read_text()); actual=json.loads(pathlib.Path("$(CURSOR_ENV)").read_text()); sys.exit(0 if actual == src else 1)'
 
+types:
+	python3 -m mypy
+	scripts/mypy-ratchet
+
 check:
 	ruff check src tests
+	python3 -m mypy
+	scripts/mypy-ratchet
 	ruff format --check src tests
 	pytest
 	$(MAKE) check-environment
 
 gate-checks:
 	ruff check src tests
+	python3 -m mypy
+	scripts/mypy-ratchet
 	ruff format --check src tests
 	@if docker info >/dev/null 2>&1; then pytest; else echo "docker unavailable: tests/test_sandbox_egress.py not run (inconclusive)"; pytest --ignore=tests/test_sandbox_egress.py; fi
 	$(MAKE) check-environment

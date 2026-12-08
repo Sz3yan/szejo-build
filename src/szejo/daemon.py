@@ -52,7 +52,8 @@ def run_daemon(
     loop = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.2})
     loop.start()
     bound_host, bound_port = server.server_address[:2]
-    print(f"szejod listening on http://{bound_host}:{bound_port}", flush=True)
+    shown_host = bound_host.decode() if isinstance(bound_host, bytes) else bound_host
+    print(f"szejod listening on http://{shown_host}:{bound_port}", flush=True)
     stop.wait()
     print("szejod draining in-flight calls", flush=True)
     server.shutdown()

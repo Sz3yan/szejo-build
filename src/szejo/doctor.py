@@ -62,7 +62,10 @@ def doctor_report(szejo: SzejoPaths) -> dict[str, Any]:
     try:
         checks = check_files(szejo)
     except ContractError as exc:
-        report = {"ok": False, "checks": [{"name": "contract", "ok": False, "detail": str(exc)}]}
+        report: dict[str, Any] = {
+            "ok": False,
+            "checks": [{"name": "contract", "ok": False, "detail": str(exc)}],
+        }
     else:
         items: list[dict[str, Any]] = []
         for check in checks:

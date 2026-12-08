@@ -268,6 +268,7 @@ def plan(service_id: str, paths: SzejoPaths, *, now: datetime | None = None) -> 
     compose_service = (config.get("services") or {}).get(compose_name)
     if desired is not None and compose_service is None:
         raise DeployError(f"no compose service {compose_name!r} in {COMPOSE_FILENAME}")
+    compose_service = compose_service or {}
 
     targets = scan_targets(paths.root, compose_service if desired is not None else None)
     findings = gitleaks_scan(paths.root, targets) if targets else []
@@ -283,7 +284,7 @@ def plan(service_id: str, paths: SzejoPaths, *, now: datetime | None = None) -> 
         raise DeployBlocked(findings)
 
     if desired is None:
-        image = {"ref": None, "digest": None, "built": False}
+        image: dict[str, Any] = {"ref": None, "digest": None, "built": False}
         volumes: list[str] = []
         before = sorted(
             set(previous_service.get("volumes", [])) | set(_named_volumes(compose_service))

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -1072,14 +1073,10 @@ def _remove_proxy_and_network(paths: SzejoPaths, sandbox_id: str) -> None:
             if child.is_file():
                 child.unlink(missing_ok=True)
             elif child.is_dir():
-                try:
+                with contextlib.suppress(OSError):
                     child.rmdir()
-                except OSError:
-                    pass
-        try:
+        with contextlib.suppress(OSError):
             envoy_dir.rmdir()
-        except OSError:
-            pass
 
 
 def down_sandbox(sandbox_id: str | None = None) -> int:
