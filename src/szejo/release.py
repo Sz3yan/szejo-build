@@ -74,7 +74,7 @@ def mark(paths: SzejoPaths, deploy_id: str, status: str) -> None:
 
 
 def previous(paths: SzejoPaths, deploy_id: str) -> dict[str, Any] | None:
-    releases = load(paths)
+    releases: list[dict[str, Any]] = load(paths)
     index = next((i for i, item in enumerate(releases) if item["deploy_id"] == deploy_id), None)
     if index is None:
         return None
