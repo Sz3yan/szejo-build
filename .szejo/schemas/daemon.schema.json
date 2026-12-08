@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/szejo/schemas/daemon.schema.json",
+  "title": "DaemonConfig",
+  "description": "Where szejod listens. Loopback only unless szejo daemon is given --allow-non-loopback.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "host", "port"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "host": { "type": "string", "pattern": "^[A-Za-z0-9.:-]+$", "description": "Bind address. 127.0.0.1 by default" },
+    "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "exec_timeout_seconds": { "type": "integer", "minimum": 1, "maximum": 600, "default": 60 }
+  }
+}

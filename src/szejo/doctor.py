@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from szejo import audit
 from szejo.discovery import SzejoPaths, find_szejo_paths
@@ -10,6 +12,8 @@ from szejo.schemautil import ContractError, format_validation_error, validate_js
 FILE_SCHEMA: dict[str, str] = {
     "bot.json": "bot.schema.json",
     "bot.example.json": "bot.schema.json",
+    "daemon.json": "daemon.schema.json",
+    "daemon.example.json": "daemon.schema.json",
     "service.json": "service.schema.json",
     "service.example.json": "service.schema.json",
     "sandbox.json": "sandbox.schema.json",
@@ -29,15 +33,57 @@ def _candidate_files(szejo_dir: Path) -> list[Path]:
     return files
 
 
+@dataclass(frozen=True)
+class FileCheck:
+    path: Path
+    messages: tuple[str, ...]
+
+    @property
+    def ok(self) -> bool:
+        return not self.messages
+
+
+def check_files(szejo: SzejoPaths) -> list[FileCheck]:
+    checks: list[FileCheck] = []
+    for path in _candidate_files(szejo.szejo_dir):
+        messages = validate_json_file(path, FILE_SCHEMA[path.name], paths=szejo)
+        checks.append(FileCheck(path, tuple(messages)))
+    return checks
+
+
+def _record(szejo: SzejoPaths, passed: bool, files: list[str]) -> None:
+    audit.append(
+        audit.resolve_path(szejo.root), audit.DOCTOR_RAN, {"passed": passed, "files": files}
+    )
+
+
+def doctor_report(szejo: SzejoPaths) -> dict[str, Any]:
+    files = [path.name for path in _candidate_files(szejo.szejo_dir)]
+    try:
+        checks = check_files(szejo)
+    except ContractError as exc:
+        report = {"ok": False, "checks": [{"name": "contract", "ok": False, "detail": str(exc)}]}
+    else:
+        items: list[dict[str, Any]] = []
+        for check in checks:
+            item: dict[str, Any] = {"name": check.path.name, "ok": check.ok}
+            if check.messages:
+                item["detail"] = "; ".join(check.messages)
+            items.append(item)
+        if not items:
+            items.append(
+                {"name": "files", "ok": False, "detail": "no schema-mapped .szejo files present"}
+            )
+        report = {"ok": all(item["ok"] for item in items), "checks": items}
+    _record(szejo, report["ok"], files)
+    return report
+
+
 def run_doctor(paths: SzejoPaths | None = None) -> int:
     szejo = paths or find_szejo_paths()
     code, checked = _check(szejo)
     try:
-        audit.append(
-            audit.resolve_path(szejo.root),
-            audit.DOCTOR_RAN,
-            {"passed": code == 0, "files": checked},
-        )
+        _record(szejo, code == 0, checked)
     except audit.AuditError as exc:
         print(str(exc), file=sys.stderr)
         return 1
@@ -50,25 +96,21 @@ def _check(szejo: SzejoPaths) -> tuple[int, list[str]]:
     if not candidates:
         print("doctor: no schema-mapped .szejo files present", file=sys.stderr)
         return 1, checked
-    failures: list[str] = []
-    ok_files: list[Path] = []
     try:
-        for path in candidates:
-            schema_name = FILE_SCHEMA[path.name]
-            messages = validate_json_file(path, schema_name, paths=szejo)
-            if messages:
-                for message in messages:
-                    failures.append(format_validation_error(path, message))
-            else:
-                ok_files.append(path)
+        checks = check_files(szejo)
     except ContractError as exc:
         print(str(exc), file=sys.stderr)
         return 1, checked
+    failures = [
+        format_validation_error(check.path, message)
+        for check in checks
+        for message in check.messages
+    ]
     if failures:
         for line in failures:
             print(line, file=sys.stderr)
         return 1, checked
-    for path in ok_files:
-        print(f"ok: {path}")
+    for check in checks:
+        print(f"ok: {check.path}")
     print("doctor passed")
     return 0, checked

@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
 import subprocess
 import sys
-import time
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -106,16 +107,52 @@ def test_sandbox_help_lists_lifecycle() -> None:
         assert name in result.stdout
 
 
-def test_daemon_exits_cleanly_on_sigterm() -> None:
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "szejo", "daemon"],
-        cwd=REPO_ROOT,
+def _daemon_repo(tmp_path: Path) -> Path:
+    root = tmp_path / "repo"
+    shutil.copytree(
+        REPO_ROOT / ".szejo",
+        root / ".szejo",
+        ignore=lambda _d, names: [n for n in names if n.startswith("audit")],
+    )
+    shutil.copy(root / ".szejo" / "bot.example.json", root / ".szejo" / "bot.json")
+    return root
+
+
+def _start_daemon(root: Path, *extra: str) -> subprocess.Popen[str]:
+    env = {**os.environ, "SZEJO_API_DIR": str(REPO_ROOT / "api")}
+    return subprocess.Popen(
+        [sys.executable, "-m", "szejo", "daemon", "--port", "0", *extra],
+        cwd=root,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
+        env=env,
     )
-    time.sleep(0.2)
-    assert proc.poll() is None
+
+
+def test_daemon_serves_health_and_exits_cleanly_on_sigterm(tmp_path: Path) -> None:
+    proc = _start_daemon(_daemon_repo(tmp_path))
+    assert proc.stdout is not None
+    ready = proc.stdout.readline()
+    assert ready.startswith("szejod listening on http://127.0.0.1:"), ready
+    url = ready.split()[-1]
+    with urllib.request.urlopen(url + "/v1/build/health", timeout=5) as response:
+        assert json.loads(response.read()) == {"status": "ok"}
     os.kill(proc.pid, signal.SIGTERM)
-    returncode = proc.wait(timeout=5)
-    assert returncode == 0
+    out, _ = proc.communicate(timeout=10)
+    assert proc.returncode == 0
+    assert "szejod stopped" in out
+
+
+def test_daemon_refuses_without_bot_config(tmp_path: Path) -> None:
+    root = _daemon_repo(tmp_path)
+    (root / ".szejo" / "bot.json").unlink()
+    result = _run(["daemon", "--port", "0"], cwd=root)
+    assert result.returncode == 1
+    assert "bot.json" in result.stderr
+
+
+def test_daemon_refuses_non_loopback_without_flag(tmp_path: Path) -> None:
+    result = _run(["daemon", "--host", "0.0.0.0", "--port", "0"], cwd=_daemon_repo(tmp_path))
+    assert result.returncode == 1
+    assert "--allow-non-loopback" in result.stderr

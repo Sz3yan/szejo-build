@@ -8,6 +8,7 @@ from szejo import __version__
 from szejo.audit import cmd_tail, cmd_verify
 from szejo.clients import cmd_discover, cmd_register
 from szejo.compose import ComposeError, down_stack, status_stack, up_stack
+from szejo.daemon import add_arguments as add_daemon_arguments
 from szejo.daemon import run_daemon
 from szejo.discovery import SzejoDiscoveryError, find_szejo_paths
 from szejo.doctor import run_doctor
@@ -203,8 +204,8 @@ def _cmd_audit_tail(args: argparse.Namespace) -> int:
     return cmd_tail(args.lines, args.path)
 
 
-def _cmd_daemon(_: argparse.Namespace) -> int:
-    return run_daemon()
+def _cmd_daemon(args: argparse.Namespace) -> int:
+    return run_daemon(args.host, args.port, allow_non_loopback=args.allow_non_loopback)
 
 
 def _cmd_help(parser: argparse.ArgumentParser) -> Callable[[argparse.Namespace], int]:
@@ -351,8 +352,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_daemon = sub.add_parser(
         "daemon",
-        help="run the szejo daemon stub until SIGTERM",
+        help="serve the build API (szejod) on loopback until SIGTERM",
+        description="Serve the szejo.api/v1 build routes over HTTP. Needs .szejo/bot.json.",
     )
+    add_daemon_arguments(p_daemon)
     p_daemon.set_defaults(func=_cmd_daemon)
 
     p_network = sub.add_parser("network", help="network config commands")
