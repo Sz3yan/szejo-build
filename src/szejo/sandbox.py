@@ -7,7 +7,7 @@ import secrets
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
@@ -49,6 +49,10 @@ class SandboxError(Exception):
     pass
 
 
+class SandboxNotFound(SandboxError):
+    pass
+
+
 class SandboxState(StrEnum):
     CREATING = "creating"
     RUNNING = "running"
@@ -82,6 +86,14 @@ class SandboxSpec:
     network: str
     egress_allowlist: tuple[EgressRule, ...]
     secrets: tuple[tuple[str, VaultRef], ...] = ()
+
+
+@dataclass(frozen=True)
+class ExecResult:
+    exit_code: int
+    stdout: str
+    stderr: str
+    timed_out: bool = False
 
 
 @dataclass(frozen=True)
@@ -813,8 +825,7 @@ def _claim_warm(spec: SandboxSpec, paths: SzejoPaths, warm: SandboxRecord) -> st
     return warm.id
 
 
-def create_sandbox(sandbox_id: str | None = None) -> int:
-    spec, paths = load_sandbox_spec()
+def sandbox_create(spec: SandboxSpec, paths: SzejoPaths, sandbox_id: str | None = None) -> str:
     if sandbox_id:
         if not ID_PATTERN.match(sandbox_id):
             raise SandboxError(f"invalid sandbox id: {sandbox_id}")
@@ -826,12 +837,10 @@ def create_sandbox(sandbox_id: str | None = None) -> int:
                 _docker(["start", record.name], check=False)
             refresh_touch(spec, container_name(sandbox_id))
             append_audit(spec, paths, audit.SANDBOX_CREATED, sandbox_id, {"idempotent": True})
-            print(sandbox_id)
-            return 0
+            return sandbox_id
         _create_container(spec, paths, sandbox_id, role=ROLE_ACTIVE)
         append_audit(spec, paths, audit.SANDBOX_CREATED, sandbox_id, {"role": ROLE_ACTIVE})
-        print(sandbox_id)
-        return 0
+        return sandbox_id
 
     for record in _inspect_records(paths, spec):
         if record.role == ROLE_WARM and record.status == "running":
@@ -843,20 +852,29 @@ def create_sandbox(sandbox_id: str | None = None) -> int:
                 claimed,
                 {"role": ROLE_ACTIVE, "claimed_warm": True},
             )
-            print(claimed)
-            return 0
+            return claimed
 
     sid = new_sandbox_id()
     _create_container(spec, paths, sid, role=ROLE_ACTIVE)
     append_audit(spec, paths, audit.SANDBOX_CREATED, sid, {"role": ROLE_ACTIVE})
-    print(sid)
+    return sid
+
+
+def create_sandbox(sandbox_id: str | None = None) -> int:
+    spec, paths = load_sandbox_spec()
+    print(sandbox_create(spec, paths, sandbox_id))
     return 0
+
+
+def sandbox_records(spec: SandboxSpec, paths: SzejoPaths) -> list[SandboxRecord]:
+    records = _inspect_records(paths, spec)
+    append_audit(spec, paths, audit.SANDBOX_LISTED, None, {"count": len(records)})
+    return records
 
 
 def list_sandboxes() -> int:
     spec, paths = load_sandbox_spec()
-    records = _inspect_records(paths, spec)
-    append_audit(spec, paths, audit.SANDBOX_LISTED, None, {"count": len(records)})
+    records = sandbox_records(spec, paths)
     if not records:
         return 0
     print(f"{'ID':<18} {'ROLE':<8} {'STATE':<10} {'STATUS':<12} IMAGE")
@@ -868,13 +886,14 @@ def list_sandboxes() -> int:
     return 0
 
 
-def exec_sandbox(sandbox_id: str, command: list[str]) -> int:
+def _prepare_exec(
+    spec: SandboxSpec, paths: SzejoPaths, sandbox_id: str, command: list[str]
+) -> SandboxRecord:
     if not command:
         raise SandboxError("exec requires a command")
-    spec, paths = load_sandbox_spec()
     record = find_record(paths, spec, sandbox_id)
     if record is None:
-        raise SandboxError(f"sandbox not found: {sandbox_id}")
+        raise SandboxNotFound(f"sandbox not found: {sandbox_id}")
     if record.status != "running":
         _docker(["start", record.name])
         if spec.network == NETWORK_EGRESS_PROXY:
@@ -887,6 +906,12 @@ def exec_sandbox(sandbox_id: str, command: list[str]) -> int:
         sandbox_id,
         {"command": command},
     )
+    return record
+
+
+def exec_sandbox(sandbox_id: str, command: list[str]) -> int:
+    spec, paths = load_sandbox_spec()
+    record = _prepare_exec(spec, paths, sandbox_id, command)
     _require_docker()
     result = subprocess.run(
         ["docker", "exec", "-i", "-w", spec.workdir, record.name, *command],
@@ -895,6 +920,50 @@ def exec_sandbox(sandbox_id: str, command: list[str]) -> int:
     sync_egress_audit(spec, paths, sandbox_id)
     refresh_touch(spec, record.name)
     return int(result.returncode)
+
+
+def _clip(data: bytes | str | None, limit: int) -> str:
+    if data is None:
+        return ""
+    raw = data.encode("utf-8", "replace") if isinstance(data, str) else data
+    return raw[:limit].decode("utf-8", "replace")
+
+
+def sandbox_exec_capture(
+    spec: SandboxSpec,
+    paths: SzejoPaths,
+    sandbox_id: str,
+    command: list[str],
+    *,
+    timeout: float,
+    limit: int,
+) -> ExecResult:
+    record = _prepare_exec(spec, paths, sandbox_id, command)
+    _require_docker()
+    try:
+        result = subprocess.run(
+            ["docker", "exec", "-w", spec.workdir, record.name, *command],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+        outcome = ExecResult(
+            exit_code=int(result.returncode),
+            stdout=_clip(result.stdout, limit),
+            stderr=_clip(result.stderr, limit),
+        )
+    except subprocess.TimeoutExpired as exc:
+        _docker(["restart", "-t", "1", record.name], check=False)
+        outcome = ExecResult(
+            exit_code=124,
+            stdout=_clip(exc.stdout, limit),
+            stderr=_clip(exc.stderr, limit),
+            timed_out=True,
+        )
+    sync_egress_audit(spec, paths, sandbox_id)
+    refresh_touch(spec, record.name)
+    return outcome
 
 
 def attach_sandbox(sandbox_id: str) -> int:
@@ -1015,13 +1084,18 @@ def _remove_proxy_and_network(paths: SzejoPaths, sandbox_id: str) -> None:
 
 def down_sandbox(sandbox_id: str | None = None) -> int:
     spec, paths = load_sandbox_spec()
+    sandbox_down(spec, paths, sandbox_id)
+    return 0
+
+
+def sandbox_down(spec: SandboxSpec, paths: SzejoPaths, sandbox_id: str | None = None) -> None:
     records = _inspect_records(paths, spec)
     if sandbox_id:
         targets = [r for r in records if r.id == sandbox_id]
         if not targets:
             _remove_proxy_and_network(paths, sandbox_id)
             append_audit(spec, paths, audit.SANDBOX_REMOVED, sandbox_id, {"missing": True})
-            return 0
+            return
     else:
         targets = records
     for record in targets:
@@ -1030,7 +1104,10 @@ def down_sandbox(sandbox_id: str | None = None) -> int:
         _docker(["volume", "rm", "-f", volume_name(record.id)], check=False)
         _remove_proxy_and_network(paths, record.id)
         append_audit(spec, paths, audit.SANDBOX_REMOVED, record.id, {})
-    return 0
+
+
+def atlas_profile(spec: SandboxSpec) -> SandboxSpec:
+    return replace(spec, network=NETWORK_NONE, egress_allowlist=(), secrets=())
 
 
 def pool_fill() -> int:

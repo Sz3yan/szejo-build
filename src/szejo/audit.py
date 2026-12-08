@@ -10,7 +10,8 @@ import tempfile
 import uuid
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -46,6 +47,8 @@ EGRESS_DENIED = "build.sandbox.egress.denied"
 DOCTOR_RAN = "build.doctor.ran"
 SERVICES_DISCOVERED = "build.services.discovered"
 SERVICE_REGISTERED = "build.service.registered"
+AUTH_DENIED = "build.auth.denied"
+REQUEST_REJECTED = "build.request.rejected"
 
 EVENTS = frozenset(
     {
@@ -62,6 +65,8 @@ EVENTS = frozenset(
         DOCTOR_RAN,
         SERVICES_DISCOVERED,
         SERVICE_REGISTERED,
+        AUTH_DENIED,
+        REQUEST_REJECTED,
     }
 )
 
@@ -83,6 +88,28 @@ SECRET_URL_USERINFO = re.compile(r"(?i)\b([a-z][a-z0-9+.-]*://[^/\s:@]+:)[^/\s@]
 
 class AuditError(Exception):
     pass
+
+
+@dataclass
+class Call:
+    actor: Mapping[str, Any] | None = None
+    events: list[dict[str, Any]] = field(default_factory=list)
+
+    def first(self, action: str) -> dict[str, Any] | None:
+        return next((event for event in self.events if event["action"] == action), None)
+
+
+_CALL: ContextVar[Call | None] = ContextVar("szejo_audit_call", default=None)
+
+
+@contextmanager
+def recording(actor: Mapping[str, Any] | None = None) -> Iterator[Call]:
+    call = Call(actor=dict(actor) if actor else None)
+    token = _CALL.set(call)
+    try:
+        yield call
+    finally:
+        _CALL.reset(token)
 
 
 @dataclass(frozen=True)
@@ -133,7 +160,11 @@ def _redact_text(text: str) -> str:
 def append(path: Path, action: str, data: Mapping[str, Any] | None = None) -> dict[str, Any]:
     if action not in EVENTS:
         raise AuditError(f"audit: {action!r} is not a contract event name")
-    payload = redact(dict(data or {}))
+    call = _CALL.get()
+    merged = dict(data or {})
+    if call is not None and call.actor:
+        merged["actor"] = dict(call.actor)
+    payload = redact(merged)
     _validate_payload(payload)
     path.parent.mkdir(parents=True, exist_ok=True)
     with _lock(path, fcntl.LOCK_EX):
@@ -152,6 +183,8 @@ def append(path: Path, action: str, data: Mapping[str, Any] | None = None) -> di
         }
         event = {**body, "hash": event_hash(body)}
         _atomic_write(path, {"version": 1, "events": [*events, event]})
+    if call is not None:
+        call.events.append(event)
     return event
 
 

@@ -473,3 +473,20 @@ def test_build_scopes_are_group_action():
     }
     for name in build:
         assert name.count(":") == 1, name
+
+
+def test_build_health_is_public_and_logged_not_chained():
+    operation = SPEC["paths"]["/v1/build/health"]["get"]
+    assert operation["x-public"] is True
+    assert operation["security"] == []
+    assert operation["x-audit-sink"] == "log"
+    assert operation["responses"]["200"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/Health"
+    }
+
+
+def test_build_rejections_have_one_event_and_bodies_have_400_and_422():
+    names = [event["name"] for event in SPEC["x-events"]]
+    assert names.count("build.request.rejected") == 1
+    for path in ("/v1/build/sandboxes", "/v1/build/sandboxes/{id}/exec"):
+        assert {"400", "422"} <= set(SPEC["paths"][path]["post"]["responses"])

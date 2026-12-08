@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "host": "127.0.0.1",
+  "port": 8470,
+  "exec_timeout_seconds": 60
+}

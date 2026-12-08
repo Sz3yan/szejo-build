@@ -32,6 +32,10 @@ class ClientsError(Exception):
     pass
 
 
+class ServiceNotFound(ClientsError):
+    pass
+
+
 @dataclass(frozen=True)
 class Route:
     prefix: str
@@ -349,22 +353,23 @@ def write_client(paths: SzejoPaths, client: NetworkClient) -> bool:
     return atomic_write_text(client_path(paths, client.id), dumps_json(payload))
 
 
-def discover_clients(paths: SzejoPaths | None = None) -> int:
-    szejo = paths or find_szejo_paths()
+@dataclass(frozen=True)
+class Written:
+    client: NetworkClient
+    changed: bool
+
+
+def discover(szejo: SzejoPaths) -> list[Written]:
     document = load_service_document(szejo)
     existing = load_existing_clients(szejo)
-    written = 0
+    results: list[Written] = []
     for service in document.services:
         client = client_from_service(
             service,
             status="present",
             existing=existing.get(service.id),
         )
-        if write_client(szejo, client):
-            written += 1
-            print(f"wrote {client_path(szejo, client.id)}")
-        else:
-            print(f"unchanged {client_path(szejo, client.id)}")
+        results.append(Written(client, write_client(szejo, client)))
     known = set(document.by_id())
     for client_id, previous in sorted(existing.items()):
         if client_id in known:
@@ -381,36 +386,48 @@ def discover_clients(paths: SzejoPaths | None = None) -> int:
             public_approval=previous.public_approval,
             secrets=previous.secrets,
         )
-        if write_client(szejo, missing):
-            written += 1
-            print(f"wrote {client_path(szejo, missing.id)} (missing)")
-        else:
-            print(f"unchanged {client_path(szejo, missing.id)}")
+        results.append(Written(missing, write_client(szejo, missing)))
     _audit(
         szejo,
         audit.SERVICES_DISCOVERED,
-        {"services": sorted(known), "updated": written},
+        {"services": sorted(known), "updated": sum(1 for item in results if item.changed)},
     )
+    return results
+
+
+def discover_clients(paths: SzejoPaths | None = None) -> int:
+    szejo = paths or find_szejo_paths()
+    results = discover(szejo)
+    for item in results:
+        suffix = " (missing)" if item.client.status == "missing" and item.changed else ""
+        verb = "wrote" if item.changed else "unchanged"
+        print(f"{verb} {client_path(szejo, item.client.id)}{suffix}")
+    written = sum(1 for item in results if item.changed)
     print(f"discover complete ({written} updated)")
     return 0
+
+
+def register(szejo: SzejoPaths, client_id: str) -> Written:
+    if not client_id:
+        raise ClientsError("register requires a service id")
+    document = load_service_document(szejo)
+    service = document.by_id().get(client_id)
+    if service is None:
+        raise ServiceNotFound(f"service id not found in .szejo/service.json: {client_id}")
+    existing = load_existing_clients(szejo).get(client_id)
+    client = client_from_service(service, status="present", existing=existing)
+    changed = write_client(szejo, client)
+    _audit(szejo, audit.SERVICE_REGISTERED, {"service_id": client.id, "changed": changed})
+    return Written(client, changed)
 
 
 def register_client(client_id: str, paths: SzejoPaths | None = None) -> int:
     if not client_id:
         raise ClientsError("register requires a service id")
     szejo = paths or find_szejo_paths()
-    document = load_service_document(szejo)
-    service = document.by_id().get(client_id)
-    if service is None:
-        raise ClientsError(f"service id not found in .szejo/service.json: {client_id}")
-    existing = load_existing_clients(szejo).get(client_id)
-    client = client_from_service(service, status="present", existing=existing)
-    changed = write_client(szejo, client)
-    _audit(szejo, audit.SERVICE_REGISTERED, {"service_id": client.id, "changed": changed})
-    if changed:
-        print(f"wrote {client_path(szejo, client.id)}")
-    else:
-        print(f"unchanged {client_path(szejo, client.id)}")
+    item = register(szejo, client_id)
+    verb = "wrote" if item.changed else "unchanged"
+    print(f"{verb} {client_path(szejo, item.client.id)}")
     return 0
 
 

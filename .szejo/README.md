@@ -134,5 +134,6 @@ commit real hostnames, IPs, keys, or tokens.
 | File | Schema | What |
 | --- | --- | --- |
 | `bot.json` / `bot.example.json` | `bot.schema.json` | szejo-bot URL, expected issuer, audience `build`, cache and timeout. No tokens |
+| `daemon.json` / `daemon.example.json` | `daemon.schema.json` | Where szejod listens (`127.0.0.1:8470` by default) and the exec timeout |
 | any `secrets` field | `secret-refs.schema.json` | `UPPER_SNAKE` name to `vault://service/name#vN`. Never a value |
 

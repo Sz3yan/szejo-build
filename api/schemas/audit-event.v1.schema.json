@@ -114,6 +114,8 @@
         "bot.vault.secret.written",
         "build.auth.denied",
         "build.doctor.ran",
+        "build.health.checked",
+        "build.request.rejected",
         "build.sandbox.attached",
         "build.sandbox.created",
         "build.sandbox.egress.allowed",

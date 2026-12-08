@@ -11,7 +11,8 @@ compose stack, hardened `szejo sandbox` containers (`network: none` or
 deploy stays stubbed. Build verifies Mainframe access tokens and resolves
 `vault://` references through szejo-bot (`src/szejo/auth.py`,
 `src/szejo/vault_ref.py`); until szejo-bot serves those routes, only the test
-doubles are exercised.
+doubles are exercised. `szejo daemon` (szejod) serves the build routes of
+`api/` over HTTP on loopback.
 
 ## API contract
 
@@ -84,6 +85,31 @@ Services and sandbox specs may list secrets by reference only:
 
 A plain value is refused. Sandboxes get the names (`SZEJO_SECRET_NAMES`), never
 the values.
+
+## Daemon
+
+```bash
+szejo daemon                 # or szejod; needs .szejo/bot.json
+curl -s http://127.0.0.1:8470/v1/build/health
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8470/v1/build/sandboxes
+```
+
+szejod serves `GET /v1/build/health` (public) and the `/v1/build` doctor,
+services and sandbox routes listed as implemented in `api/README.md`. Every call
+is checked against a Mainframe access token and the route's scope, and appends
+exactly one audit event, whose `event_id` comes back as `X-Szejo-Audit-Event`.
+401 and 403 append `build.auth.denied`; a request refused before anything ran
+appends `build.request.rejected`. Identity comes from the token only, never a
+header. No CORS.
+
+It binds to `127.0.0.1:8470` (`.szejo/daemon.json`, see
+`.szejo/daemon.example.json`); a non-loopback address needs
+`--allow-non-loopback`. Bodies are validated against the OpenAPI schema and
+unknown fields are refused. Sandboxes created over HTTP use one fixed profile:
+`network: none`, read-only root, no secrets, resource limits from the sandbox
+spec; the caller cannot change them. SIGTERM stops accepting calls and drains
+the ones in flight. The contract is read from `api/` in the checkout
+(`SZEJO_API_DIR` overrides).
 
 ## Audit
 
