@@ -27,6 +27,7 @@ There is no GitHub CI. The gate is the CI: it runs in your session.
 ## Cloud environment
 
 - The setup script ran `pip install -e '.[dev]'` and installed sops 3.13.3 and age.
+- `tests/test_sandbox_policy.py` pins the `docker run` hardening argv without a daemon, and `require_hardening` refuses any argv that loses a flag or gains a weakening one before it reaches Docker. Docker-backed tests stay Mac-only.
 - No Docker daemon. Tests marked `docker` and `tests/test_sandbox_egress.py` error. Report them as "inconclusive (cloud)". Never skip or delete them.
 - This repo is public. No real hostnames, IPs, secrets or private repo names. Use `example.com`.
 
