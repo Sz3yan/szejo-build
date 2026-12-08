@@ -8,7 +8,10 @@ root=$(git rev-parse --show-toplevel)
 cd "$root"
 stamp=$(git rev-parse --git-path local-gate-pass)
 repo=$(git remote get-url origin | sed -E 's#(\.git)?/?$##; s#^.*github\.com[:/]##')
-default_branch=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)
+default_branch=$(gh api "repos/${repo}" --jq .default_branch 2>/dev/null || true)
+if [ -z "$default_branch" ]; then
+  default_branch=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)
+fi
 default_branch=${default_branch:-main}
 
 ensure_gitleaks() {
@@ -43,7 +46,9 @@ scan_secrets() {
   args=(--no-banner --redact --ignore-gitleaks-allow --gitleaks-ignore-path "$ignore")
   local snap
   snap=$(mktemp -d)
-  git ls-files -z --cached --others --exclude-standard | tar --null --ignore-failed-read -T - -cf - 2>/dev/null | tar -xf - -C "$snap"
+  git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
+    if [ -e "$f" ]; then printf '%s\0' "$f"; fi
+  done | tar --null -T - -cf - | tar -xf - -C "$snap"
   (cd "$snap" && gitleaks dir "${args[@]}" .)
   rm -rf "$snap"
   if git rev-parse --verify --quiet "origin/${default_branch}" >/dev/null; then
