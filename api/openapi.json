@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "szejo API",
-    "version": "1.0.0-draft.5",
+    "version": "1.0.0-draft.6",
     "x-contract": "szejo.api/v1",
     "license": {
       "name": "Apache-2.0",
@@ -89,6 +89,10 @@
     {
       "name": "build.request.rejected",
       "summary": "szejod refused or could not serve a request and nothing ran: unknown route or method, a body that is not JSON or does not match the schema or the sandbox profile, an unknown id, or a runtime or config failure (500). 401, 403 and 503 are build.auth.denied instead."
+    },
+    {
+      "name": "build.deploy.blocked",
+      "summary": "A deploy plan was refused before it was written: the pre-deploy secrets scan found a hit (names the file and rule, never the value). Today: szejo deploy <id> --plan."
     }
   ],
   "paths": {
@@ -1229,6 +1233,283 @@
           },
           "403": {
             "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-token-use": "any"
+      }
+    },
+    "/v1/build/deploys": {
+      "post": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildDeployPropose",
+        "summary": "Build the service's image locally, scan what goes into it, and write a deploy plan. Changes nothing in production. Today: szejo deploy <id> --plan.",
+        "x-audit-event": "build.deploy.proposed",
+        "x-denial-event": "build.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "cli-only",
+        "security": [
+          {
+            "mainframe": [
+              "build:deploy"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeployProposal"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The plan",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployPlan"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a JSON object",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown service id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema, or the plan was blocked (secrets scan hit). A block appends build.deploy.blocked",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The build runtime or a config file failed and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-token-use": "any"
+      }
+    },
+    "/v1/build/deploys/{id}": {
+      "get": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildDeployRead",
+        "summary": "Read one deploy plan as written.",
+        "x-audit-event": "build.deploy.read",
+        "x-denial-event": "build.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "security": [
+          {
+            "mainframe": [
+              "build:deploy"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^dp-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The plan",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployPlan"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown deploy id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The build runtime or a config file failed and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
             "headers": {
               "X-Szejo-Audit-Event": {
                 "$ref": "#/components/headers/AuditEventId"
@@ -5344,6 +5625,310 @@
                 }
               }
             }
+          }
+        }
+      },
+      "DeployProposal": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "service_id"
+        ],
+        "properties": {
+          "service_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,62}$"
+          }
+        }
+      },
+      "DeployPlan": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "What a deploy would change. Written before anything runs; prompt 6 applies only an approved plan whose plan_hash is unchanged. Holds names and vault:// references only, never a secret value.",
+        "required": [
+          "id",
+          "version",
+          "service_id",
+          "created_at",
+          "action",
+          "services",
+          "image",
+          "secrets",
+          "destructive",
+          "destructive_reasons",
+          "egress_changes",
+          "exposure_change",
+          "scan",
+          "plan_hash"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^dp-[a-f0-9]{12}$"
+          },
+          "version": {
+            "const": 1
+          },
+          "service_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,62}$"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "action": {
+            "enum": [
+              "create",
+              "update",
+              "unchanged",
+              "delete"
+            ],
+            "description": "For the service as a whole, from the client file (current) against .szejo/service.json (desired)"
+          },
+          "services": {
+            "type": "array",
+            "minItems": 1,
+            "description": "Every compose service the deploy touches",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "id",
+                "compose_service",
+                "action",
+                "volumes",
+                "volumes_removed"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9-]{0,62}$"
+                },
+                "compose_service": {
+                  "type": "string"
+                },
+                "action": {
+                  "enum": [
+                    "create",
+                    "update",
+                    "unchanged",
+                    "delete"
+                  ]
+                },
+                "volumes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Named volumes the service mounts after the deploy"
+                },
+                "volumes_removed": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  },
+                  "description": "Named volumes mounted before and not after. Any entry makes the plan destructive"
+                }
+              }
+            }
+          },
+          "image": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "ref",
+              "digest",
+              "built"
+            ],
+            "properties": {
+              "ref": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Local image name; null for a delete"
+              },
+              "digest": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^sha256:[a-f0-9]{64}$",
+                "description": "Local image id after the build. No registry"
+              },
+              "built": {
+                "type": "boolean",
+                "description": "true if docker compose build produced it, false if the service uses a prebuilt image"
+              }
+            }
+          },
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "ref"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "pattern": "^[A-Z][A-Z0-9_]{0,63}$"
+                },
+                "ref": {
+                  "$ref": "#/components/schemas/VaultRef"
+                }
+              }
+            }
+          },
+          "destructive": {
+            "type": "boolean",
+            "description": "true for a delete, a volume removal or any public exposure change. Prompt 6 asks for a second confirmation"
+          },
+          "destructive_reasons": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "egress_changes": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "added",
+              "removed"
+            ],
+            "properties": {
+              "added": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "domain",
+                    "methods",
+                    "paths",
+                    "https_connect"
+                  ],
+                  "properties": {
+                    "domain": {
+                      "type": "string"
+                    },
+                    "methods": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "paths": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "https_connect": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              },
+              "removed": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "domain",
+                    "methods",
+                    "paths",
+                    "https_connect"
+                  ],
+                  "properties": {
+                    "domain": {
+                      "type": "string"
+                    },
+                    "methods": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "paths": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "https_connect": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "exposure_change": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "from",
+                  "to"
+                ],
+                "properties": {
+                  "from": {
+                    "enum": [
+                      "tailnet",
+                      "public",
+                      null
+                    ]
+                  },
+                  "to": {
+                    "enum": [
+                      "tailnet",
+                      "public",
+                      null
+                    ]
+                  }
+                }
+              }
+            ]
+          },
+          "scan": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "tool",
+              "paths",
+              "clean"
+            ],
+            "properties": {
+              "tool": {
+                "const": "gitleaks"
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Repo-relative files and directories scanned: the build context and every .env*"
+              },
+              "clean": {
+                "const": true,
+                "description": "A plan exists only if the scan found nothing"
+              }
+            }
+          },
+          "plan_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "sha256 of the plan without plan_hash, canonical JSON (sort_keys, separators , :)"
           }
         }
       }
