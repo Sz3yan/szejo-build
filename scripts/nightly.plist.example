@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>example.szejo.build.nightly</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/path/to/szejo-build/scripts/nightly</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>/path/to/szejo-build</string>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>3</integer>
+    <key>Minute</key>
+    <integer>15</integer>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/tmp/szejo-build-nightly.out</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/szejo-build-nightly.err</string>
+</dict>
+</plist>

@@ -50,4 +50,5 @@ atlas, bot and build speak one contract, `szejo.api/v1`. There is no separate ap
 
 - [ ] `make check` in full: the sandbox egress tests and any `docker` test need a Docker daemon.
 - [ ] `szejo up`, `szejo down`, `szejo status` and `szejod` against a real compose stack.
+- [ ] `scripts/nightly` once, then install `scripts/nightly.plist.example` (copy, edit the two paths, `launchctl bootstrap`). It runs the Docker and egress tests, the gate and a compose render, and writes `reports/nightly-<time>.txt`. sy installs it; agents never do.
 - [ ] A real age key and `szejo secrets edit` on a real file.
