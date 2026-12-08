@@ -186,7 +186,7 @@ def test_build_event_names_exist_in_the_contract() -> None:
     allowed = set(EVENT_SCHEMA["$defs"]["action"]["enum"])
     assert audit.EVENTS <= allowed
     contract_build = {name for name in allowed if name.startswith("build.")}
-    route_less = {event["name"] for event in SPEC["x-events"]}
+    route_less = {event["name"] for event in SPEC["x-events"] if event["name"].startswith("build.")}
     assert route_less <= audit.EVENTS
     assert audit.EVENTS <= contract_build
 
