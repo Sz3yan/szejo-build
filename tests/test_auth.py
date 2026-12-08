@@ -283,3 +283,33 @@ def test_token_never_appears_in_error_messages() -> None:
     for part in token.split("."):
         assert part not in str(caught.value)
         assert part not in repr(caught.value)
+
+
+AGENT = "6a1f2c3d-0000-4000-8000-000000000009"
+
+
+def test_delegated_agent_credential_is_accepted_and_names_the_agent() -> None:
+    now = int(time.time())
+    payload = claims(scopes=["build:sandbox"], agent=AGENT, exp=now + 300)
+    identity = verifier().verify(mint(payload))
+    assert identity.agent == AGENT and identity.scopes == {"build:sandbox"}
+    assert verifier().verify(mint(claims())).agent is None
+
+
+@pytest.mark.parametrize("scope", ["build:approve", "bot:approve", "bot:admin"])
+def test_delegated_agent_credential_never_carries_a_non_delegable_scope(scope: str) -> None:
+    now = int(time.time())
+    payload = claims(scopes=[scope], agent=AGENT, exp=now + 300, step_up_at=now)
+    with pytest.raises(AuthError) as error:
+        verifier().verify(mint(payload))
+    assert error.value.status == 401
+
+
+def test_delegated_agent_credential_is_short_and_machine_only() -> None:
+    now = int(time.time())
+    with pytest.raises(AuthError):
+        verifier().verify(mint(claims(agent=AGENT, exp=now + 600)))
+    with pytest.raises(AuthError):
+        verifier().verify(mint(person_claims(agent=AGENT, exp=now + 300)))
+    with pytest.raises(AuthError):
+        verifier().verify(mint(claims(agent=7, exp=now + 300)))
