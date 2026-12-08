@@ -44,7 +44,7 @@ scan_secrets() {
   local snap
   snap=$(mktemp -d)
   git ls-files -z --cached --others --exclude-standard | tar --null --ignore-failed-read -T - -cf - 2>/dev/null | tar -xf - -C "$snap"
-  gitleaks dir "${args[@]}" "$snap"
+  (cd "$snap" && gitleaks dir "${args[@]}" .)
   rm -rf "$snap"
   if git rev-parse --verify --quiet "origin/${default_branch}" >/dev/null; then
     gitleaks git "${args[@]}" --log-opts="origin/${default_branch}..HEAD" .
