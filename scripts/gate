@@ -74,7 +74,6 @@ require_clean() {
 
 run_gate() {
   require_clean
-  ensure_gitleaks
   make gate-checks
   scan_secrets
   stamp_value > "$stamp"
@@ -95,7 +94,16 @@ post_status() {
 
 merge_pr() {
   local number=$1 sha draft state
-  read -r sha draft state < <(gh api "repos/${repo}/pulls/${number}" --jq '[.head.sha, .draft, .state] | @tsv')
+  local here_sha tries=0
+  here_sha=$(git rev-parse HEAD)
+  while :; do
+    read -r sha draft state < <(gh api "repos/${repo}/pulls/${number}" --jq '[.head.sha, .draft, .state] | @tsv')
+    if [ "$sha" = "$here_sha" ] || [ "$tries" -ge 15 ]; then
+      break
+    fi
+    tries=$((tries + 1))
+    sleep 2
+  done
   if [ "$state" != "open" ]; then
     echo "gate: PR ${number} is not open" >&2
     exit 1
