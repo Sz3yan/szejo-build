@@ -1,0 +1,808 @@
+{
+  "schema": "szejo.audit-chain-vectors/v1",
+  "vectors": [
+    {
+      "first_break": null,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": null,
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "vault.secret.stored",
+            "data": {
+              "service": "example",
+              "version": 1
+            },
+            "event_id": "00000000-0000-4000-8000-000000000002",
+            "hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "previous_hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "recorded_at": "2026-01-01T00:00:02+00:00",
+            "sequence": 2,
+            "source": "vault"
+          },
+          {
+            "action": "bot.audit.appended",
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "previous_hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 3,
+            "source": "bot"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "d774b2b4114252f9526c804f8c79aa772046682f27f4b1c22624fafe7dd6a64e",
+            "previous_hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "valid chain",
+      "ok": true
+    },
+    {
+      "first_break": null,
+      "log": {
+        "events": [],
+        "version": 1
+      },
+      "name": "empty chain",
+      "ok": true
+    },
+    {
+      "first_break": 2,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": null,
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "vault.secret.stored",
+            "data": {
+              "service": "example",
+              "version": 2
+            },
+            "event_id": "00000000-0000-4000-8000-000000000002",
+            "hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "previous_hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "recorded_at": "2026-01-01T00:00:02+00:00",
+            "sequence": 2,
+            "source": "vault"
+          },
+          {
+            "action": "bot.audit.appended",
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "previous_hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 3,
+            "source": "bot"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "d774b2b4114252f9526c804f8c79aa772046682f27f4b1c22624fafe7dd6a64e",
+            "previous_hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "edited data keeps the old hash",
+      "ok": false
+    },
+    {
+      "first_break": 2,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": null,
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "bot.audit.appended",
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "previous_hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 3,
+            "source": "bot"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "d774b2b4114252f9526c804f8c79aa772046682f27f4b1c22624fafe7dd6a64e",
+            "previous_hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "deleted middle event",
+      "ok": false
+    },
+    {
+      "first_break": 2,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": null,
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "bot.audit.appended",
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "previous_hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 3,
+            "source": "bot"
+          },
+          {
+            "action": "vault.secret.stored",
+            "data": {
+              "service": "example",
+              "version": 1
+            },
+            "event_id": "00000000-0000-4000-8000-000000000002",
+            "hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "previous_hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "recorded_at": "2026-01-01T00:00:02+00:00",
+            "sequence": 2,
+            "source": "vault"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "d774b2b4114252f9526c804f8c79aa772046682f27f4b1c22624fafe7dd6a64e",
+            "previous_hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "reordered events",
+      "ok": false
+    },
+    {
+      "first_break": 1,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": "0000000000000000000000000000000000000000000000000000000000000000",
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "vault.secret.stored",
+            "data": {
+              "service": "example",
+              "version": 1
+            },
+            "event_id": "00000000-0000-4000-8000-000000000002",
+            "hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "previous_hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "recorded_at": "2026-01-01T00:00:02+00:00",
+            "sequence": 2,
+            "source": "vault"
+          },
+          {
+            "action": "bot.audit.appended",
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "previous_hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 3,
+            "source": "bot"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "d774b2b4114252f9526c804f8c79aa772046682f27f4b1c22624fafe7dd6a64e",
+            "previous_hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "genesis with a previous hash",
+      "ok": false
+    },
+    {
+      "first_break": 3,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": null,
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "vault.secret.stored",
+            "data": {
+              "service": "example",
+              "version": 1
+            },
+            "event_id": "00000000-0000-4000-8000-000000000002",
+            "hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "previous_hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "recorded_at": "2026-01-01T00:00:02+00:00",
+            "sequence": 2,
+            "source": "vault"
+          },
+          {
+            "action": "bot.audit.appended",
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "previous_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 3,
+            "source": "bot"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "d774b2b4114252f9526c804f8c79aa772046682f27f4b1c22624fafe7dd6a64e",
+            "previous_hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "wrong previous hash",
+      "ok": false
+    },
+    {
+      "first_break": null,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": null,
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "vault.secret.stored",
+            "data": {
+              "service": "example",
+              "version": 2
+            },
+            "event_id": "00000000-0000-4000-8000-000000000002",
+            "hash": "7962911f458e9a3317a3922e080e45de4d1ce6f363d199e96803a874d65f4988",
+            "previous_hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "recorded_at": "2026-01-01T00:00:02+00:00",
+            "sequence": 2,
+            "source": "vault"
+          },
+          {
+            "action": "bot.audit.appended",
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "efaf68bb21ac64af87a137b54a35f714874f7e594a7b68ef926120fee9ff37b9",
+            "previous_hash": "7962911f458e9a3317a3922e080e45de4d1ce6f363d199e96803a874d65f4988",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 3,
+            "source": "bot"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "ec71716564c37a62df163a2e987fe9f8c724aadb92095c033bd6453f0b6fd63c",
+            "previous_hash": "efaf68bb21ac64af87a137b54a35f714874f7e594a7b68ef926120fee9ff37b9",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "rewritten history that is fully rehashed still verifies",
+      "ok": true
+    },
+    {
+      "first_break": 4,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": null,
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "vault.secret.stored",
+            "data": {
+              "service": "example",
+              "version": 2
+            },
+            "event_id": "00000000-0000-4000-8000-000000000002",
+            "hash": "7962911f458e9a3317a3922e080e45de4d1ce6f363d199e96803a874d65f4988",
+            "previous_hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "recorded_at": "2026-01-01T00:00:02+00:00",
+            "sequence": 2,
+            "source": "vault"
+          },
+          {
+            "action": "bot.audit.appended",
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "efaf68bb21ac64af87a137b54a35f714874f7e594a7b68ef926120fee9ff37b9",
+            "previous_hash": "7962911f458e9a3317a3922e080e45de4d1ce6f363d199e96803a874d65f4988",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 3,
+            "source": "bot"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "ec71716564c37a62df163a2e987fe9f8c724aadb92095c033bd6453f0b6fd63c",
+            "previous_hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "rewritten history leaves a later link stale",
+      "ok": false
+    },
+    {
+      "first_break": 2,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": null,
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "vault.secret.stored",
+            "data": {
+              "service": "example",
+              "version": 1
+            },
+            "event_id": "00000000-0000-4000-8000-000000000002",
+            "hash": "fe153823f7395c28c0ebea1b7542258fad81b9c9342131ac7f6b98cf2257c806",
+            "previous_hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "recorded_at": "2026-01-01T00:00:02+00:00",
+            "sequence": 2,
+            "source": "stranger"
+          },
+          {
+            "action": "bot.audit.appended",
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "5f42f172cb4684586584eeb3383d993692fde08b5244b331230b0e03d9f148df",
+            "previous_hash": "fe153823f7395c28c0ebea1b7542258fad81b9c9342131ac7f6b98cf2257c806",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 3,
+            "source": "bot"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "0fe101cdf0a05d88936be15cec7467034164a8aa83b5b769e1704f38e721ceb3",
+            "previous_hash": "5f42f172cb4684586584eeb3383d993692fde08b5244b331230b0e03d9f148df",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "unknown source",
+      "ok": false
+    },
+    {
+      "first_break": 2,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": null,
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "vault.secret.stored",
+            "data": {
+              "service": "example",
+              "token": "dummy-value",
+              "version": 1
+            },
+            "event_id": "00000000-0000-4000-8000-000000000002",
+            "hash": "56e92ce860ed273b8ba2a03f1313de563e4bc2e933ad3316958c3553d69c66ca",
+            "previous_hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "recorded_at": "2026-01-01T00:00:02+00:00",
+            "sequence": 2,
+            "source": "vault"
+          },
+          {
+            "action": "bot.audit.appended",
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "61ceab51856c5e382b9d0fe7ee4ea10959e2a40a3dee1aa3a0fec3cf1b4b71d2",
+            "previous_hash": "56e92ce860ed273b8ba2a03f1313de563e4bc2e933ad3316958c3553d69c66ca",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 3,
+            "source": "bot"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "26d52fd915b036634b2d84fa907bf57837f77d1b92cf3c91abe45e1bc4418f00",
+            "previous_hash": "61ceab51856c5e382b9d0fe7ee4ea10959e2a40a3dee1aa3a0fec3cf1b4b71d2",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "secret field in data",
+      "ok": false
+    },
+    {
+      "first_break": 1,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "extra": 1,
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": null,
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "vault.secret.stored",
+            "data": {
+              "service": "example",
+              "version": 1
+            },
+            "event_id": "00000000-0000-4000-8000-000000000002",
+            "hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "previous_hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "recorded_at": "2026-01-01T00:00:02+00:00",
+            "sequence": 2,
+            "source": "vault"
+          },
+          {
+            "action": "bot.audit.appended",
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "previous_hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 3,
+            "source": "bot"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "d774b2b4114252f9526c804f8c79aa772046682f27f4b1c22624fafe7dd6a64e",
+            "previous_hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "extra field",
+      "ok": false
+    },
+    {
+      "first_break": 3,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": null,
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "vault.secret.stored",
+            "data": {
+              "service": "example",
+              "version": 1
+            },
+            "event_id": "00000000-0000-4000-8000-000000000002",
+            "hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "previous_hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "recorded_at": "2026-01-01T00:00:02+00:00",
+            "sequence": 2,
+            "source": "vault"
+          },
+          {
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "previous_hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 3,
+            "source": "bot"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "d774b2b4114252f9526c804f8c79aa772046682f27f4b1c22624fafe7dd6a64e",
+            "previous_hash": "02c39333d28b60f768f61256dae0e1c5fe615458acdd97f58a447f0028ab90a4",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "missing field",
+      "ok": false
+    },
+    {
+      "first_break": 3,
+      "log": {
+        "events": [
+          {
+            "action": "mainframe.key.generated",
+            "data": {
+              "key_id": "key-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000001",
+            "hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "previous_hash": null,
+            "recorded_at": "2026-01-01T00:00:01+00:00",
+            "sequence": 1,
+            "source": "mainframe"
+          },
+          {
+            "action": "vault.secret.stored",
+            "data": {
+              "service": "example",
+              "version": 1
+            },
+            "event_id": "00000000-0000-4000-8000-000000000002",
+            "hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "previous_hash": "d77e34a5f789ea5785a63e2fb2522ee19a14d0ec4a4ddaa207e20031bfa58437",
+            "recorded_at": "2026-01-01T00:00:02+00:00",
+            "sequence": 2,
+            "source": "vault"
+          },
+          {
+            "action": "bot.audit.appended",
+            "data": {
+              "note": "unicode \u00e9\u4e2d"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000003",
+            "hash": "b0e0511fc3974ba8f4026100d49ed4508053b6790d7c49c9691c1981a0c5eb01",
+            "previous_hash": "617328b7ac1bb1dce1063dd04ae43191b964fd892687f1fcc72c85c073906d28",
+            "recorded_at": "2026-01-01T00:00:03+00:00",
+            "sequence": 9,
+            "source": "bot"
+          },
+          {
+            "action": "build.sandbox.created",
+            "data": {
+              "limits": {
+                "pids": 64
+              },
+              "sandbox_id": "sb-1"
+            },
+            "event_id": "00000000-0000-4000-8000-000000000004",
+            "hash": "50d536308d6dc03755d5c7c970afed47b03d2747d0642036d773269b614c7812",
+            "previous_hash": "b0e0511fc3974ba8f4026100d49ed4508053b6790d7c49c9691c1981a0c5eb01",
+            "recorded_at": "2026-01-01T00:00:04+00:00",
+            "sequence": 4,
+            "source": "build"
+          }
+        ],
+        "version": 1
+      },
+      "name": "sequence gap",
+      "ok": false
+    }
+  ]
+}

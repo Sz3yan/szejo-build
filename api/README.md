@@ -335,3 +335,15 @@ What szejo-atlas changes to speak `szejo.api/v1`. Done in szejo-atlas, not here;
 - [ ] Append one audit event per route with the `x-audit-event` name in `openapi.json` (`atlas.analysis.submitted`, ...) and `source: atlas`, through szejo-bot's audit route once served, following the chain rule above.
 - [ ] No CORS wildcard and no `X-Tenant`-style identity header (remove any that exist); the tenant is the token's `org`, and a token whose `org` does not own an analysis gets 404.
 - [ ] Add a contract test in atlas that loads this `openapi.json` and checks its routes, events and scopes match.
+
+## Audit chain conformance
+
+```mermaid
+flowchart LR
+  G[generate_audit_vectors.py] --> V[conformance/audit-chain.v1.json]
+  V --> B[build test]
+  V --> T[bot test]
+  V --> A[atlas test]
+```
+
+Build owns the vectors. Bot and atlas keep a byte-identical copy and each test pins the same sha256. Change the vectors here first, then update the copies and the pinned digest in all three repos.
