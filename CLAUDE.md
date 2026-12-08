@@ -6,9 +6,15 @@ There is no GitHub CI. The gate is the CI: it runs in your session.
 
 - `make hooks` once per clone. It installs a pre-push hook that runs `make gate`.
 - `make gate`: ruff, pytest, check-environment and a gitleaks scan. No Docker means `tests/test_sandbox_egress.py` is skipped and reported "inconclusive (cloud)".
-- After the push: `make gate-status` posts the `local-gate` commit status on the head SHA. Cloud sessions cannot write statuses (the proxy refuses), so it records the pass locally and says so.
-- When it is green and the PR is ready: `make merge PR=<number>`. It refuses unless `local-gate` is success on the PR head, or this checkout passed the gate at exactly that SHA. Only merge when sy has allowed it.
+- `make ship`: runs the gate, pushes the branch, finds its open PR, marks it ready for review and squash-merges it. sy approved this on 8 Dec 2026: a green gate is the only check. `make ship PR=<n>` names the PR; with no PR open it pushes and stops.
+- `make merge PR=<number>` does the same for a PR already pushed. It refuses unless this checkout passed the gate at exactly the PR head (the stamp binds the commit and the gate files), or `local-gate` is success on it.
+- `make gate-status` posts the `local-gate` status. Cloud sessions cannot write statuses (the proxy refuses), so it records the pass locally and says so.
+- `make verify-smoke` is part of the gate: it drives the real `szejo` CLI and requires the failing paths to fail.
 - Never bypass the hook, edit `.gitleaksignore` to hide a real hit, or post the status by hand.
+
+## pstack
+
+`.claude/settings.json` enables the pstack port of Lauren Tan's skills (pinned to a commit). Its skills run only when named: start work with `/pstack:poteto-mode`, prove with `/verify-szejo-build` and `/pstack:principle-prove-it-works`, model stateful changes with `/pstack:statechart`, re-check the verification with `/pstack:maintain-verification-skill`.
 
 ## Commands
 
@@ -25,7 +31,7 @@ There is no GitHub CI. The gate is the CI: it runs in your session.
 
 - No code comments.
 - `.szejo/environment.json`, `make environment` and `make check-environment` must keep working.
-- Never push to main, never force-push, never merge.
+- Never push to main, never force-push. Merge only through `make ship` or `make merge` after the local gate passes.
 
 ## Shared szejo API
 
