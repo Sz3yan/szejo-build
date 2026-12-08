@@ -128,3 +128,11 @@ to `pending`. `szejo env sync` writes `.szejo/env.json` (else the example) into
 
 Copy an example to the non-example name only on a machine you control. Never
 commit real hostnames, IPs, keys, or tokens.
+
+## Bot and secret references
+
+| File | Schema | What |
+| --- | --- | --- |
+| `bot.json` / `bot.example.json` | `bot.schema.json` | szejo-bot URL, expected issuer, audience `build`, cache and timeout. No tokens |
+| any `secrets` field | `secret-refs.schema.json` | `UPPER_SNAKE` name to `vault://service/name#vN`. Never a value |
+

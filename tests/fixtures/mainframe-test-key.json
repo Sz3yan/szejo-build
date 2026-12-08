@@ -1,0 +1,6 @@
+{
+  "kid": "test-fixture-2026-12",
+  "issuer": "https://mainframe.example.com",
+  "seed_phrase": "szejo-build mainframe test key: published in a public repo, never trust it outside tests",
+  "derivation": "Ed25519 private key = sha256(seed_phrase)"
+}

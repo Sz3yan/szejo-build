@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,7 @@ from szejo.schemautil import (
     format_validation_error,
     validate_instance,
 )
+from szejo.vault_ref import Resolver, Secret, VaultRef, VaultRefError, parse_ref, resolve_all
 
 CLIENTS_DIR = Path("network") / "clients"
 CLIENT_SCHEMA = "client.schema.json"
@@ -23,6 +25,7 @@ SERVICE_SCHEMA = "service.schema.json"
 Exposure = Literal["tailnet", "public"]
 ClientStatus = Literal["present", "missing"]
 PublicApproval = Literal["pending", "approved"]
+SECRET_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 
 
 class ClientsError(Exception):
@@ -42,6 +45,7 @@ class ServiceEntry:
     exposure: Exposure
     routes: tuple[Route, ...]
     egress_allowlist: tuple[EgressRule, ...]
+    secrets: tuple[tuple[str, VaultRef], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -64,6 +68,7 @@ class NetworkClient:
     routes: tuple[Route, ...]
     egress_allowlist: tuple[EgressRule, ...]
     public_approval: PublicApproval | None = None
+    secrets: tuple[tuple[str, VaultRef], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         data: dict[str, Any] = {
@@ -86,6 +91,8 @@ class NetworkClient:
         }
         if self.public_approval is not None:
             data["public_approval"] = self.public_approval
+        if self.secrets:
+            data["secrets"] = {name: str(ref) for name, ref in self.secrets}
         return data
 
 
@@ -110,6 +117,30 @@ def _parse_routes(raw: Any, path: str) -> tuple[Route, ...]:
         routes.append(Route(prefix=prefix))
     routes.sort(key=lambda route: route.prefix)
     return tuple(routes)
+
+
+def parse_secret_refs(raw: Any, path: str) -> tuple[tuple[str, VaultRef], ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, dict):
+        raise ClientsError(f"{path} must map names to vault:// references")
+    refs: list[tuple[str, VaultRef]] = []
+    for name, value in raw.items():
+        if not isinstance(name, str) or not SECRET_NAME.fullmatch(name):
+            raise ClientsError(f"{path}: secret names are UPPER_SNAKE_CASE")
+        try:
+            refs.append((name, parse_ref(value)))
+        except VaultRefError:
+            raise ClientsError(
+                f"{path}.{name} must be a vault://service/name#vN reference, never a value"
+            ) from None
+    return tuple(sorted(refs))
+
+
+def resolve_client_secrets(
+    client: NetworkClient, resolver: Resolver, token: str
+) -> dict[str, Secret]:
+    return resolve_all(dict(client.secrets), resolver, token)
 
 
 def _parse_exposure(raw: Any, path: str) -> Exposure:
@@ -140,6 +171,7 @@ def parse_service_entry(raw: dict[str, Any], path: str) -> ServiceEntry:
         exposure=exposure,
         routes=_parse_routes(raw.get("routes"), f"{path}.routes"),
         egress_allowlist=allowlist,
+        secrets=parse_secret_refs(raw.get("secrets"), f"{path}.secrets"),
     )
 
 
@@ -224,6 +256,7 @@ def parse_network_client(raw: dict[str, Any]) -> NetworkClient:
         routes=_parse_routes(raw.get("routes"), f"client {client_id}: routes"),
         egress_allowlist=allowlist,
         public_approval=approval,
+        secrets=parse_secret_refs(raw.get("secrets"), f"client {client_id}: secrets"),
     )
 
 
@@ -302,6 +335,7 @@ def client_from_service(
         routes=service.routes,
         egress_allowlist=service.egress_allowlist,
         public_approval=_resolve_public_approval(service, existing),
+        secrets=service.secrets,
     )
 
 
@@ -345,6 +379,7 @@ def discover_clients(paths: SzejoPaths | None = None) -> int:
             routes=previous.routes,
             egress_allowlist=previous.egress_allowlist,
             public_approval=previous.public_approval,
+            secrets=previous.secrets,
         )
         if write_client(szejo, missing):
             written += 1

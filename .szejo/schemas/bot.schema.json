@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/szejo/schemas/bot.schema.json",
+  "title": "BotConfig",
+  "description": "Where build finds szejo-bot's Mainframe and Vault. No secrets: tokens are never stored here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "url", "issuer", "audience"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "url": {
+      "type": "string",
+      "pattern": "^(https://[a-z0-9.-]+(:[0-9]+)?|http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?)$",
+      "description": "szejo-bot base URL. https, or http on loopback only"
+    },
+    "issuer": {
+      "type": "string",
+      "pattern": "^https?://[a-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._/-]*)?$",
+      "description": "Expected iss claim"
+    },
+    "audience": { "type": "string", "enum": ["build"] },
+    "jwks_cache_seconds": { "type": "integer", "minimum": 0, "maximum": 86400, "default": 300 },
+    "revocations_cache_seconds": { "type": "integer", "minimum": 0, "maximum": 3600, "default": 30 },
+    "timeout_seconds": { "type": "number", "exclusiveMinimum": 0, "maximum": 60, "default": 5 }
+  }
+}

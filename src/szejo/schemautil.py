@@ -106,8 +106,18 @@ def validate_instance(
         json_path = "/" + "/".join(str(part) for part in err.absolute_path)
         if json_path == "/":
             json_path = "/"
-        messages.append(f"{json_path}: {err.message}")
+        messages.append(f"{json_path}: {_safe_message(err)}")
     return messages
+
+
+def _safe_message(err: Any) -> str:
+    if "secrets" not in [str(part) for part in err.absolute_path]:
+        return err.message
+    if err.validator == "pattern" and isinstance(err.instance, str):
+        return "must be a vault://service/name#vN reference, never a value"
+    if err.validator == "propertyNames":
+        return "secret names are UPPER_SNAKE_CASE"
+    return f"invalid ({err.validator})"
 
 
 def validate_json_file(
