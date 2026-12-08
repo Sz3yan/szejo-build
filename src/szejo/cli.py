@@ -141,6 +141,12 @@ def _cmd_reject(args: argparse.Namespace) -> int:
     return cmd_reject(args.id, args.reason)
 
 
+def _cmd_rollback(args: argparse.Namespace) -> int:
+    from szejo.approve_cli import cmd_rollback
+
+    return cmd_rollback(args.id)
+
+
 def _cmd_release_key(_: argparse.Namespace) -> int:
     from szejo.approve_cli import cmd_key_generate
 
@@ -393,6 +399,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_reject.add_argument("id", help="deploy id, dp-...")
     p_reject.add_argument("--reason", help="why, at most 500 characters")
     p_reject.set_defaults(func=_cmd_reject)
+
+    p_rollback = sub.add_parser(
+        "rollback",
+        help="roll an applied deploy back to the previous release",
+        description=(
+            "Restore the previous signed release. Needs no extra approval. "
+            "The first release has no previous one and is refused."
+        ),
+    )
+    p_rollback.add_argument("id", help="deploy id, dp-...")
+    p_rollback.set_defaults(func=_cmd_rollback)
 
     p_release = sub.add_parser("release", help="release signing")
     release_sub = p_release.add_subparsers(dest="release_command", required=True)

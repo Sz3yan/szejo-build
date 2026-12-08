@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
-from szejo import audit, deploy, release_key
+from szejo import audit, deploy, release, release_key
 from szejo.auth import Identity
 from szejo.discovery import SzejoPaths
 from szejo.schemautil import atomic_write_text, dumps_json
@@ -30,6 +30,10 @@ class ComposeRunner(Protocol):
 
     def remove(self, paths: SzejoPaths, compose_services: list[str]) -> None: ...
 
+    def restore(
+        self, paths: SzejoPaths, compose_services: list[str], image_ref: str, digest: str
+    ) -> None: ...
+
 
 class DockerCompose:
     def up(self, paths: SzejoPaths, compose_services: list[str]) -> None:
@@ -37,6 +41,12 @@ class DockerCompose:
             deploy._compose_args(paths, "up", "-d", "--no-build", *compose_services),
             cwd=paths.root,
         )
+
+    def restore(
+        self, paths: SzejoPaths, compose_services: list[str], image_ref: str, digest: str
+    ) -> None:
+        deploy._run(["docker", "tag", digest, image_ref], cwd=paths.root)
+        self.up(paths, compose_services)
 
     def remove(self, paths: SzejoPaths, compose_services: list[str]) -> None:
         deploy._run(
@@ -232,7 +242,12 @@ def check_apply(paths: SzejoPaths, plan: dict[str, Any], state: dict[str, Any]) 
             )
 
 
-def apply(paths: SzejoPaths, deploy_id: str, runner: ComposeRunner) -> dict[str, Any]:
+def apply(
+    paths: SzejoPaths,
+    deploy_id: str,
+    runner: ComposeRunner,
+    health: release.Health | None = None,
+) -> dict[str, Any]:
     plan = load_plan(paths, deploy_id)
     state = load_state(paths, deploy_id)
     check_apply(paths, plan, state)
@@ -257,5 +272,70 @@ def apply(paths: SzejoPaths, deploy_id: str, runner: ComposeRunner) -> dict[str,
             "image_digest": plan["image"]["digest"],
         },
     )
+    save_state(paths, deploy_id, state)
+    if plan["action"] == "delete" or plan["image"]["digest"] is None:
+        return record(plan, state)
+    release.record(paths, plan, state)
+    release.supersede_older(paths, plan)
+    outcome, reason = (health or release.HttpHealth()).wait(paths, plan["service_id"])
+    if outcome:
+        release.append_event(
+            paths,
+            audit.RELEASE_HEALTHY,
+            {
+                "deploy_id": deploy_id,
+                "service_id": plan["service_id"],
+                "image_digest": plan["image"]["digest"],
+            },
+        )
+        state = {**state, "health": "healthy"}
+        save_state(paths, deploy_id, state)
+        return record(plan, state)
+    try:
+        return rollback(paths, deploy_id, runner, reason=f"unhealthy: {reason}", automatic=True)
+    except GateError as exc:
+        state = {**state, "reason": f"unhealthy: {reason}; {exc}"[:500]}
+        save_state(paths, deploy_id, state)
+        return record(plan, state)
+
+
+def rollback(
+    paths: SzejoPaths,
+    deploy_id: str,
+    runner: ComposeRunner,
+    *,
+    reason: str = "manual rollback",
+    automatic: bool = False,
+) -> dict[str, Any]:
+    plan = load_plan(paths, deploy_id)
+    state = load_state(paths, deploy_id)
+    if state["status"] != "applied":
+        raise GateError(409, "not_applied", f"deploy is {state['status']}, not applied")
+    target = release.previous(paths, deploy_id)
+    if target is None:
+        raise GateError(409, "no_previous_release", "there is no previous release to roll back to")
+    if not release.verify_previous(paths, target):
+        raise GateError(409, "previous_unsigned", "the previous release does not verify")
+    names = [item["compose_service"] for item in plan["services"]]
+    try:
+        runner.restore(paths, names, target["image_ref"], target["image_digest"])
+    except (deploy.DeployError, subprocess.SubprocessError, OSError) as exc:
+        raise GateError(500, "rollback_failed", "compose failed; see szejod log") from exc
+    release.append_event(
+        paths,
+        audit.RELEASE_ROLLED_BACK,
+        {
+            "deploy_id": deploy_id,
+            "service_id": plan["service_id"],
+            "to_deploy_id": target["deploy_id"],
+            "from_digest": plan["image"]["digest"],
+            "to_digest": target["image_digest"],
+            "automatic": automatic,
+            "reason": reason[:500],
+        },
+    )
+    release.mark(paths, deploy_id, "rolled_back")
+    release.mark(paths, target["deploy_id"], "restored")
+    state = {**state, "status": "rolled_back", "health": "rolled_back", "reason": reason[:500]}
     save_state(paths, deploy_id, state)
     return record(plan, state)

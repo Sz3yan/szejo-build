@@ -6830,7 +6830,7 @@
         "x-audit-event": "build.release.rolled_back",
         "x-denial-event": "build.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {

@@ -26,3 +26,4 @@ network/clients/*.json
 !network/clients/*.example.json
 network/render/
 szejo-build.env
+.szejo/keys/
