@@ -92,6 +92,52 @@ post_status() {
   echo "gate: could not post the ${CONTEXT} status from here; the local pass at ${sha:0:7} is recorded and make merge accepts it"
 }
 
+verify_pr() {
+  local number=$1 sha work code=0
+  sha=$(gh api "repos/${repo}/pulls/${number}" --jq .head.sha) || return 1
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' RETURN
+  (verify_in_clone "$number" "$sha" "$work") || code=$?
+  if [ "$code" -ne 0 ]; then
+    echo "verify: FAIL for ${sha:0:7} (exit ${code})" >&2
+    return "$code"
+  fi
+  echo "verify: PASS for ${sha:0:7} in a clean clone with the trusted gate from ${default_branch}"
+}
+
+verify_in_clone() {
+  local number=$1 sha=$2 work=$3 base changed=0 path
+  git clone --quiet --depth 300 --no-single-branch "$(git remote get-url origin)" "$work/tree" || return 1
+  cd "$work/tree" || return 1
+  git fetch --quiet --depth 300 origin "pull/${number}/head" || return 1
+  git checkout --quiet --detach FETCH_HEAD || return 1
+  if [ "$(git rev-parse HEAD)" != "$sha" ]; then
+    echo "verify: fetched head is not the PR head ${sha:0:7}" >&2
+    return 1
+  fi
+  base="origin/${default_branch}"
+  git merge-base "$base" HEAD >/dev/null || { echo "verify: branch is too far behind ${default_branch}; rebase it" >&2; return 1; }
+  if git cat-file -e "${base}:scripts/gate-protected" 2>/dev/null; then
+    git show "${base}:scripts/gate-protected" > "$work/gate-protected" || return 1
+    python3 "$work/gate-protected" "$base" HEAD || changed=$?
+    if [ "$changed" -ne 0 ] && [ "${SZEJO_GATE_CHANGE_OK:-}" != "1" ]; then
+      echo "verify: this PR changes the gate or its config, or deletes a test. It needs sy: sy runs it with SZEJO_GATE_CHANGE_OK=1. Agents never set that." >&2
+      return 3
+    fi
+  else
+    echo "verify: ${default_branch} has no gate-protected yet; this PR introduces the verifier" >&2
+  fi
+  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check Makefile .githooks; do
+    if git cat-file -e "${base}:${path}" 2>/dev/null; then
+      git checkout --quiet "$base" -- "$path" || return 1
+    fi
+  done
+  git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am "verify: trusted gate from ${default_branch}" || return 1
+  scripts/verify-bootstrap "$work/venv" || return 1
+  export PATH="$work/venv/bin:$PATH" PYTHON="$work/venv/bin/python" UV_PROJECT_ENVIRONMENT="$work/venv"
+  scripts/gate run || return $?
+}
+
 merge_pr() {
   local number=$1 sha draft state
   local here_sha tries=0
@@ -118,6 +164,7 @@ merge_pr() {
     echo "gate: no ${CONTEXT} pass for ${sha}; check out the PR head and run make gate-status" >&2
     exit 1
   fi
+  verify_pr "$number" || exit $?
   if [ "$draft" = "true" ]; then
     if ! gh api -X POST "repos/${repo}/pulls/${number}/ccr/ready_for_review" >/dev/null 2>&1; then
       gh pr ready "$number" --repo "$repo" >/dev/null
@@ -147,9 +194,10 @@ ship_pr() {
 case "${1:-}" in
   run) run_gate ;;
   status) post_status ;;
+  verify) verify_pr "${2:?usage: gate verify <pr-number>}" ;;
   merge) merge_pr "${2:?usage: gate merge <pr-number>}" ;;
   ship) ship_pr "${2:-}" ;;
   prepush) if passed_here; then echo "gate: already passed at $(git rev-parse --short HEAD)"; else run_gate; fi ;;
   hooks) git config core.hooksPath .githooks; echo "gate: pre-push hook installed" ;;
-  *) echo "usage: gate run|status|merge <pr>|ship [pr]|hooks" >&2; exit 2 ;;
+  *) echo "usage: gate run|status|verify <pr>|merge <pr>|ship [pr]|hooks" >&2; exit 2 ;;
 esac

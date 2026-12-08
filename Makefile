@@ -1,4 +1,4 @@
-.PHONY: types environment check-environment check gate gate-checks gate-status hooks merge ship verify-smoke
+.PHONY: types verify-pr environment check-environment check gate gate-checks gate-status hooks merge ship verify-smoke
 
 SZEJO_ENV := .szejo/environment.json
 CURSOR_ENV := .cursor/environment.json
@@ -41,6 +41,9 @@ gate-status:
 
 hooks:
 	scripts/gate hooks
+
+verify-pr:
+	scripts/gate verify $(PR)
 
 merge:
 	scripts/gate merge $(PR)
