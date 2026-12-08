@@ -5,6 +5,8 @@ import re
 from dataclasses import dataclass
 from typing import Any
 
+from szejo import audit
+
 PROXY_LISTEN_PORT = 15001
 ENVOY_IMAGE = "envoyproxy/envoy:v1.31.5"
 DOMAIN_LABEL = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", re.IGNORECASE)
@@ -458,7 +460,7 @@ def access_log_to_audit_data(
         code = 0
     matched = match_rule(rules, host=authority, method=method, path=path_value)
     decision = "deny" if _envoy_denied(entry, code) else "allow"
-    event_type = f"sandbox.egress.{decision}"
+    event_type = audit.EGRESS_ALLOWED if decision == "allow" else audit.EGRESS_DENIED
     data = {
         "decision": decision,
         "host": authority,

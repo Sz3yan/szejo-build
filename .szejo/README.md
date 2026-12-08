@@ -65,7 +65,7 @@ compose wrappers (`down --remove-orphans`, `ps`).
 | `SandboxId` | Opaque id (`sb-` + hex). Docker label `szejo.sandbox.id` |
 | `SandboxState` | Derived only: `creating` \| `running` \| `idle` \| `stopped` \| `removed` |
 | `EgressRule` | `domain` (exact or `*.` suffix), `methods`, `paths`, `https_connect` |
-| `AuditEvent` | One JSONL object per lifecycle line and per egress allow/deny |
+| `AuditEvent` | One hash-chained `build.sandbox.*` event per command and per egress allow/deny (`api/README.md`, Audit chain) |
 
 Identity comes from Docker labels (`szejo.sandbox`, `szejo.sandbox.id`,
 `szejo.sandbox.role`, `szejo.sandbox.repo`). There is no parallel szejo state

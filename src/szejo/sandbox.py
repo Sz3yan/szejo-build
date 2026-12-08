@@ -14,6 +14,7 @@ from pathlib import Path
 from shutil import which
 from typing import Any
 
+from szejo import audit
 from szejo.discovery import SzejoDiscoveryError, SzejoPaths, find_szejo_paths
 from szejo.egress import (
     ENVOY_IMAGE,
@@ -290,20 +291,14 @@ def audit_path(spec: SandboxSpec, paths: SzejoPaths) -> Path:
 def append_audit(
     spec: SandboxSpec,
     paths: SzejoPaths,
-    event_type: str,
+    action: str,
     sandbox_id: str | None = None,
     data: dict[str, Any] | None = None,
 ) -> None:
-    path = audit_path(spec, paths)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    event = {
-        "ts": datetime.now(UTC).isoformat().replace("+00:00", "Z"),
-        "type": event_type,
-        "sandbox_id": sandbox_id,
-        "data": data or {},
-    }
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(event, sort_keys=True) + "\n")
+    try:
+        audit.append(audit_path(spec, paths), action, {"sandbox_id": sandbox_id, **(data or {})})
+    except audit.AuditError as exc:
+        raise SandboxError(str(exc)) from exc
 
 
 def _parse_docker_time(value: str) -> datetime | None:
@@ -796,11 +791,11 @@ def create_sandbox(sandbox_id: str | None = None) -> int:
             if record.status != "running":
                 _docker(["start", record.name], check=False)
             refresh_touch(spec, container_name(sandbox_id))
-            append_audit(spec, paths, "sandbox.create", sandbox_id, {"idempotent": True})
+            append_audit(spec, paths, audit.SANDBOX_CREATED, sandbox_id, {"idempotent": True})
             print(sandbox_id)
             return 0
         _create_container(spec, paths, sandbox_id, role=ROLE_ACTIVE)
-        append_audit(spec, paths, "sandbox.create", sandbox_id, {"role": ROLE_ACTIVE})
+        append_audit(spec, paths, audit.SANDBOX_CREATED, sandbox_id, {"role": ROLE_ACTIVE})
         print(sandbox_id)
         return 0
 
@@ -810,7 +805,7 @@ def create_sandbox(sandbox_id: str | None = None) -> int:
             append_audit(
                 spec,
                 paths,
-                "sandbox.create",
+                audit.SANDBOX_CREATED,
                 claimed,
                 {"role": ROLE_ACTIVE, "claimed_warm": True},
             )
@@ -819,7 +814,7 @@ def create_sandbox(sandbox_id: str | None = None) -> int:
 
     sid = new_sandbox_id()
     _create_container(spec, paths, sid, role=ROLE_ACTIVE)
-    append_audit(spec, paths, "sandbox.create", sid, {"role": ROLE_ACTIVE})
+    append_audit(spec, paths, audit.SANDBOX_CREATED, sid, {"role": ROLE_ACTIVE})
     print(sid)
     return 0
 
@@ -827,6 +822,7 @@ def create_sandbox(sandbox_id: str | None = None) -> int:
 def list_sandboxes() -> int:
     spec, paths = load_sandbox_spec()
     records = _inspect_records(paths, spec)
+    append_audit(spec, paths, audit.SANDBOX_LISTED, None, {"count": len(records)})
     if not records:
         return 0
     print(f"{'ID':<18} {'ROLE':<8} {'STATE':<10} {'STATUS':<12} IMAGE")
@@ -853,7 +849,7 @@ def exec_sandbox(sandbox_id: str, command: list[str]) -> int:
     append_audit(
         spec,
         paths,
-        "sandbox.exec",
+        audit.SANDBOX_EXECUTED,
         sandbox_id,
         {"command": command},
     )
@@ -875,7 +871,7 @@ def attach_sandbox(sandbox_id: str) -> int:
     if record.status != "running":
         _docker(["start", record.name])
     refresh_touch(spec, record.name)
-    append_audit(spec, paths, "sandbox.attach", sandbox_id, {})
+    append_audit(spec, paths, audit.SANDBOX_ATTACHED, sandbox_id, {})
     shell = ["sh"]
     probe = _docker(["exec", record.name, "sh", "-c", "command -v bash"], check=False)
     if probe.returncode == 0 and (probe.stdout or "").strip():
@@ -897,7 +893,7 @@ def interrupt_sandbox(sandbox_id: str) -> int:
     if record is None:
         raise SandboxError(f"sandbox not found: {sandbox_id}")
     if record.status != "running":
-        append_audit(spec, paths, "sandbox.interrupt", sandbox_id, {})
+        append_audit(spec, paths, audit.SANDBOX_INTERRUPTED, sandbox_id, {})
         return 0
     result = _docker(
         [
@@ -912,7 +908,7 @@ def interrupt_sandbox(sandbox_id: str) -> int:
     append_audit(
         spec,
         paths,
-        "sandbox.interrupt",
+        audit.SANDBOX_INTERRUPTED,
         sandbox_id,
         {"ok": result.returncode == 0},
     )
@@ -940,7 +936,7 @@ def reap_sandboxes(*, idle_minutes: int | None = None) -> int:
             append_audit(
                 spec,
                 paths,
-                "sandbox.reap",
+                audit.SANDBOX_REAPED,
                 record.id,
                 {"age_minutes": round(age_minutes, 3), "idle_minutes": cutoff},
             )
@@ -990,7 +986,7 @@ def down_sandbox(sandbox_id: str | None = None) -> int:
         targets = [r for r in records if r.id == sandbox_id]
         if not targets:
             _remove_proxy_and_network(paths, sandbox_id)
-            append_audit(spec, paths, "sandbox.down", sandbox_id, {"missing": True})
+            append_audit(spec, paths, audit.SANDBOX_REMOVED, sandbox_id, {"missing": True})
             return 0
     else:
         targets = records
@@ -999,7 +995,7 @@ def down_sandbox(sandbox_id: str | None = None) -> int:
         _docker(["rm", "-f", record.name], check=False)
         _docker(["volume", "rm", "-f", volume_name(record.id)], check=False)
         _remove_proxy_and_network(paths, record.id)
-        append_audit(spec, paths, "sandbox.down", record.id, {})
+        append_audit(spec, paths, audit.SANDBOX_REMOVED, record.id, {})
     return 0
 
 
@@ -1014,7 +1010,7 @@ def pool_fill() -> int:
         sid = new_sandbox_id()
         _create_container(spec, paths, sid, role=ROLE_WARM)
         created.append(sid)
-        append_audit(spec, paths, "sandbox.pool_fill", sid, {"role": ROLE_WARM})
+        append_audit(spec, paths, audit.SANDBOX_POOL_FILLED, sid, {"role": ROLE_WARM})
     if created:
         print("\n".join(created))
     return 0

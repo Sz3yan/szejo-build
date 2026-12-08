@@ -18,6 +18,8 @@ build/
 .szejo/*.sops.yaml
 !.szejo/*.example.sops.yaml
 .szejo/envoy/
+.szejo/*.lock
+.szejo/*.jsonl
 
 network/clients/*.json
 !network/clients/*.example.json

@@ -38,7 +38,7 @@
       ],
       "type": "string",
       "pattern": "^[a-z]+(\\.[a-z_]+){2,3}$",
-      "description": "One of the contract's event names: a route's x-audit-event or x-denial-event"
+      "description": "One of the contract's event names: a route's x-audit-event or x-denial-event, or an entry in openapi.json x-events"
     },
     "data": {
       "type": "object"
@@ -48,12 +48,13 @@
         "string",
         "null"
       ],
-      "pattern": "^[0-9a-f]{64}$"
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "null for sequence 1 (genesis), else the hash of the event before"
     },
     "hash": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$",
-      "description": "sha256 of the event without hash: sorted keys, compact separators, ascii"
+      "description": "sha256, lowercase hex, of the UTF-8 JSON of every other field: sorted keys, separators (',', ':'), ASCII escaping. See api/README.md, Audit chain"
     }
   },
   "$defs": {
@@ -113,9 +114,15 @@
         "bot.vault.secret.written",
         "build.auth.denied",
         "build.doctor.ran",
+        "build.sandbox.attached",
         "build.sandbox.created",
+        "build.sandbox.egress.allowed",
+        "build.sandbox.egress.denied",
         "build.sandbox.executed",
+        "build.sandbox.interrupted",
         "build.sandbox.listed",
+        "build.sandbox.pool_filled",
+        "build.sandbox.reaped",
         "build.sandbox.removed",
         "build.secrets.checked",
         "build.service.registered",

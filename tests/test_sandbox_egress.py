@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from szejo import audit
 from szejo.sandbox import (
     EGRESS_NETWORK,
     SandboxError,
@@ -121,21 +122,15 @@ def _egress_spec() -> dict[str, object]:
 
 
 def _read_audit() -> list[dict[str, object]]:
-    if not AUDIT_PATH.is_file():
-        return []
-    events: list[dict[str, object]] = []
-    for line in AUDIT_PATH.read_text(encoding="utf-8").splitlines():
-        if line.strip():
-            events.append(json.loads(line))
-    return events
+    return audit.read_events(AUDIT_PATH)
 
 
 def _egress_events(sandbox_id: str) -> list[dict[str, object]]:
     return [
         event
         for event in _read_audit()
-        if event.get("sandbox_id") == sandbox_id
-        and str(event.get("type", "")).startswith("sandbox.egress.")
+        if (event.get("data") or {}).get("sandbox_id") == sandbox_id
+        and str(event.get("action", "")).startswith("build.sandbox.egress.")
     ]
 
 
@@ -217,7 +212,7 @@ def test_allowed_http_get_succeeds(egress_env: str) -> None:
     assert code == "200"
     events = _egress_events(egress_env)
     assert any(
-        e.get("type") == "sandbox.egress.allow"
+        e.get("action") == audit.EGRESS_ALLOWED
         and (e.get("data") or {}).get("decision") == "allow"
         and (e.get("data") or {}).get("method") == "GET"
         and str((e.get("data") or {}).get("host", "")).startswith(UPSTREAM_ALIAS)
@@ -235,7 +230,7 @@ def test_allowed_upstream_404_logged_as_allow(egress_env: str) -> None:
     assert result.stdout.strip() == "404"
     events = _egress_events(egress_env)[before:]
     assert any(
-        e.get("type") == "sandbox.egress.allow"
+        e.get("action") == audit.EGRESS_ALLOWED
         and (e.get("data") or {}).get("decision") == "allow"
         and (e.get("data") or {}).get("response_code") == 404
         and (e.get("data") or {}).get("path") == "/gone"
@@ -273,7 +268,7 @@ def test_disallowed_method_denied(egress_env: str) -> None:
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "403"
     events = _egress_events(egress_env)[before:]
-    assert any(e.get("type") == "sandbox.egress.deny" for e in events)
+    assert any(e.get("action") == audit.EGRESS_DENIED for e in events)
 
 
 def test_disallowed_path_denied(egress_env: str) -> None:
@@ -285,7 +280,7 @@ def test_disallowed_path_denied(egress_env: str) -> None:
     assert result.returncode == 0, result.stderr
     assert result.stdout.strip() == "403"
     events = _egress_events(egress_env)[before:]
-    assert any(e.get("type") == "sandbox.egress.deny" for e in events)
+    assert any(e.get("action") == audit.EGRESS_DENIED for e in events)
 
 
 def test_disallowed_host_denied(egress_env: str) -> None:
@@ -298,7 +293,7 @@ def test_disallowed_host_denied(egress_env: str) -> None:
     assert result.stdout.strip() == "403"
     events = _egress_events(egress_env)[before:]
     assert any(
-        e.get("type") == "sandbox.egress.deny"
+        e.get("action") == audit.EGRESS_DENIED
         and "deny.example.com" in str((e.get("data") or {}).get("host", ""))
         for e in events
     )
@@ -357,7 +352,7 @@ def test_connect_disallowed_host_denied(egress_env: str) -> None:
     sync_egress_audit(spec, paths, egress_env)
     events = _egress_events(egress_env)[before:]
     assert any(
-        e.get("type") == "sandbox.egress.deny" and (e.get("data") or {}).get("method") == "CONNECT"
+        e.get("action") == audit.EGRESS_DENIED and (e.get("data") or {}).get("method") == "CONNECT"
         for e in events
     )
 

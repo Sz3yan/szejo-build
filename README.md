@@ -63,8 +63,20 @@ szejo sandbox down <id>
 szejo sandbox pool fill
 ```
 
-Defaults: `.szejo/sandbox.json` or `.szejo/sandbox.example.json`. Audit JSONL:
-`.szejo/audit.json` (gitignored). `network: none` is fully offline.
+Defaults: `.szejo/sandbox.json` or `.szejo/sandbox.example.json`. `network: none` is fully offline.
+
+## Audit
+
+```bash
+szejo audit verify
+szejo audit tail -n 20
+```
+
+`.szejo/audit.json` (gitignored; path from `audit_log` in the sandbox spec) is
+the same hash-chained file szejo-bot writes: one JSON document, one event per
+sandbox, doctor, discover and register command, named as in `api/`. Rule:
+`api/README.md`, Audit chain. A plain JSON-lines file from before the chain is
+reported as unchained and left untouched; move it aside to start a chain.
 `network: egress-proxy` uses a per-sandbox internal network and Envoy forward
 proxy; `egress_allowlist` is a list of rule objects (domain / methods / paths /
 `https_connect`). Method and path apply to HTTP; HTTPS is CONNECT to host:443
