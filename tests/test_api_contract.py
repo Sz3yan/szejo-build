@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 from jsonschema import Draft202012Validator
+from referencing import Registry, Resource
 
 API = Path(__file__).resolve().parents[1] / "api"
 SPEC = json.loads((API / "openapi.json").read_text())
@@ -399,7 +400,7 @@ def test_vault_read_takes_a_ref_and_names_never_carry_values():
 
 
 def contract_event_names():
-    names = set()
+    names = {event["name"] for event in SPEC["x-events"]}
     for _, _, operation in operations():
         names.add(operation["x-audit-event"])
         if "x-denial-event" in operation:
@@ -423,3 +424,28 @@ def test_readme_route_table_matches_the_contract():
         for path, method, operation in operations()
     }
     assert rows == expected
+
+
+def test_route_less_events_are_named_once_and_never_shadow_a_route():
+    route_events = {operation["x-audit-event"] for _, _, operation in operations()}
+    extra = [event["name"] for event in SPEC["x-events"]]
+    assert len(extra) == len(set(extra))
+    for name in extra:
+        assert EVENT.fullmatch(name), name
+        assert name.split(".")[0] in GROUPS, name
+        assert name not in route_events, name
+
+
+def test_audit_log_schema_wraps_the_event_schema():
+    log_schema = json.loads((API / "schemas" / "audit-log.v1.schema.json").read_text())
+    Draft202012Validator.check_schema(log_schema)
+    first = make_event(1, None, "bot.audit.appended")
+    log = {"version": 1, "events": [first]}
+    registry = Registry().with_resource(
+        "https://example.com/szejo/api/v1/audit-event.v1.schema.json",
+        Resource.from_contents(AUDIT_SCHEMA),
+    )
+    validator = Draft202012Validator(log_schema, registry=registry)
+    validator.validate(log)
+    assert not validator.is_valid({"version": 2, "events": []})
+    assert not validator.is_valid({"version": 1, "events": [{**first, "extra": 1}]})

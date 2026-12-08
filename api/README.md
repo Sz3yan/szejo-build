@@ -96,6 +96,27 @@ Every non-public route also names `x-denial-event`: the event a 401, 403 or 429 
 
 Lifted from szejo-bot: `/health`, `audit append`, `audit verify`, the event shape and the hash rule. Lifted from szejo-atlas: its `/v1/*` routes, regrouped under `/v1/atlas`. Atlas verdict words stay `proven-malicious` and `not-proven`.
 
+## Audit chain
+
+One file format and one hash rule in every repo. szejo-bot's `src/szejo_bot/audit.py` is the reference implementation; build's `src/szejo/audit.py` follows it.
+
+| Part | Rule |
+|---|---|
+| File | `audit.json` is one JSON document, `{"version": 1, "events": [...]}` (`schemas/audit-log.v1.schema.json`). Not JSON lines |
+| Event | Exactly the fields of `schemas/audit-event.v1.schema.json`, no others |
+| `sequence` | Starts at 1, contiguous, equals the event's position |
+| Genesis | The first event has `previous_hash: null`. Every later event's `previous_hash` is the `hash` of the one before |
+| Hash | `sha256` of `json.dumps(event_without_hash, sort_keys=True, separators=(",", ":"), ensure_ascii=True)` encoded as UTF-8, as lowercase hex. Every field except `hash` is hashed, including `data` |
+| `recorded_at` | UTC ISO 8601 with offset, e.g. `2026-12-08T03:00:00.123456+00:00` |
+| `data` | JSON only. No key, at any depth, named `password`, `secret`, `token`, `credential` or `private_key` (case-insensitive): append refuses it. build also redacts secret-looking values before hashing |
+| Append | Take an exclusive `flock` on `<file>.lock`, read and verify the whole chain, refuse if it is broken, write the new document to a temp file in the same directory, `fsync`, `rename` over the file, `fsync` the directory |
+| Verify | Shared `flock` on `<file>.lock`. Walk from sequence 1; the first event whose fields, sequence, `previous_hash` or hash do not match is the break |
+| Old files | A file of plain JSON lines (build before this rule) is reported as unchained. It is never rewritten; append refuses until it is moved aside |
+
+Events with no route are listed in `openapi.json` under `x-events` (today: build's sandbox attach, interrupt, reap, pool fill and egress allow/deny). `schemas/audit-event.v1.schema.json` allows exactly the route events, the denial events and `x-events`.
+
+Mainframe's and Vault's own records (sessions, keys, secret versions) live in their own store in szejo-bot. They are not part of this chain and are not hash-linked to it; what crosses into `audit.json` is the contract event each route names.
+
 ## Mainframe tokens
 
 Planned in szejo-bot (prompts 2A, 2C). Build and atlas only verify; they never issue.
@@ -175,6 +196,7 @@ Planned in szejo-bot (prompt 2B). `PUT /v1/bot/vault/secrets/{service}/{name}` a
 |---|---|
 | `openapi.json` | The routes. OpenAPI 3.1 |
 | `schemas/audit-event.v1.schema.json` | The audit event, same as `audit.json` entries |
+| `schemas/audit-log.v1.schema.json` | The whole `audit.json` file |
 | `../tests/test_api_contract.py` | Fails if a route lacks an event, auth or scope, or a secret-looking field appears |
 
 ## Decisions and open points

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "szejo API",
-    "version": "1.0.0-draft.2",
+    "version": "1.0.0-draft.3",
     "x-contract": "szejo.api/v1",
     "license": {
       "name": "Apache-2.0",
@@ -40,6 +40,32 @@
     },
     {
       "scopedKey": []
+    }
+  ],
+  "x-events": [
+    {
+      "name": "build.sandbox.attached",
+      "summary": "An interactive shell was attached. Today: szejo sandbox attach."
+    },
+    {
+      "name": "build.sandbox.interrupted",
+      "summary": "SIGINT sent to a sandbox's processes. Today: szejo sandbox interrupt."
+    },
+    {
+      "name": "build.sandbox.reaped",
+      "summary": "An idle sandbox was stopped. Today: szejo sandbox reap."
+    },
+    {
+      "name": "build.sandbox.pool_filled",
+      "summary": "A warm sandbox was added to the pool. Today: szejo sandbox pool fill."
+    },
+    {
+      "name": "build.sandbox.egress.allowed",
+      "summary": "The egress proxy let one request out. One per proxied request, read from the Envoy access log."
+    },
+    {
+      "name": "build.sandbox.egress.denied",
+      "summary": "The egress proxy refused one request. One per proxied request, read from the Envoy access log."
     }
   ],
   "paths": {
