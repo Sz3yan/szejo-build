@@ -52,6 +52,12 @@ REQUEST_REJECTED = "build.request.rejected"
 DEPLOY_PROPOSED = "build.deploy.proposed"
 DEPLOY_READ = "build.deploy.read"
 DEPLOY_BLOCKED = "build.deploy.blocked"
+DEPLOY_APPROVED = "build.deploy.approved"
+DEPLOY_REJECTED = "build.deploy.rejected"
+DEPLOY_APPLIED = "build.deploy.applied"
+RELEASE_SIGNED = "build.release.signed"
+RELEASE_HEALTHY = "build.release.healthy"
+RELEASE_ROLLED_BACK = "build.release.rolled_back"
 
 EVENTS = frozenset(
     {
@@ -73,6 +79,12 @@ EVENTS = frozenset(
         DEPLOY_PROPOSED,
         DEPLOY_READ,
         DEPLOY_BLOCKED,
+        DEPLOY_APPROVED,
+        DEPLOY_REJECTED,
+        DEPLOY_APPLIED,
+        RELEASE_SIGNED,
+        RELEASE_HEALTHY,
+        RELEASE_ROLLED_BACK,
     }
 )
 

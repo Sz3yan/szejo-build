@@ -112,6 +112,10 @@ Every non-public route also names `x-denial-event`: the event a 401, 403 or 429 
 | `POST /v1/build/secrets/check` | `build.secrets.checked` | planned |
 | `POST /v1/build/deploys` | `build.deploy.proposed` | cli-only |
 | `GET /v1/build/deploys/{id}` | `build.deploy.read` | planned |
+| `POST /v1/build/deploys/{id}/approve` | `build.deploy.approved` | planned |
+| `POST /v1/build/deploys/{id}/reject` | `build.deploy.rejected` | planned |
+| `POST /v1/build/deploys/{id}/apply` | `build.deploy.applied` | planned |
+| `POST /v1/build/deploys/{id}/rollback` | `build.release.rolled_back` | planned |
 | `POST /v1/atlas/analyses` | `atlas.analysis.submitted` | later |
 | `GET /v1/atlas/analyses/{id}` | `atlas.analysis.read` | later |
 | `POST /v1/atlas/verify` | `atlas.claims.verified` | later |
@@ -137,7 +141,7 @@ One file format and one hash rule in every repo. szejo-bot's `src/szejo_bot/audi
 | Verify | Shared `flock` on `<file>.lock`. Walk from sequence 1; the first event whose fields, sequence, `previous_hash` or hash do not match is the break |
 | Old files | A file of plain JSON lines (build before this rule) is reported as unchained. It is never rewritten; append refuses until it is moved aside |
 
-Events with no route are listed in `openapi.json` under `x-events` (today: build's sandbox attach, interrupt, reap, pool fill, egress allow/deny, `build.request.rejected` for a request szejod refused before anything ran, and `build.deploy.blocked` for a deploy plan the secrets scan refused). `schemas/audit-event.v1.schema.json` allows exactly the route events, the denial events and `x-events`.
+Events with no route are listed in `openapi.json` under `x-events` (today: build's sandbox attach, interrupt, reap, pool fill, egress allow/deny, `build.request.rejected` for a request szejod refused before anything ran, and `build.deploy.blocked` for a deploy plan the secrets scan refused or an apply the gate refused, `build.release.signed` and `build.release.healthy`). `schemas/audit-event.v1.schema.json` allows exactly the route events, the denial events and `x-events`.
 
 Mainframe's and Vault's own records (sessions, keys, secret versions) live in their own store in szejo-bot. They are not part of this chain and are not hash-linked to it; what crosses into `audit.json` is the contract event each route names.
 
@@ -206,8 +210,8 @@ JWKS: public Ed25519 keys only, current plus still-valid previous after rotation
 | `build:discover` | any | `GET /v1/build/services`, `POST /v1/build/services/{id}/register` |
 | `build:sandbox` | any | every `/v1/build/sandboxes` route |
 | `build:secrets` | any | `POST /v1/build/secrets/check` (planned) |
-| `build:deploy` | any | `POST /v1/build/deploys`, `GET /v1/build/deploys/{id}` (plans only, no production change); manual rollback (prompt 7) |
-| `build:approve` | person, after step-up only | approve a deploy (prompt 6). Never on a scoped key: `ScopedKeyCreate` refuses it, `AccessTokenClaims` rejects it without `token_use: person` and `step_up_at`. No route yet |
+| `build:deploy` | any | `POST /v1/build/deploys`, `GET /v1/build/deploys/{id}` (plans only, no production change); `apply` of an approved and signed plan; manual `rollback` |
+| `build:approve` | person, after step-up only | `approve` and `reject` a deploy. Never on a scoped key: `ScopedKeyCreate` refuses it, `AccessTokenClaims` rejects it without `token_use: person` and `step_up_at` |
 | `build:llm` | any | LLM gateway (prompt 8). No route yet |
 
 ### Identity in build
