@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "szejo API",
-    "version": "1.0.0-draft.3",
+    "version": "1.0.0-draft.4",
     "x-contract": "szejo.api/v1",
     "license": {
       "name": "Apache-2.0",
@@ -42,6 +42,25 @@
       "scopedKey": []
     }
   ],
+  "x-scopes": {
+    "bot:audit:write": "Append to audit.json",
+    "bot:audit:read": "Verify audit.json",
+    "bot:mainframe:admin": "Machines, keys, people, orgs, enrolments, revocation",
+    "bot:mainframe:read": "List machines, keys, people, orgs",
+    "bot:mainframe:session": "A person's own sessions and step-up. Person tokens only",
+    "bot:vault:read:{service}": "Read one service's secrets",
+    "bot:vault:write:{service}": "Write one service's secrets",
+    "bot:vault:list:{service}": "List one service's secret names",
+    "build:doctor": "Validate .szejo config",
+    "build:discover": "Discover and register services",
+    "build:sandbox": "Create, list, exec in and remove sandboxes",
+    "build:secrets": "Check sops files. Planned route; kept until prompt 5 settles the pre-deploy scan",
+    "build:deploy": "Propose and read deploy plans (prompt 5), manual rollback (prompt 7)",
+    "build:approve": "Approve a deploy (prompt 6). Person tokens from a passkey step-up only; never on a scoped key or machine token",
+    "build:llm": "Use the LLM gateway (prompt 8)",
+    "atlas:analyse": "Submit analyses and claims (later)",
+    "atlas:read": "Read analyses, triage and usage (later)"
+  },
   "x-events": [
     {
       "name": "build.sandbox.attached",
@@ -290,7 +309,7 @@
         "security": [
           {
             "mainframe": [
-              "build:read"
+              "build:doctor"
             ]
           }
         ],
@@ -358,7 +377,7 @@
         "security": [
           {
             "mainframe": [
-              "build:read"
+              "build:discover"
             ]
           }
         ],
@@ -429,7 +448,7 @@
         "security": [
           {
             "mainframe": [
-              "build:services"
+              "build:discover"
             ]
           }
         ],
@@ -613,7 +632,7 @@
         "security": [
           {
             "mainframe": [
-              "build:read"
+              "build:sandbox"
             ]
           }
         ],

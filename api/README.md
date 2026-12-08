@@ -20,7 +20,7 @@ flowchart LR
 |---|---|
 | Sign-in | Mainframe. People: passkey sign-in, then step-up. Machines: a scoped key, exchanged for an access token |
 | Identity | Server-side only. No header or field is identity |
-| Scopes | `group:action`, e.g. `build:sandbox`. Missing scope: 403 |
+| Scopes | `group:action`, e.g. `build:sandbox`, listed in `x-scopes`. No token, or a malformed, forged, expired, not-yet-valid or revoked one: 401. A valid token without the route's scope or `x-token-use`: 403 |
 | Audit | Every route names one event in `x-audit-event`, same name in all repos |
 | Secrets | Only `vault://service/name#vN`. Never a value, in a body, log or event |
 
@@ -161,7 +161,7 @@ JWKS: public Ed25519 keys only, current plus still-valid previous after rotation
 
 ### Scopes
 
-`group:action`, optionally narrowed: `bot:audit:write`, `bot:vault:read:atlas`. Pattern in `Scope`.
+`group:action`, optionally narrowed: `bot:audit:write`, `bot:vault:read:atlas`. Pattern in `Scope`; every scope a route names is in `x-scopes`.
 
 | Scope | Who | For |
 |---|---|---|
@@ -171,7 +171,17 @@ JWKS: public Ed25519 keys only, current plus still-valid previous after rotation
 | `bot:vault:read:{service}` | any | read one service's secrets |
 | `bot:vault:write:{service}` | any | write one service's secrets |
 | `bot:vault:list:{service}` | any | list one service's names |
-| `build:approve` | person, after step-up only | approve a deploy (build prompt 6). Never on a scoped key: `ScopedKeyCreate` refuses it, `AccessTokenClaims` rejects it without `token_use: person` and `step_up_at` |
+| `build:doctor` | any | `GET /v1/build/doctor` |
+| `build:discover` | any | `GET /v1/build/services`, `POST /v1/build/services/{id}/register` |
+| `build:sandbox` | any | every `/v1/build/sandboxes` route |
+| `build:secrets` | any | `POST /v1/build/secrets/check` (planned) |
+| `build:deploy` | any | deploy plans (prompt 5), manual rollback (prompt 7). No route yet |
+| `build:approve` | person, after step-up only | approve a deploy (prompt 6). Never on a scoped key: `ScopedKeyCreate` refuses it, `AccessTokenClaims` rejects it without `token_use: person` and `step_up_at`. No route yet |
+| `build:llm` | any | LLM gateway (prompt 8). No route yet |
+
+### Identity in build
+
+Build verifies, never issues (`src/szejo/auth.py`). It takes the bearer token from `Authorization` only and derives subject, org and scopes from the verified claims; `X-User`-style headers are never read. Mainframe's URL and issuer come from `.szejo/bot.json` (`bot.example.json` uses example.com).
 
 ### Fields that may hold a secret value
 

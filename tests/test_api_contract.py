@@ -449,3 +449,27 @@ def test_audit_log_schema_wraps_the_event_schema():
     validator.validate(log)
     assert not validator.is_valid({"version": 2, "events": []})
     assert not validator.is_valid({"version": 1, "events": [{**first, "extra": 1}]})
+
+
+def test_every_route_scope_is_in_the_catalogue():
+    catalogue = set(SPEC["x-scopes"])
+    used = {name for _, _, operation in operations() for name in route_scopes(operation)}
+    assert used <= catalogue, used - catalogue
+    scope = re.compile(SPEC["components"]["schemas"]["Scope"]["pattern"])
+    for name in catalogue:
+        assert scope.fullmatch(re.sub(r"\{[a-z_]+\}", "example", name)), name
+
+
+def test_build_scopes_are_group_action():
+    build = {name for name in SPEC["x-scopes"] if name.startswith("build:")}
+    assert build == {
+        "build:doctor",
+        "build:discover",
+        "build:sandbox",
+        "build:secrets",
+        "build:deploy",
+        "build:approve",
+        "build:llm",
+    }
+    for name in build:
+        assert name.count(":") == 1, name
