@@ -446,7 +446,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         identity: Identity | None = None
         try:
-            identity = self.service.verifier.verify(bearer_token(self.headers))
+            identity = self.service.verifier.verify(bearer_token(dict(self.headers.items())))
             require_scope(identity, route.scope, route.token_use)
         except AuthError as exc:
             data = {**base, "status": exc.status, "code": exc.code}

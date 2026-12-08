@@ -16,7 +16,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["ruff>=0.8", "pytest>=8"]
+dev = ["ruff>=0.8", "pytest>=8", "mypy>=1.10", "types-jsonschema>=4.23"]
 
 [project.scripts]
 szejo = "szejo.cli:main"
@@ -31,7 +31,12 @@ src = ["src", "tests"]
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "W"]
+select = ["E", "F", "I", "UP", "W", "BLE", "S110", "SIM105"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/szejo/server.py" = ["BLE001"]
+"tests/mainframe_fixture.py" = ["BLE001"]
+"tests/test_vault_ref.py" = ["BLE001"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -40,3 +45,9 @@ markers = [
     "docker: tests that need a working Docker daemon",
     "bot: tests that need a running szejo-bot Mainframe and Vault (SZEJO_BOT_URL)",
 ]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+warn_unused_ignores = true
+warn_redundant_casts = true

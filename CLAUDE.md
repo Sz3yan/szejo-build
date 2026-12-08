@@ -19,6 +19,8 @@ There is no GitHub CI. The gate is the CI: it runs in your session.
 ## Commands
 
 - `make check`: the older full check. Without Docker it ends with the 11 egress errors.
+- `make types`: mypy plus `scripts/mypy-ratchet`, which keeps the `--strict` error count per file and code from rising (`--update` after lowering it). Both run in the gate.
+- `requirements.lock` is the hash-pinned lockfile (`uv pip compile pyproject.toml --extra dev --generate-hashes --python-version 3.12 -o requirements.lock`). A `PostToolUse` hook, `scripts/edit-check`, runs ruff and mypy on each Python file an agent edits.
 - `szejo --help`: run the changed surface through the real CLI.
 
 ## Cloud environment
