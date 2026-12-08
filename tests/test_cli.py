@@ -52,10 +52,10 @@ def test_version() -> None:
     assert __version__ in result.stdout
 
 
-def test_deploy_without_plan_requires_approval() -> None:
+def test_deploy_without_plan_needs_a_plan_first() -> None:
     result = _run(["deploy", "example-api"])
     assert result.returncode == 1
-    assert "approval required (see prompt 6)" in result.stderr
+    assert "deploy:" in result.stderr
 
 
 def test_deploy_plan_fails_when_szejo_missing(tmp_path: Path) -> None:

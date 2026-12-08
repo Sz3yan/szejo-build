@@ -266,7 +266,7 @@ def test_cli_prints_the_plan_and_json(
     plan = json.loads(capsys.readouterr().out)
     contract_validator("DeployPlan").validate(plan)
     assert main(["deploy", "example-api"]) == 1
-    assert "approval required (see prompt 6)" in capsys.readouterr().err
+    assert "approval required: run szejo approve dp-" in capsys.readouterr().err
 
 
 def test_doctor_accepts_compose_service(repo: Path) -> None:
