@@ -81,7 +81,8 @@ def previous(paths: SzejoPaths, deploy_id: str) -> dict[str, Any] | None:
     service_id = releases[index]["service_id"]
     for item in reversed(releases[:index]):
         if item["service_id"] == service_id and item["status"] in ("superseded", "restored"):
-            return item
+            found: dict[str, Any] = item
+            return found
     return None
 
 
