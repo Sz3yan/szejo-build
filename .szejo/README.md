@@ -94,7 +94,7 @@ Commands: `szejo sandbox create|exec|attach|interrupt|reap|down|ls` and
 | Name | Role |
 | --- | --- |
 | `ServiceDocument` | `.szejo/service.json` (`version`, `services[]`) |
-| `ServiceEntry` | `id`, `address`, `port`, `exposure` (`tailnet`\|`public`), `routes`, `egress_allowlist` |
+| `ServiceEntry` | `id`, `address`, `port`, `exposure` (`tailnet`\|`public`), `routes`, `egress_allowlist`; optional `secrets` (vault refs) and `compose_service` (what `szejo deploy` builds, default `id`) |
 | `NetworkClient` | `network/clients/<id>.json`; `status` is `present` or `missing` |
 | `PublicApproval` | For `exposure=public` only: `pending` or `approved` (human-only) |
 | Schemas | `.szejo/schemas/*.schema.json` (draft 2020-12) |
@@ -105,6 +105,7 @@ Commands: `szejo sandbox create|exec|attach|interrupt|reap|down|ls` and
 | `env.example.json` | Committed non-secret compose env map |
 | `schemas/` | Committed JSON Schemas for service, client, sandbox, environment, env |
 | `../network/clients/*.example.json` | Committed client fixtures |
+| `deploys/` | Deploy plans from `szejo deploy <id> --plan`, one `dp-*.json` each (gitignored) |
 
 `szejo doctor` validates every present schema-mapped `.szejo/` file and names
 the file, JSON path, and reason on failure. `szejo discover` upserts all

@@ -57,6 +57,7 @@ require_clean() {
 
 run_gate() {
   require_clean
+  ensure_gitleaks
   make gate-checks
   scan_secrets
   git rev-parse HEAD > "$stamp"

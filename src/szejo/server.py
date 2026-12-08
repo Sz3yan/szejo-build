@@ -128,7 +128,7 @@ def load_routes(contract: dict[str, Any]) -> list[Route]:
 
 
 @cache
-def _validator(schema_name: str) -> Any:
+def contract_validator(schema_name: str) -> Any:
     from jsonschema import Draft202012Validator
     from referencing import Registry, Resource
     from referencing.jsonschema import DRAFT202012
@@ -141,7 +141,7 @@ def _validator(schema_name: str) -> Any:
 
 
 def validate_body(schema_name: str, body: Any) -> None:
-    errors = sorted(_validator(schema_name).iter_errors(body), key=lambda e: list(e.path))
+    errors = sorted(contract_validator(schema_name).iter_errors(body), key=lambda e: list(e.path))
     if errors:
         error = errors[0]
         where = "body" + "".join(f"[{part!r}]" for part in error.path)

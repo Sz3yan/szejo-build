@@ -45,7 +45,12 @@
             "type": "array",
             "items": { "$ref": "egress-rule.schema.json" }
           },
-          "secrets": { "$ref": "secret-refs.schema.json" }
+          "secrets": { "$ref": "secret-refs.schema.json" },
+          "compose_service": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9_.-]{0,62}$",
+            "description": "Service name in szejo-build.docker-compose.yaml that szejo deploy builds. Default: id"
+          }
         }
       }
     }

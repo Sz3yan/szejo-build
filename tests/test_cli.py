@@ -9,8 +9,6 @@ import sys
 import urllib.request
 from pathlib import Path
 
-import pytest
-
 from szejo import __version__
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -54,27 +52,14 @@ def test_version() -> None:
     assert __version__ in result.stdout
 
 
-@pytest.mark.parametrize(
-    "args",
-    [
-        ["deploy"],
-    ],
-)
-def test_stubs_exit_nonzero_with_message(args: list[str]) -> None:
-    result = _run(args)
+def test_deploy_without_plan_requires_approval() -> None:
+    result = _run(["deploy", "example-api"])
     assert result.returncode == 1
-    assert "not implemented yet" in result.stderr
+    assert "approval required (see prompt 6)" in result.stderr
 
 
-def test_stub_discovers_szejo_from_repo_root() -> None:
-    result = _run(["deploy"])
-    assert result.returncode == 1
-    assert "not implemented yet" in result.stderr
-    assert "no .szejo/" not in result.stderr
-
-
-def test_stub_fails_when_szejo_missing(tmp_path: Path) -> None:
-    result = _run(["deploy"], cwd=tmp_path)
+def test_deploy_plan_fails_when_szejo_missing(tmp_path: Path) -> None:
+    result = _run(["deploy", "example-api", "--plan"], cwd=tmp_path)
     assert result.returncode == 1
     assert "no .szejo/" in result.stderr
 

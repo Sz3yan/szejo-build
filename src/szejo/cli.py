@@ -10,6 +10,7 @@ from szejo.clients import cmd_discover, cmd_register
 from szejo.compose import ComposeError, down_stack, status_stack, up_stack
 from szejo.daemon import add_arguments as add_daemon_arguments
 from szejo.daemon import run_daemon
+from szejo.deploy import cmd_deploy
 from szejo.discovery import SzejoDiscoveryError, find_szejo_paths
 from szejo.doctor import run_doctor
 from szejo.envsync import cmd_env_sync
@@ -33,8 +34,6 @@ from szejo.secrets import (
     init_age_key,
 )
 
-STUB_MESSAGE = "not implemented yet"
-
 
 def _discover_or_fail() -> int | None:
     try:
@@ -43,14 +42,6 @@ def _discover_or_fail() -> int | None:
         print(str(exc), file=sys.stderr)
         return 1
     return None
-
-
-def _stub(command: str) -> int:
-    err = _discover_or_fail()
-    if err is not None:
-        return err
-    print(f"szejo {command}: {STUB_MESSAGE}", file=sys.stderr)
-    return 1
 
 
 def _cmd_up(_: argparse.Namespace) -> int:
@@ -134,8 +125,8 @@ def _cmd_register(args: argparse.Namespace) -> int:
     return cmd_register(args.id)
 
 
-def _cmd_deploy(_: argparse.Namespace) -> int:
-    return _stub("deploy")
+def _cmd_deploy(args: argparse.Namespace) -> int:
+    return cmd_deploy(args.id, plan_only=args.plan, as_json=args.json)
 
 
 def _cmd_network_render(_: argparse.Namespace) -> int:
@@ -357,8 +348,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_deploy = sub.add_parser(
         "deploy",
-        help="deploy via Mainframe/OIDC/Vault (not implemented yet)",
+        help="plan a deploy (--plan); applying needs approval",
+        description=(
+            "Build the service's image locally, scan the build context and .env* with gitleaks, "
+            "and write a deploy plan to .szejo/deploys/. Changes nothing in production."
+        ),
     )
+    p_deploy.add_argument("id", help="service id from .szejo/service.json")
+    p_deploy.add_argument("--plan", action="store_true", help="write and print the plan only")
+    p_deploy.add_argument("--json", action="store_true", help="print the plan as JSON")
     p_deploy.set_defaults(func=_cmd_deploy)
 
     p_daemon = sub.add_parser(

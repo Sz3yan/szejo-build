@@ -18,6 +18,7 @@ build/
 .szejo/*.sops.yaml
 !.szejo/*.example.sops.yaml
 .szejo/envoy/
+.szejo/deploys/
 .szejo/*.lock
 .szejo/*.jsonl
 

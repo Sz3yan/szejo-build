@@ -86,6 +86,31 @@ Services and sandbox specs may list secrets by reference only:
 A plain value is refused. Sandboxes get the names (`SZEJO_SECRET_NAMES`), never
 the values.
 
+## Deploy plan
+
+```bash
+szejo deploy example-api --plan          # human summary
+szejo deploy example-api --plan --json   # the DeployPlan document
+```
+
+Reads the service from `.szejo/service.json` (desired) and its client file in
+`network/clients/` (current), then:
+
+1. scans what would go into the image (the compose service's build context) and
+   every `.env*` with gitleaks, using the gate's rules and no ignore file. A hit
+   refuses the plan, names the file, line and rule (never the value) and appends
+   `build.deploy.blocked`;
+2. builds the image locally with `docker compose build` (service
+   `compose_service`, default the id) and records its local image id as the
+   digest. No registry;
+3. writes the plan to `.szejo/deploys/<dp-id>.json` (gitignored) and appends
+   `build.deploy.proposed` with its `plan_hash`.
+
+A delete, a removed volume or any change to or from `public` exposure marks the
+plan destructive. Egress rules added and removed, secrets as `vault://`
+references and the services touched are listed. Nothing changes in production:
+without `--plan`, `szejo deploy` refuses (approval comes in prompt 6).
+
 ## Daemon
 
 ```bash

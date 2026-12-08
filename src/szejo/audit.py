@@ -49,6 +49,9 @@ SERVICES_DISCOVERED = "build.services.discovered"
 SERVICE_REGISTERED = "build.service.registered"
 AUTH_DENIED = "build.auth.denied"
 REQUEST_REJECTED = "build.request.rejected"
+DEPLOY_PROPOSED = "build.deploy.proposed"
+DEPLOY_READ = "build.deploy.read"
+DEPLOY_BLOCKED = "build.deploy.blocked"
 
 EVENTS = frozenset(
     {
@@ -67,6 +70,9 @@ EVENTS = frozenset(
         SERVICE_REGISTERED,
         AUTH_DENIED,
         REQUEST_REJECTED,
+        DEPLOY_PROPOSED,
+        DEPLOY_READ,
+        DEPLOY_BLOCKED,
     }
 )
 
