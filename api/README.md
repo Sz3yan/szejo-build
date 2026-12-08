@@ -112,9 +112,9 @@ Every non-public route also names `x-denial-event`: the event a 401, 403 or 429 
 | `POST /v1/build/secrets/check` | `build.secrets.checked` | planned |
 | `POST /v1/build/deploys` | `build.deploy.proposed` | cli-only |
 | `GET /v1/build/deploys/{id}` | `build.deploy.read` | planned |
-| `POST /v1/build/deploys/{id}/approve` | `build.deploy.approved` | planned |
-| `POST /v1/build/deploys/{id}/reject` | `build.deploy.rejected` | planned |
-| `POST /v1/build/deploys/{id}/apply` | `build.deploy.applied` | planned |
+| `POST /v1/build/deploys/{id}/approve` | `build.deploy.approved` | implemented |
+| `POST /v1/build/deploys/{id}/reject` | `build.deploy.rejected` | implemented |
+| `POST /v1/build/deploys/{id}/apply` | `build.deploy.applied` | implemented |
 | `POST /v1/build/deploys/{id}/rollback` | `build.release.rolled_back` | planned |
 | `POST /v1/atlas/analyses` | `atlas.analysis.submitted` | later |
 | `GET /v1/atlas/analyses/{id}` | `atlas.analysis.read` | later |

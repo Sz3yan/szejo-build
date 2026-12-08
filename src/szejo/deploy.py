@@ -26,7 +26,6 @@ from szejo.egress import EgressRule
 from szejo.schemautil import ContractError, atomic_write_text, dumps_json
 
 DEPLOYS_DIR = Path(".szejo") / "deploys"
-APPROVAL_REQUIRED = "approval required (see prompt 6)"
 
 
 class DeployError(Exception):
@@ -411,8 +410,9 @@ def render(document: dict[str, Any]) -> str:
 
 def cmd_deploy(service_id: str, *, plan_only: bool, as_json: bool) -> int:
     if not plan_only:
-        print(f"deploy: {APPROVAL_REQUIRED}; run szejo deploy {service_id} --plan", file=sys.stderr)
-        return 1
+        from szejo.approve_cli import cmd_apply
+
+        return cmd_apply(service_id)
     try:
         paths = find_szejo_paths()
         document = plan(service_id, paths)

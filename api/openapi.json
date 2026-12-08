@@ -6423,7 +6423,7 @@
         "x-audit-event": "build.deploy.approved",
         "x-denial-event": "build.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -6572,7 +6572,7 @@
         "x-audit-event": "build.deploy.rejected",
         "x-denial-event": "build.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -6721,7 +6721,7 @@
         "x-audit-event": "build.deploy.applied",
         "x-denial-event": "build.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {

@@ -129,6 +129,24 @@ def _cmd_deploy(args: argparse.Namespace) -> int:
     return cmd_deploy(args.id, plan_only=args.plan, as_json=args.json)
 
 
+def _cmd_approve(args: argparse.Namespace) -> int:
+    from szejo.approve_cli import cmd_approve
+
+    return cmd_approve(args.id, assume_yes=args.yes)
+
+
+def _cmd_reject(args: argparse.Namespace) -> int:
+    from szejo.approve_cli import cmd_reject
+
+    return cmd_reject(args.id, args.reason)
+
+
+def _cmd_release_key(_: argparse.Namespace) -> int:
+    from szejo.approve_cli import cmd_key_generate
+
+    return cmd_key_generate()
+
+
 def _cmd_network_render(_: argparse.Namespace) -> int:
     err = _discover_or_fail()
     if err is not None:
@@ -348,7 +366,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_deploy = sub.add_parser(
         "deploy",
-        help="plan a deploy (--plan); applying needs approval",
+        help="plan a deploy (--plan), or apply the approved plan",
         description=(
             "Build the service's image locally, scan the build context and .env* with gitleaks, "
             "and write a deploy plan to .szejo/deploys/. Changes nothing in production."
@@ -358,6 +376,30 @@ def build_parser() -> argparse.ArgumentParser:
     p_deploy.add_argument("--plan", action="store_true", help="write and print the plan only")
     p_deploy.add_argument("--json", action="store_true", help="print the plan as JSON")
     p_deploy.set_defaults(func=_cmd_deploy)
+
+    p_approve = sub.add_parser(
+        "approve",
+        help="a person approves a deploy plan",
+        description=(
+            "Show the plan, ask for confirmation (twice if destructive) and send the approval "
+            "to szejod with the person token in SZEJO_ACCESS_TOKEN."
+        ),
+    )
+    p_approve.add_argument("id", help="deploy id, dp-...")
+    p_approve.add_argument("--yes", action="store_true", help="skip the prompts")
+    p_approve.set_defaults(func=_cmd_approve)
+
+    p_reject = sub.add_parser("reject", help="a person rejects a deploy plan")
+    p_reject.add_argument("id", help="deploy id, dp-...")
+    p_reject.add_argument("--reason", help="why, at most 500 characters")
+    p_reject.set_defaults(func=_cmd_reject)
+
+    p_release = sub.add_parser("release", help="release signing")
+    release_sub = p_release.add_subparsers(dest="release_command", required=True)
+    p_release_key = release_sub.add_parser("key", help="release signing key")
+    key_sub = p_release_key.add_subparsers(dest="key_command", required=True)
+    p_key_generate = key_sub.add_parser("generate", help="create the Ed25519 release key")
+    p_key_generate.set_defaults(func=_cmd_release_key)
 
     p_daemon = sub.add_parser(
         "daemon",

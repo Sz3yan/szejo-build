@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from szejo import audit, clients, doctor, sandbox
+from szejo import audit, clients, doctor, gate, release_key, sandbox
 from szejo.auth import AuthError, Identity, Verifier, bearer_token, require_scope
 from szejo.discovery import SzejoDiscoveryError, SzejoPaths
 from szejo.schemautil import ContractError
@@ -30,6 +30,9 @@ SERVED = (
     "buildSandboxList",
     "buildSandboxExec",
     "buildSandboxRemove",
+    "buildDeployApprove",
+    "buildDeployReject",
+    "buildDeployApply",
 )
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8470
@@ -202,8 +205,15 @@ def check_profile(body: dict[str, Any], profile: sandbox.SandboxSpec) -> None:
 
 
 class Service:
-    def __init__(self, paths: SzejoPaths, verifier: Verifier, settings: Settings) -> None:
+    def __init__(
+        self,
+        paths: SzejoPaths,
+        verifier: Verifier,
+        settings: Settings,
+        runner: gate.ComposeRunner | None = None,
+    ) -> None:
         self.paths = paths
+        self.runner = runner or gate.DockerCompose()
         self.verifier = verifier
         self.settings = settings
         self.routes = load_routes(load_contract())
@@ -215,6 +225,9 @@ class Service:
             "buildSandboxList": self.sandbox_list,
             "buildSandboxExec": self.sandbox_exec,
             "buildSandboxRemove": self.sandbox_remove,
+            "buildDeployApprove": self.deploy_approve,
+            "buildDeployReject": self.deploy_reject,
+            "buildDeployApply": self.deploy_apply,
         }
 
     @property
@@ -289,6 +302,15 @@ class Service:
             raise Rejected(404, "not_found", "unknown sandbox")
         sandbox.sandbox_down(spec, self.paths, sandbox_id)
         return 204, None
+
+    def deploy_approve(self, request: Request) -> tuple[int, Any]:
+        return 200, gate.approve(self.paths, request.params["id"], request.body, request.identity)
+
+    def deploy_reject(self, request: Request) -> tuple[int, Any]:
+        return 200, gate.reject(self.paths, request.params["id"], request.body, request.identity)
+
+    def deploy_apply(self, request: Request) -> tuple[int, Any]:
+        return 200, gate.apply(self.paths, request.params["id"], self.runner)
 
 
 def _actor(identity: Identity) -> dict[str, Any]:
@@ -434,11 +456,18 @@ class Handler(BaseHTTPRequestHandler):
             except Rejected as exc:
                 self._reject(exc.status, exc.code, str(exc), base)
                 return
+            except gate.GateError as exc:
+                if exc.event_id is None:
+                    self._reject(exc.status, exc.code, str(exc), base)
+                else:
+                    self._send(exc.status, _error(exc.code, str(exc)), exc.event_id)
+                return
             except (
                 sandbox.SandboxError,
                 SzejoDiscoveryError,
                 clients.ClientsError,
                 ContractError,
+                release_key.ReleaseKeyError,
             ) as exc:
                 print(f"szejod: {route.operation_id} failed: {exc}", file=sys.stderr, flush=True)
                 if call.first(route.event) is None:
