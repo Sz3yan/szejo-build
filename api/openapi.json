@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "szejo API",
-    "version": "1.0.0-draft.4",
+    "version": "1.0.0-draft.5",
     "x-contract": "szejo.api/v1",
     "license": {
       "name": "Apache-2.0",
@@ -85,6 +85,10 @@
     {
       "name": "build.sandbox.egress.denied",
       "summary": "The egress proxy refused one request. One per proxied request, read from the Envoy access log."
+    },
+    {
+      "name": "build.request.rejected",
+      "summary": "szejod refused or could not serve a request and nothing ran: unknown route or method, a body that is not JSON or does not match the schema or the sandbox profile, an unknown id, or a runtime or config failure (500). 401, 403 and 503 are build.auth.denied instead."
     }
   ],
   "paths": {
@@ -295,6 +299,37 @@
         "x-token-use": "any"
       }
     },
+    "/v1/build/health": {
+      "get": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildHealth",
+        "summary": "Liveness of szejod. No token; writes a log line, not a chain event.",
+        "x-audit-event": "build.health.checked",
+        "x-audit-sink": "log",
+        "x-status": "implemented",
+        "x-public": true,
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "szejod is up",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Health"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/build/doctor": {
       "get": {
         "tags": [
@@ -346,6 +381,36 @@
           },
           "403": {
             "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The sandbox runtime or a config file failed and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
             "headers": {
               "X-Szejo-Audit-Event": {
                 "$ref": "#/components/headers/AuditEventId"
@@ -417,6 +482,36 @@
           },
           "403": {
             "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The sandbox runtime or a config file failed and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
             "headers": {
               "X-Szejo-Audit-Event": {
                 "$ref": "#/components/headers/AuditEventId"
@@ -522,6 +617,36 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "The sandbox runtime or a config file failed and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "x-token-use": "any"
@@ -571,6 +696,21 @@
               }
             }
           },
+          "400": {
+            "description": "The body is not a JSON object",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Missing or invalid Mainframe token or scoped key",
             "headers": {
@@ -603,6 +743,36 @@
           },
           "422": {
             "description": "Spec is invalid or a secret is not a vault:// reference",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The sandbox runtime or a config file failed and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
             "headers": {
               "X-Szejo-Audit-Event": {
                 "$ref": "#/components/headers/AuditEventId"
@@ -684,6 +854,36 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "The sandbox runtime or a config file failed and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         },
         "x-token-use": "any"
@@ -743,6 +943,21 @@
               }
             }
           },
+          "400": {
+            "description": "The body is not a JSON object",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "401": {
             "description": "Missing or invalid Mainframe token or scoped key",
             "headers": {
@@ -775,6 +990,51 @@
           },
           "404": {
             "description": "Unknown sandbox",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema or the server's sandbox profile",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The sandbox runtime or a config file failed and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
             "headers": {
               "X-Szejo-Audit-Event": {
                 "$ref": "#/components/headers/AuditEventId"
@@ -861,6 +1121,36 @@
           },
           "404": {
             "description": "Unknown sandbox",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The sandbox runtime or a config file failed and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
             "headers": {
               "X-Szejo-Audit-Event": {
                 "$ref": "#/components/headers/AuditEventId"

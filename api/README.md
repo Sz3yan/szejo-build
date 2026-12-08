@@ -40,7 +40,7 @@ sequenceDiagram
   S-->>C: response + X-Szejo-Audit-Event
 ```
 
-Every non-public route also names `x-denial-event`: the event a 401, 403 or 429 appends. It is `<group>.auth.denied`, or a specific name on the credential routes (`bot.mainframe.token.denied`, `bot.mainframe.enrolment.denied`, `bot.mainframe.signin.denied`, `bot.mainframe.stepup.denied`). `schemas/audit-event.v1.schema.json` allows exactly the route and denial events listed in `openapi.json`, nothing else. Names have three or four dot-separated parts.
+Every non-public route also names `x-denial-event`: the event a 401, 403 or 429 appends, and on build a 503 when Mainframe's keys or revocations could not be fetched (fail closed). It is `<group>.auth.denied`, or a specific name on the credential routes (`bot.mainframe.token.denied`, `bot.mainframe.enrolment.denied`, `bot.mainframe.signin.denied`, `bot.mainframe.stepup.denied`). `schemas/audit-event.v1.schema.json` allows exactly the route and denial events listed in `openapi.json`, nothing else. Names have three or four dot-separated parts.
 
 `x-audit-sink`: `chain` writes to the hash-chained `audit.json`. `log` is a structured log line only, for high-frequency routes such as health.
 
@@ -80,6 +80,7 @@ Every non-public route also names `x-denial-event`: the event a 401, 403 or 429 
 | `GET /v1/bot/vault/secrets/{service}` | `bot.vault.secret.listed` | planned |
 | `PUT /v1/bot/vault/secrets/{service}/{name}` | `bot.vault.secret.written` | planned |
 | `POST /v1/bot/vault/read` | `bot.vault.secret.read` | planned |
+| `GET /v1/build/health` | `build.health.checked` | implemented |
 | `GET /v1/build/doctor` | `build.doctor.ran` | cli-only |
 | `GET /v1/build/services` | `build.services.discovered` | cli-only |
 | `POST /v1/build/services/{id}/register` | `build.service.registered` | cli-only |
@@ -113,7 +114,7 @@ One file format and one hash rule in every repo. szejo-bot's `src/szejo_bot/audi
 | Verify | Shared `flock` on `<file>.lock`. Walk from sequence 1; the first event whose fields, sequence, `previous_hash` or hash do not match is the break |
 | Old files | A file of plain JSON lines (build before this rule) is reported as unchained. It is never rewritten; append refuses until it is moved aside |
 
-Events with no route are listed in `openapi.json` under `x-events` (today: build's sandbox attach, interrupt, reap, pool fill and egress allow/deny). `schemas/audit-event.v1.schema.json` allows exactly the route events, the denial events and `x-events`.
+Events with no route are listed in `openapi.json` under `x-events` (today: build's sandbox attach, interrupt, reap, pool fill, egress allow/deny, and `build.request.rejected` for a request szejod refused before anything ran). `schemas/audit-event.v1.schema.json` allows exactly the route events, the denial events and `x-events`.
 
 Mainframe's and Vault's own records (sessions, keys, secret versions) live in their own store in szejo-bot. They are not part of this chain and are not hash-linked to it; what crosses into `audit.json` is the contract event each route names.
 
