@@ -8,6 +8,8 @@ from szejo.discovery import SzejoPaths, find_szejo_paths
 from szejo.schemautil import ContractError, format_validation_error, validate_json_file
 
 FILE_SCHEMA: dict[str, str] = {
+    "bot.json": "bot.schema.json",
+    "bot.example.json": "bot.schema.json",
     "service.json": "service.schema.json",
     "service.example.json": "service.schema.json",
     "sandbox.json": "sandbox.schema.json",

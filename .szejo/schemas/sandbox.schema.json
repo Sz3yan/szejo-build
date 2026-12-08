@@ -51,6 +51,7 @@
     "egress_allowlist": {
       "type": "array",
       "items": { "$ref": "egress-rule.schema.json" }
-    }
+    },
+    "secrets": { "$ref": "secret-refs.schema.json" }
   }
 }

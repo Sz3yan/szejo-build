@@ -12,6 +12,7 @@ license = { text = "Apache-2.0" }
 authors = [{ name = "Sz3yan" }]
 dependencies = [
     "jsonschema>=4.23",
+    "cryptography>=42",
 ]
 
 [project.optional-dependencies]
@@ -37,4 +38,5 @@ testpaths = ["tests"]
 pythonpath = ["src"]
 markers = [
     "docker: tests that need a working Docker daemon",
+    "bot: tests that need a running szejo-bot Mainframe and Vault (SZEJO_BOT_URL)",
 ]

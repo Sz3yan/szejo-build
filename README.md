@@ -8,7 +8,10 @@ Python CLI with sops+age secrets, `szejo up` / `down` / `status` for a local
 compose stack, hardened `szejo sandbox` containers (`network: none` or
 `network: egress-proxy` with an Envoy allowlist), and a network contract
 (`doctor`, `discover` / `register`, `network render`, `env sync`). Out-of-scope
-deploy/OIDC/Vault surfaces stay stubbed.
+deploy stays stubbed. Build verifies Mainframe access tokens and resolves
+`vault://` references through szejo-bot (`src/szejo/auth.py`,
+`src/szejo/vault_ref.py`); until szejo-bot serves those routes, only the test
+doubles are exercised.
 
 ## API contract
 
@@ -64,6 +67,23 @@ szejo sandbox pool fill
 ```
 
 Defaults: `.szejo/sandbox.json` or `.szejo/sandbox.example.json`. `network: none` is fully offline.
+
+## Mainframe and Vault
+
+Build never issues tokens or stores secrets. It verifies the caller's Mainframe
+access token (Ed25519 `at+jwt`, checked against the JWKS and revocation list)
+and resolves `vault://service/name#vN` references with the caller's token, in
+memory only. Configure where szejo-bot lives in `.szejo/bot.json` (copy
+`.szejo/bot.example.json`; `https`, or `http` on loopback only).
+
+Services and sandbox specs may list secrets by reference only:
+
+```json
+"secrets": { "API_KEY": "vault://example/name#v1" }
+```
+
+A plain value is refused. Sandboxes get the names (`SZEJO_SECRET_NAMES`), never
+the values.
 
 ## Audit
 

@@ -25,6 +25,7 @@ from szejo.egress import (
     parse_egress_allowlist,
     render_envoy_config,
 )
+from szejo.vault_ref import Resolver, Secret, VaultRef, VaultRefError, parse_ref, resolve_all
 
 LABEL_MANAGED = "szejo.sandbox"
 LABEL_ID = "szejo.sandbox.id"
@@ -35,6 +36,7 @@ ROLE_ACTIVE = "active"
 ROLE_WARM = "warm"
 ROLE_PROXY = "proxy"
 KEEPALIVE_CMD = ["sh", "-c", "while true; do sleep 86400; done"]
+SECRET_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 ID_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
 USER_PATTERN = re.compile(r"^([1-9][0-9]*):([0-9]+)$")
 WORKDIR_PATTERN = re.compile(r"^/[A-Za-z0-9/_.-]*$")
@@ -79,6 +81,7 @@ class SandboxSpec:
     pool: SandboxPoolSpec
     network: str
     egress_allowlist: tuple[EgressRule, ...]
+    secrets: tuple[tuple[str, VaultRef], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -253,6 +256,7 @@ def parse_sandbox_spec(raw: dict[str, Any]) -> SandboxSpec:
         allowlist = parse_egress_allowlist(data.get("egress_allowlist", []))
     except EgressError as exc:
         raise SandboxError(str(exc)) from exc
+    secrets = _parse_secrets(data.get("secrets"))
     return SandboxSpec(
         version=version,
         image=image,
@@ -264,7 +268,36 @@ def parse_sandbox_spec(raw: dict[str, Any]) -> SandboxSpec:
         pool=pool,
         network=network,
         egress_allowlist=allowlist,
+        secrets=secrets,
     )
+
+
+def _parse_secrets(raw: Any) -> tuple[tuple[str, VaultRef], ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, dict):
+        raise SandboxError("secrets must map names to vault:// references")
+    refs: list[tuple[str, VaultRef]] = []
+    for name, value in raw.items():
+        if not isinstance(name, str) or not SECRET_NAME.fullmatch(name):
+            raise SandboxError("secret names are UPPER_SNAKE_CASE")
+        try:
+            refs.append((name, parse_ref(value)))
+        except VaultRefError:
+            raise SandboxError(
+                f"secrets.{name} must be a vault://service/name#vN reference, never a value"
+            ) from None
+    return tuple(sorted(refs))
+
+
+def resolve_sandbox_secrets(spec: SandboxSpec, resolver: Resolver, token: str) -> dict[str, Secret]:
+    return resolve_all(dict(spec.secrets), resolver, token)
+
+
+def _secret_name_args(spec: SandboxSpec) -> list[str]:
+    if not spec.secrets:
+        return []
+    return ["--env", "SZEJO_SECRET_NAMES=" + ",".join(name for name, _ in spec.secrets)]
 
 
 def load_sandbox_spec(paths: SzejoPaths | None = None) -> tuple[SandboxSpec, SzejoPaths]:
@@ -684,6 +717,7 @@ def _hardening_args(spec: SandboxSpec, sandbox_id: str, role: str, paths: SzejoP
         spec.resources.cpus,
         *network_args,
         *env_args,
+        *_secret_name_args(spec),
         "--restart",
         "no",
     ]
