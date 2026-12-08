@@ -152,6 +152,14 @@
     {
       "name": "bot.gate.policy_changed",
       "summary": "The gate policy file changed."
+    },
+    {
+      "name": "build.release.signed",
+      "summary": "A release's image digest and plan hash were signed after approval."
+    },
+    {
+      "name": "build.release.healthy",
+      "summary": "An applied release passed its health window."
     }
   ],
   "paths": {
@@ -6404,6 +6412,522 @@
           }
         }
       }
+    },
+    "/v1/build/deploys/{id}/approve": {
+      "post": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildDeployApprove",
+        "summary": "A person approves this exact plan. The plan hash must match, a destructive plan needs confirm_destructive, and the image digest and plan hash are then signed (build.release.signed). Only a person token after a passkey step-up carries build:approve.",
+        "x-audit-event": "build.deploy.approved",
+        "x-denial-event": "build.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "person",
+        "security": [
+          {
+            "mainframe": [
+              "build:approve"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^dp-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeployApprove"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The deploy, approved and signed",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a JSON object",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope or token_use is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown deploy id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not proposed, already decided, or the plan hash does not match the stored plan",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/build/deploys/{id}/reject": {
+      "post": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildDeployReject",
+        "summary": "A person rejects the plan. It can never be applied.",
+        "x-audit-event": "build.deploy.rejected",
+        "x-denial-event": "build.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "person",
+        "security": [
+          {
+            "mainframe": [
+              "build:approve"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^dp-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeployReject"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The deploy, rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployRecord"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body is not a JSON object",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope or token_use is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown deploy id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not proposed or already decided",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/build/deploys/{id}/apply": {
+      "post": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildDeployApply",
+        "summary": "Apply an approved plan: only if its hash is unchanged, its image digest is signed and the signature verifies. Then wait for health (build.release.healthy) or roll back automatically.",
+        "x-audit-event": "build.deploy.applied",
+        "x-denial-event": "build.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "build:deploy"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^dp-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The deploy, applied",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope or token_use is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown deploy id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Not approved, plan changed since approval, or the signature is missing or does not verify. Appends build.deploy.blocked",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/build/deploys/{id}/rollback": {
+      "post": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildDeployRollback",
+        "summary": "Manual rollback to the previous applied release. No extra approval; a forward change needs one. The first release has no previous one and is refused.",
+        "x-audit-event": "build.release.rolled_back",
+        "x-denial-event": "build.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "build:deploy"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^dp-[a-f0-9]{12}$"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The deploy, rolled back",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeployRecord"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope or token_use is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown deploy id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No previous release, or the deploy was not applied",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -8775,6 +9299,108 @@
               "active",
               "revoked"
             ]
+          }
+        }
+      },
+      "DeployApprove": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "plan_hash"
+        ],
+        "properties": {
+          "plan_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "description": "Must equal the stored plan's plan_hash"
+          },
+          "confirm_destructive": {
+            "type": "boolean",
+            "description": "Required true when the plan is destructive"
+          }
+        }
+      },
+      "DeployReject": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "DeployRecord": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Where a deploy plan is in its life. Holds no secret value.",
+        "required": [
+          "id",
+          "service_id",
+          "status",
+          "plan_hash",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^dp-[a-f0-9]{12}$"
+          },
+          "service_id": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,62}$"
+          },
+          "status": {
+            "enum": [
+              "proposed",
+              "approved",
+              "rejected",
+              "applied",
+              "failed",
+              "rolled_back"
+            ]
+          },
+          "plan_hash": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "image_digest": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "approved_by": {
+            "$ref": "#/components/schemas/Subject"
+          },
+          "approved_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "signature_key_id": {
+            "type": "string",
+            "description": "Id of the local key that signed the digest and plan hash"
+          },
+          "applied_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "health": {
+            "enum": [
+              "unknown",
+              "healthy",
+              "rolled_back"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Why a deploy was rejected, failed or rolled back. Never a value"
           }
         }
       }
