@@ -59,7 +59,14 @@
     "build:approve": "Approve a deploy (prompt 6). Person tokens from a passkey step-up only; never on a scoped key or machine token",
     "build:llm": "Use the LLM gateway (prompt 8)",
     "atlas:analyse": "Submit analyses and claims (later)",
-    "atlas:read": "Read analyses, triage and usage (later)"
+    "atlas:read": "Read analyses, triage and usage (later)",
+    "bot:job": "Create, read and cancel jobs",
+    "bot:finding": "List and read findings, record triage deliveries",
+    "bot:approval": "List, read and deny approvals",
+    "bot:approve": "Grant an approval, restore an agent or a Vault version. Person tokens from a passkey step-up only; never on a scoped key or a machine token, never delegable",
+    "bot:admin": "Register, read and revoke agents, quarantine a session or token. Never delegable",
+    "bot:gate": "Ask the gate about an agent's tool call. A service identity for MCP",
+    "bot:agent": "Exchange an agent's token for a delegated credential"
   },
   "x-events": [
     {
@@ -93,6 +100,58 @@
     {
       "name": "build.deploy.blocked",
       "summary": "A deploy plan was refused before it was written: the pre-deploy secrets scan found a hit (names the file and rule, never the value). Today: szejo deploy <id> --plan."
+    },
+    {
+      "name": "bot.job.started",
+      "summary": "A job began running in its sandbox."
+    },
+    {
+      "name": "bot.job.completed",
+      "summary": "A job finished and its findings were written."
+    },
+    {
+      "name": "bot.job.failed",
+      "summary": "A job failed. The reason is redacted."
+    },
+    {
+      "name": "bot.job.timed_out",
+      "summary": "A job passed its hard timeout and its sandbox was deleted."
+    },
+    {
+      "name": "bot.finding.raised",
+      "summary": "A finding was stored. Every cited audit event exists and the chain verified."
+    },
+    {
+      "name": "bot.finding.updated",
+      "summary": "A finding's status changed."
+    },
+    {
+      "name": "bot.approval.requested",
+      "summary": "An approval was opened for an action, with its action hash."
+    },
+    {
+      "name": "bot.approval.expired",
+      "summary": "A pending approval passed its expiry and closed."
+    },
+    {
+      "name": "bot.action.planned",
+      "summary": "A dry run produced a plan and an action hash."
+    },
+    {
+      "name": "bot.action.applied",
+      "summary": "An action ran under a valid grant. One event per step."
+    },
+    {
+      "name": "bot.action.failed",
+      "summary": "An action step failed. The state it left is in the event."
+    },
+    {
+      "name": "bot.action.undone",
+      "summary": "An action was undone under its own grant."
+    },
+    {
+      "name": "bot.gate.policy_changed",
+      "summary": "The gate policy file changed."
     }
   ],
   "paths": {
@@ -4219,6 +4278,2132 @@
           }
         }
       }
+    },
+    "/v1/bot/jobs": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botJobCreate",
+        "summary": "Start a job. The same idempotency_key returns the same job.",
+        "x-audit-event": "bot.job.created",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "bot:job"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JobCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Job",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/jobs/{id}": {
+      "get": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botJobRead",
+        "summary": "Read a job.",
+        "x-audit-event": "bot.job.read",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "bot:job"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/jobs/{id}/cancel": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botJobCancel",
+        "summary": "Cancel a job. Its sandbox is deleted. Idempotent.",
+        "x-audit-event": "bot.job.cancelled",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "bot:job"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job, cancelled",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/findings": {
+      "get": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botFindingList",
+        "summary": "List findings, most urgent first.",
+        "x-audit-event": "bot.finding.listed",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "bot:finding"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "open",
+                "acknowledged",
+                "resolved",
+                "dismissed"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Findings",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FindingList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/findings/{id}": {
+      "get": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botFindingRead",
+        "summary": "Read one finding.",
+        "x-audit-event": "bot.finding.read",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "bot:finding"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The finding",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Finding"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/approvals": {
+      "get": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botApprovalList",
+        "summary": "List approvals.",
+        "x-audit-event": "bot.approval.listed",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "bot:approval"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "status",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "pending",
+                "granted",
+                "denied",
+                "expired",
+                "used"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Approvals",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApprovalList"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/approvals/{id}": {
+      "get": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botApprovalRead",
+        "summary": "Read one approval.",
+        "x-audit-event": "bot.approval.read",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "bot:approval"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The approval",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Approval"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/approvals/{id}/grant": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botApprovalGrant",
+        "summary": "Grant an approval. A person inside a step-up window only, single use, bound to the action hash. The signed assertion is stored with the event.",
+        "x-audit-event": "bot.approval.granted",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "person",
+        "security": [
+          {
+            "mainframe": [
+              "bot:approve"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalGrant"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The approval, granted",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Approval"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already decided, expired, or the action hash changed",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/approvals/{id}/deny": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botApprovalDeny",
+        "summary": "Deny an approval. A person, the requester's owner or an admin.",
+        "x-audit-event": "bot.approval.rejected",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "person",
+        "security": [
+          {
+            "mainframe": [
+              "bot:approval"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovalDeny"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The approval, denied",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Approval"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Already decided or expired",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/agents": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botAgentRegister",
+        "summary": "Register an agent with an owner and a mandate.",
+        "x-audit-event": "bot.agent.registered",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "bot:admin"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentRegister"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The agent",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/agents/{id}": {
+      "get": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botAgentRead",
+        "summary": "Read one agent.",
+        "x-audit-event": "bot.agent.read",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "bot:admin"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agent",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/agents/{id}/revoke": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botAgentRevoke",
+        "summary": "End an agent: its tokens, sessions and Vault leases. Idempotent.",
+        "x-audit-event": "bot.agent.revoked",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "bot:admin"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agent, revoked",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/agents/{id}/restore": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botAgentRestore",
+        "summary": "Restore a revoked agent. A person inside a step-up window only.",
+        "x-audit-event": "bot.agent.restored",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "person",
+        "security": [
+          {
+            "mainframe": [
+              "bot:approve"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The agent, active",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Agent"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/quarantine": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botQuarantine",
+        "summary": "End one suspected session or token at once. Idempotent.",
+        "x-audit-event": "bot.session.quarantined",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "bot:admin"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Quarantine"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Quarantined",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Quarantined"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/mainframe/exchange": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "mainframeTokenExchange",
+        "summary": "RFC 8693 token exchange. A delegated agent swaps its own access token for a credential of at most 300 s with a subset of its scopes. bot:admin, bot:approve and build:approve are never issued.",
+        "x-audit-event": "bot.mainframe.token.exchanged",
+        "x-denial-event": "bot.mainframe.token.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "machine",
+        "security": [
+          {
+            "mainframe": [
+              "bot:agent"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TokenExchange"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Issued",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              },
+              "Cache-Control": {
+                "$ref": "#/components/headers/NoStore"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessToken"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/gate/check": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botGateCheck",
+        "summary": "Ask whether an agent's tool call may run: allow, block or ask. ask returns an approval id.",
+        "x-audit-event": "bot.gate.decision",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "machine",
+        "security": [
+          {
+            "mainframe": [
+              "bot:gate"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GateCheck"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The decision",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateDecision"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/gate/decisions/{id}": {
+      "get": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botGateDecisionRead",
+        "summary": "Poll an ask decision until a person's tap settles it.",
+        "x-audit-event": "bot.gate.decision.read",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "machine",
+        "security": [
+          {
+            "mainframe": [
+              "bot:gate"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The decision",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GateDecision"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/webhooks/github": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botWebhookGithub",
+        "summary": "GitHub webhook. The HMAC signature is the only credential; no token. Push and secret_scanning_alert events.",
+        "x-audit-event": "bot.webhook.received",
+        "x-denial-event": "bot.webhook.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GithubWebhook"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "Accepted",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed payload",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Signature missing or wrong, or the delivery is a replay",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-pre-auth": true
+      }
+    },
+    "/v1/bot/triage/notify": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "botTriageNotify",
+        "summary": "Record one delivery of a finding to a channel. Channel adapters are internal.",
+        "x-audit-event": "bot.triage.notified",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "machine",
+        "security": [
+          {
+            "mainframe": [
+              "bot:finding"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TriageNotify"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The delivery",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TriageDelivery"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Malformed request",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/vault/secrets/{service}/{name}/versions/{version}/revoke": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "vaultSecretRevoke",
+        "summary": "Revoke one version. It stays stored and refuses reads. Idempotent.",
+        "x-audit-event": "bot.vault.secret.revoked",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "any",
+        "security": [
+          {
+            "mainframe": [
+              "bot:vault:write:{service}"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version, revoked",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultVersionState"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/vault/secrets/{service}/{name}/versions/{version}/restore": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "vaultSecretRestore",
+        "summary": "Restore a revoked version. A person inside a step-up window only.",
+        "x-audit-event": "bot.vault.secret.restored",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "person",
+        "security": [
+          {
+            "mainframe": [
+              "bot:approve"
+            ]
+          }
+        ],
+        "parameters": [
+          {
+            "name": "service",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The version, active",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultVersionState"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown id",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4598,10 +6783,13 @@
       "Scope": {
         "type": "string",
         "pattern": "^(bot|build|atlas)(:[a-z0-9_-]+){1,3}$",
-        "description": "group:action, optionally narrowed (bot:audit:write, bot:vault:read:atlas). build:approve is person-only: it appears only in a token from a passkey step-up, never on a scoped key or a machine token."
+        "description": "group:action, optionally narrowed (bot:audit:write, bot:vault:read:atlas). build:approve and bot:approve are person-only: they appear only in a token from a passkey step-up, never on a scoped key or a machine token."
       },
       "PersonOnlyScope": {
-        "const": "build:approve"
+        "enum": [
+          "build:approve",
+          "bot:approve"
+        ]
       },
       "Subject": {
         "type": "string",
@@ -4640,7 +6828,7 @@
       "AccessTokenClaims": {
         "type": "object",
         "additionalProperties": false,
-        "description": "Claims of a Mainframe access token (signed JWT, typ at+jwt, Ed25519). Verifiers check signature by kid, typ, iss, aud contains their own group, nbf <= now < exp, jti not in revocations, token_use matches the route's x-token-use, and that scopes covers the route. Lifetime is at most 900 s; a token carrying build:approve at most 300 s, with step_up_at no older than 300 s when issued, and build accepts its jti once.",
+        "description": "Claims of a Mainframe access token (signed JWT, typ at+jwt, Ed25519). Verifiers check signature by kid, typ, iss, aud contains their own group, nbf <= now < exp, jti not in revocations, token_use matches the route's x-token-use, and that scopes covers the route. Lifetime is at most 900 s; a token carrying build:approve or bot:approve at most 300 s, with step_up_at no older than 300 s when issued, and the verifier accepts its jti once; an exchanged agent credential lives at most 300 s.",
         "required": [
           "iss",
           "sub",
@@ -4711,6 +6899,11 @@
           "step_up_at": {
             "type": "integer",
             "description": "Person tokens from a step-up: when the fresh passkey assertion verified"
+          },
+          "agent": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Tokens from a token exchange: the agent the credential was delegated to. Lifetime at most 300 s, scopes a subset of the subject token's and of the agent's mandate, never a NonDelegableScope"
           }
         },
         "allOf": [
@@ -4775,6 +6968,25 @@
               "properties": {
                 "token_use": {
                   "const": "person"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "agent"
+              ]
+            },
+            "then": {
+              "properties": {
+                "token_use": {
+                  "const": "machine"
+                },
+                "scopes": {
+                  "items": {
+                    "$ref": "#/components/schemas/DelegableScope"
+                  }
                 }
               }
             }
@@ -5929,6 +8141,640 @@
             "type": "string",
             "pattern": "^[a-f0-9]{64}$",
             "description": "sha256 of the plan without plan_hash, canonical JSON (sort_keys, separators , :)"
+          }
+        }
+      },
+      "NonDelegableScope": {
+        "enum": [
+          "build:approve",
+          "bot:approve",
+          "bot:admin"
+        ]
+      },
+      "DelegableScope": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Scope"
+          },
+          {
+            "not": {
+              "$ref": "#/components/schemas/NonDelegableScope"
+            }
+          }
+        ],
+        "description": "Any scope except build:approve, bot:approve and bot:admin. Only these can ever be in an agent mandate or an exchanged credential."
+      },
+      "JobCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "type",
+          "idempotency_key"
+        ],
+        "properties": {
+          "type": {
+            "enum": [
+              "investigate",
+              "probe-own-services",
+              "scan",
+              "deploy-proposal"
+            ]
+          },
+          "idempotency_key": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[A-Za-z0-9._-]+$"
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "What to look at: a service id, a repo path or an audit subject. Never a secret value"
+          },
+          "secret_refs": {
+            "type": "array",
+            "maxItems": 16,
+            "items": {
+              "$ref": "#/components/schemas/VaultRef"
+            },
+            "description": "Secrets by reference only. Build resolves them; a value never enters a job"
+          },
+          "timeout_seconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600
+          }
+        }
+      },
+      "Job": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "type",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "type": {
+            "enum": [
+              "investigate",
+              "probe-own-services",
+              "scan",
+              "deploy-proposal"
+            ]
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "cancelled",
+              "timed_out"
+            ]
+          },
+          "idempotency_key": {
+            "type": "string"
+          },
+          "target": {
+            "type": "string"
+          },
+          "requested_by": {
+            "$ref": "#/components/schemas/Subject"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finding_ids": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "error": {
+            "type": "string",
+            "description": "Short reason, redacted. Never a secret value"
+          }
+        }
+      },
+      "Finding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "rank",
+          "summary",
+          "cited_event_ids",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "rank": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5,
+            "description": "1 is most urgent"
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000,
+            "description": "Never holds a secret value"
+          },
+          "cited_event_ids": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "event_id of every audit event the finding rests on. Each exists and the chain verifies when the finding is stored"
+          },
+          "status": {
+            "enum": [
+              "open",
+              "acknowledged",
+              "resolved",
+              "dismissed"
+            ]
+          },
+          "job_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "FindingList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "findings"
+        ],
+        "properties": {
+          "findings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Finding"
+            }
+          }
+        }
+      },
+      "Approval": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "action",
+          "target",
+          "action_hash",
+          "requester",
+          "status",
+          "expires_at",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action": {
+            "enum": [
+              "quarantine",
+              "revoke_agent",
+              "restore_agent",
+              "halt_sandbox",
+              "revoke_vault_version",
+              "restore_vault_version",
+              "deploy_proposal",
+              "gate_tool_call"
+            ]
+          },
+          "target": {
+            "type": "string",
+            "maxLength": 200,
+            "description": "What the action touches, by id or vault:// name. Never a value"
+          },
+          "action_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "sha256 of the planned action. A grant is bound to it and refused if the action changed"
+          },
+          "summary": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "requester": {
+            "$ref": "#/components/schemas/Subject"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "granted",
+              "denied",
+              "expired",
+              "used"
+            ]
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "decided_by": {
+            "$ref": "#/components/schemas/Subject"
+          },
+          "decided_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ApprovalList": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "approvals"
+        ],
+        "properties": {
+          "approvals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Approval"
+            }
+          }
+        }
+      },
+      "ApprovalGrant": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "action_hash",
+          "ceremony_id",
+          "public_key_credential"
+        ],
+        "properties": {
+          "action_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "ceremony_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "public_key_credential": {
+            "type": "object",
+            "description": "WebAuthn Level 3 JSON from a fresh step-up. Verified server-side, stored with the grant event so it can be re-verified later."
+          }
+        }
+      },
+      "ApprovalDeny": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "AgentRegister": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "mandate"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "mandate": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scopes"
+            ],
+            "properties": {
+              "scopes": {
+                "type": "array",
+                "minItems": 1,
+                "uniqueItems": true,
+                "items": {
+                  "$ref": "#/components/schemas/DelegableScope"
+                }
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          }
+        }
+      },
+      "Agent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "name",
+          "owner",
+          "machine_id",
+          "mandate",
+          "status",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "name": {
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/Subject"
+          },
+          "machine_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "The Mainframe machine identity behind the agent. Its scoped key is made with the machine key route"
+          },
+          "mandate": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scopes"
+            ],
+            "properties": {
+              "scopes": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/DelegableScope"
+                }
+              },
+              "expires_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "status": {
+            "enum": [
+              "active",
+              "revoked",
+              "expired"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "revoked_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "TokenExchange": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "grant_type"
+        ],
+        "properties": {
+          "grant_type": {
+            "const": "urn:ietf:params:oauth:grant-type:token-exchange"
+          },
+          "scopes": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/DelegableScope"
+            },
+            "description": "Subset of the subject token's scopes and the agent's mandate. Omitted: all of both's intersection"
+          },
+          "audience": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "items": {
+              "$ref": "#/components/schemas/Audience"
+            }
+          }
+        },
+        "description": "RFC 8693. The subject token is the Bearer token of the call, the agent's own access token. The credential returned lives at most 300 s."
+      },
+      "Quarantine": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "id"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "session",
+              "token"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "Session id or token jti"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "Quarantined": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "id",
+          "quarantined_at"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "session",
+              "token"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "quarantined_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "GateCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "tool",
+          "argument_summary",
+          "argument_hash"
+        ],
+        "properties": {
+          "tool": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "argument_summary": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Redacted. The caller strips values before sending"
+          },
+          "argument_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        },
+        "description": "The agent is the verified token's agent claim or subject, never a field here."
+      },
+      "GateDecision": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "decision",
+          "tool",
+          "argument_hash"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "decision": {
+            "enum": [
+              "allow",
+              "block",
+              "ask"
+            ]
+          },
+          "tool": {
+            "type": "string"
+          },
+          "argument_hash": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "approval_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Set when decision is ask. Poll the decision until it settles"
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
+          }
+        }
+      },
+      "GithubWebhook": {
+        "type": "object",
+        "description": "GitHub's event payload as sent. Bot reads only the fields it needs; it is never stored whole and never holds our secrets."
+      },
+      "TriageNotify": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "finding_id",
+          "channel"
+        ],
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "channel": {
+            "enum": [
+              "inbox",
+              "webhook"
+            ]
+          }
+        }
+      },
+      "TriageDelivery": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "finding_id",
+          "channel",
+          "delivered_at"
+        ],
+        "properties": {
+          "finding_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "channel": {
+            "enum": [
+              "inbox",
+              "webhook"
+            ]
+          },
+          "delivered_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "VaultVersionState": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ref",
+          "version",
+          "state"
+        ],
+        "properties": {
+          "ref": {
+            "$ref": "#/components/schemas/VaultRef"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "state": {
+            "enum": [
+              "active",
+              "revoked"
+            ]
           }
         }
       }

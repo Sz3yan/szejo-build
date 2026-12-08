@@ -15,7 +15,7 @@ TEST_KID = re.compile(r"^test-[A-Za-z0-9._-]{1,60}$")
 SCOPE = re.compile(r"^(bot|build|atlas)(:[a-z0-9_-]+){1,3}$")
 AUDIENCES = ("bot", "build", "atlas")
 MAX_TTL = 900
-PERSON_ONLY = frozenset({"build:approve"})
+PERSON_ONLY = frozenset({"build:approve", "bot:approve"})
 DEFAULT_ORG = "00000000-0000-4000-8000-000000000001"
 DEFAULT_MACHINE = "machine:00000000-0000-4000-8000-000000000002"
 

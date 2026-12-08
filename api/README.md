@@ -80,6 +80,27 @@ Every non-public route also names `x-denial-event`: the event a 401, 403 or 429 
 | `GET /v1/bot/vault/secrets/{service}` | `bot.vault.secret.listed` | planned |
 | `PUT /v1/bot/vault/secrets/{service}/{name}` | `bot.vault.secret.written` | planned |
 | `POST /v1/bot/vault/read` | `bot.vault.secret.read` | planned |
+| `POST /v1/bot/jobs` | `bot.job.created` | planned |
+| `GET /v1/bot/jobs/{id}` | `bot.job.read` | planned |
+| `POST /v1/bot/jobs/{id}/cancel` | `bot.job.cancelled` | planned |
+| `GET /v1/bot/findings` | `bot.finding.listed` | planned |
+| `GET /v1/bot/findings/{id}` | `bot.finding.read` | planned |
+| `GET /v1/bot/approvals` | `bot.approval.listed` | planned |
+| `GET /v1/bot/approvals/{id}` | `bot.approval.read` | planned |
+| `POST /v1/bot/approvals/{id}/grant` | `bot.approval.granted` | planned |
+| `POST /v1/bot/approvals/{id}/deny` | `bot.approval.rejected` | planned |
+| `POST /v1/bot/agents` | `bot.agent.registered` | planned |
+| `GET /v1/bot/agents/{id}` | `bot.agent.read` | planned |
+| `POST /v1/bot/agents/{id}/revoke` | `bot.agent.revoked` | planned |
+| `POST /v1/bot/agents/{id}/restore` | `bot.agent.restored` | planned |
+| `POST /v1/bot/quarantine` | `bot.session.quarantined` | planned |
+| `POST /v1/bot/mainframe/exchange` | `bot.mainframe.token.exchanged` | planned |
+| `POST /v1/bot/gate/check` | `bot.gate.decision` | planned |
+| `GET /v1/bot/gate/decisions/{id}` | `bot.gate.decision.read` | planned |
+| `POST /v1/bot/webhooks/github` | `bot.webhook.received` | planned |
+| `POST /v1/bot/triage/notify` | `bot.triage.notified` | planned |
+| `POST /v1/bot/vault/secrets/{service}/{name}/versions/{version}/revoke` | `bot.vault.secret.revoked` | planned |
+| `POST /v1/bot/vault/secrets/{service}/{name}/versions/{version}/restore` | `bot.vault.secret.restored` | planned |
 | `GET /v1/build/health` | `build.health.checked` | implemented (szejod) |
 | `GET /v1/build/doctor` | `build.doctor.ran` | implemented (szejod) |
 | `GET /v1/build/services` | `build.services.discovered` | implemented (szejod) |
@@ -174,6 +195,13 @@ JWKS: public Ed25519 keys only, current plus still-valid previous after rotation
 | `bot:vault:read:{service}` | any | read one service's secrets |
 | `bot:vault:write:{service}` | any | write one service's secrets |
 | `bot:vault:list:{service}` | any | list one service's names |
+| `bot:job` | any | create, read and cancel jobs |
+| `bot:finding` | any | list and read findings, record triage deliveries |
+| `bot:approval` | any (deny: person) | list, read and deny approvals |
+| `bot:approve` | person, after step-up only | grant an approval, restore an agent or a Vault version. Never delegable |
+| `bot:admin` | any | register, read and revoke agents, quarantine a session or token. Never delegable |
+| `bot:gate` | any | `POST /v1/bot/gate/check` and its poll. A service identity for MCP |
+| `bot:agent` | any | `POST /v1/bot/mainframe/exchange` |
 | `build:doctor` | any | `GET /v1/build/doctor` |
 | `build:discover` | any | `GET /v1/build/services`, `POST /v1/build/services/{id}/register` |
 | `build:sandbox` | any | every `/v1/build/sandboxes` route |
@@ -202,6 +230,36 @@ Listed in `tests/test_api_contract.py` and marked `x-secret-value`. Every one tr
 ## Vault
 
 Planned in szejo-bot (prompt 2B). `PUT /v1/bot/vault/secrets/{service}/{name}` appends a version and returns its `vault://service/name#vN`. `POST /v1/bot/vault/read` with `{"ref": "vault://service/name#vN"}` returns `{ref, version, value}`; no `#vN` means latest and the returned `ref` is always pinned. `GET /v1/bot/vault/secrets/{service}` lists names and versions, never values. A reference that does not match `VaultRef` is 422.
+
+## Bot routes
+
+Planned in szejo-bot (prompts B4 to B10). One diagram, then the rules.
+
+```mermaid
+flowchart LR
+  W[GitHub webhook] -->|HMAC| T[triage]
+  A[(audit.json)] --> T
+  T --> F[finding]
+  F -->|notify| S((sy))
+  G[agent tool call] -->|bot:gate| K{gate}
+  K -->|allow / block| G
+  K -->|ask| P[approval]
+  P -->|passkey tap, bot:approve| X[action]
+  X --> A
+```
+
+| Rule | Meaning |
+|---|---|
+| Never delegable | `bot:approve`, `build:approve` and `bot:admin` (`NonDelegableScope`). An agent mandate and an exchanged credential carry `DelegableScope` only |
+| Exchange | `POST /v1/bot/mainframe/exchange`: the agent's own access token is the Bearer; the result lives at most 300 s, scopes a subset of that token and the mandate, claim `agent` set |
+| Approval | One object per action: `action_hash` binds it. `grant` needs a person token from a step-up, is single use, and is refused for a changed hash or after `expires_at`. The signed assertion rides in the grant event |
+| Findings | Each cites `cited_event_ids`; the server checks they exist and the chain verifies before storing |
+| Gate | The agent is the verified token's subject or `agent` claim. The body holds the tool, a redacted summary and the argument hash, never identity |
+| Webhook | `x-pre-auth`: HMAC signature, replay window, 429 on abuse. No token |
+
+Names from the szejo bot doc, mapped to the contract: `bot.job.start` is `bot.job.created`, `bot.job.read`, `bot.job.cancel` is `bot.job.cancelled`, `bot.finding.read`, `bot.approval.list` is `bot.approval.listed`, `bot.approval.grant` is `bot.approval.granted`, `bot.approval.deny` is `bot.approval.rejected`, `agent.revoke` is `bot.agent.revoked`, `session.quarantine` is `bot.session.quarantined`, `bot.gate.decision`, `bot.webhook.receive` is `bot.webhook.received`, `bot.triage.notify` is `bot.triage.notified`.
+
+Added beyond the list, because later prompts need them: Vault version revoke and restore (B2, B8), the gate poll route (B9), the token exchange route (B4), and route-less lifecycle events (`bot.job.*`, `bot.finding.raised`, `bot.approval.requested`, `bot.action.*`, `bot.gate.policy_changed`).
 
 ## Atlas handshake
 

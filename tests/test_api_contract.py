@@ -139,10 +139,117 @@ def test_scoped_keys_are_only_accepted_by_the_token_endpoint():
                 assert operation.get("x-credential-exchange"), path
 
 
-def test_no_route_requires_build_approve_from_a_machine():
+PERSON_ONLY_SCOPES = {"build:approve", "bot:approve"}
+NEVER_DELEGABLE = PERSON_ONLY_SCOPES | {"bot:admin"}
+
+
+def test_no_route_requires_a_person_only_scope_from_a_machine():
     for path, _, operation in operations():
-        if "build:approve" in route_scopes(operation):
+        if set(route_scopes(operation)) & PERSON_ONLY_SCOPES:
             assert operation["x-token-use"] == "person", path
+
+
+def test_person_only_and_never_delegable_scopes_are_pinned():
+    schemas = SPEC["components"]["schemas"]
+    assert set(schemas["PersonOnlyScope"]["enum"]) == PERSON_ONLY_SCOPES
+    assert set(schemas["NonDelegableScope"]["enum"]) == NEVER_DELEGABLE
+    delegable = component_validator("DelegableScope")
+    delegable.validate("bot:job")
+    delegable.validate("build:sandbox")
+    for scope in sorted(NEVER_DELEGABLE):
+        assert not delegable.is_valid(scope), scope
+    register = component_validator("AgentRegister")
+    register.validate({"name": "agent", "mandate": {"scopes": ["bot:job", "build:sandbox"]}})
+    for scope in sorted(NEVER_DELEGABLE):
+        assert not register.is_valid({"name": "agent", "mandate": {"scopes": [scope]}}), scope
+    exchange = component_validator("TokenExchange")
+    exchange.validate({"grant_type": "urn:ietf:params:oauth:grant-type:token-exchange"})
+    assert not exchange.is_valid({"grant_type": "client_credentials"})
+    for scope in sorted(NEVER_DELEGABLE):
+        grant = "urn:ietf:params:oauth:grant-type:token-exchange"
+        assert not exchange.is_valid({"grant_type": grant, "scopes": [scope]}), scope
+
+
+def test_no_scoped_key_can_hold_a_person_only_scope():
+    validator = component_validator("ScopedKeyCreate")
+    for scope in sorted(PERSON_ONLY_SCOPES):
+        assert not validator.is_valid({"scopes": [scope]}), scope
+
+
+def test_bot_routes_for_agents_jobs_approvals_and_gate_exist():
+    paths = SPEC["paths"]
+    for path in (
+        "/v1/bot/jobs",
+        "/v1/bot/jobs/{id}",
+        "/v1/bot/jobs/{id}/cancel",
+        "/v1/bot/findings",
+        "/v1/bot/findings/{id}",
+        "/v1/bot/approvals",
+        "/v1/bot/approvals/{id}",
+        "/v1/bot/approvals/{id}/grant",
+        "/v1/bot/approvals/{id}/deny",
+        "/v1/bot/agents",
+        "/v1/bot/agents/{id}",
+        "/v1/bot/agents/{id}/revoke",
+        "/v1/bot/agents/{id}/restore",
+        "/v1/bot/quarantine",
+        "/v1/bot/mainframe/exchange",
+        "/v1/bot/gate/check",
+        "/v1/bot/gate/decisions/{id}",
+        "/v1/bot/webhooks/github",
+        "/v1/bot/triage/notify",
+    ):
+        assert path in paths, path
+    grant = paths["/v1/bot/approvals/{id}/grant"]["post"]
+    assert grant["x-token-use"] == "person"
+    assert list(route_scopes(grant)) == ["bot:approve"]
+    assert paths["/v1/bot/agents/{id}/restore"]["post"]["x-token-use"] == "person"
+    webhook = paths["/v1/bot/webhooks/github"]["post"]
+    assert webhook["x-pre-auth"] is True and webhook["security"] == []
+
+
+def test_exchanged_credentials_carry_an_agent_claim_and_no_person_scope():
+    validator = component_validator("AccessTokenClaims")
+    agent = "6a1f2c3d-0000-4000-8000-000000000009"
+    validator.validate(claims(scopes=["bot:job"], agent=agent, exp=1700000300))
+    for scope in sorted(NEVER_DELEGABLE):
+        assert not validator.is_valid(claims(scopes=[scope], agent=agent)), scope
+    assert not validator.is_valid(person(scopes=["bot:job"], agent=agent))
+    validator.validate(person(scopes=["bot:approve"], step_up_at=1700000000, exp=1700000300))
+    assert not validator.is_valid(person(scopes=["bot:approve"]))
+    assert not validator.is_valid(claims(scopes=["bot:approve"]))
+
+
+def test_approval_and_finding_objects_hold_no_value_and_are_bound_to_a_hash():
+    approval = component_validator("Approval")
+    sample = {
+        "id": ORG,
+        "action": "revoke_agent",
+        "target": "agent",
+        "action_hash": "a" * 64,
+        "requester": "machine:6a1f2c3d-0000-4000-8000-000000000003",
+        "status": "pending",
+        "expires_at": "2026-12-08T00:00:00Z",
+        "created_at": "2026-12-08T00:00:00Z",
+    }
+    approval.validate(sample)
+    assert not approval.is_valid({**sample, "action_hash": "short"})
+    assert not approval.is_valid({**sample, "value": "x"})
+    grant = component_validator("ApprovalGrant")
+    grant.validate({"action_hash": "a" * 64, "ceremony_id": ORG, "public_key_credential": {}})
+    assert not grant.is_valid({"ceremony_id": ORG, "public_key_credential": {}})
+    finding = component_validator("Finding")
+    row = {
+        "id": ORG,
+        "rank": 1,
+        "summary": "chain break",
+        "cited_event_ids": [JTI],
+        "status": "open",
+        "created_at": "2026-12-08T00:00:00Z",
+    }
+    finding.validate(row)
+    assert not finding.is_valid({**row, "cited_event_ids": []})
+    assert not finding.is_valid({**row, "rank": 0})
 
 
 def test_every_response_carries_the_audit_event_header():
