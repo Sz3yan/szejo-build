@@ -41,7 +41,11 @@ scan_secrets() {
   ignore=$(mktemp)
   git show "origin/${default_branch}:.gitleaksignore" > "$ignore" 2>/dev/null || : > "$ignore"
   args=(--no-banner --redact --ignore-gitleaks-allow --gitleaks-ignore-path "$ignore")
-  gitleaks dir "${args[@]}" .
+  local snap
+  snap=$(mktemp -d)
+  git ls-files -z --cached --others --exclude-standard | tar --null --ignore-failed-read -T - -cf - 2>/dev/null | tar -xf - -C "$snap"
+  gitleaks dir "${args[@]}" "$snap"
+  rm -rf "$snap"
   if git rev-parse --verify --quiet "origin/${default_branch}" >/dev/null; then
     gitleaks git "${args[@]}" --log-opts="origin/${default_branch}..HEAD" .
   fi
