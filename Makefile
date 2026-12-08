@@ -1,4 +1,4 @@
-.PHONY: environment check-environment check gate gate-checks gate-status hooks merge
+.PHONY: environment check-environment check gate gate-checks gate-status hooks merge ship verify-smoke
 
 SZEJO_ENV := .szejo/environment.json
 CURSOR_ENV := .cursor/environment.json
@@ -20,6 +20,10 @@ gate-checks:
 	ruff format --check src tests
 	@if docker info >/dev/null 2>&1; then pytest; else echo "docker unavailable: tests/test_sandbox_egress.py not run (inconclusive)"; pytest --ignore=tests/test_sandbox_egress.py; fi
 	$(MAKE) check-environment
+	scripts/verify-smoke
+
+verify-smoke:
+	scripts/verify-smoke
 
 gate:
 	scripts/gate run
@@ -32,3 +36,6 @@ hooks:
 
 merge:
 	scripts/gate merge $(PR)
+
+ship:
+	scripts/gate ship $(PR)
