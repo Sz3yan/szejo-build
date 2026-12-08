@@ -340,7 +340,7 @@
         "x-audit-event": "build.doctor.ran",
         "x-denial-event": "build.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "cli-only",
+        "x-status": "implemented",
         "security": [
           {
             "mainframe": [
@@ -438,7 +438,7 @@
         "x-audit-event": "build.services.discovered",
         "x-denial-event": "build.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "cli-only",
+        "x-status": "implemented",
         "security": [
           {
             "mainframe": [
@@ -539,7 +539,7 @@
         "x-audit-event": "build.service.registered",
         "x-denial-event": "build.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "cli-only",
+        "x-status": "implemented",
         "security": [
           {
             "mainframe": [
@@ -662,7 +662,7 @@
         "x-audit-event": "build.sandbox.created",
         "x-denial-event": "build.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "cli-only",
+        "x-status": "implemented",
         "security": [
           {
             "mainframe": [
@@ -798,7 +798,7 @@
         "x-audit-event": "build.sandbox.listed",
         "x-denial-event": "build.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "cli-only",
+        "x-status": "implemented",
         "security": [
           {
             "mainframe": [
@@ -899,7 +899,7 @@
         "x-audit-event": "build.sandbox.executed",
         "x-denial-event": "build.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "cli-only",
+        "x-status": "implemented",
         "security": [
           {
             "mainframe": [
@@ -1062,7 +1062,7 @@
         "x-audit-event": "build.sandbox.removed",
         "x-denial-event": "build.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "cli-only",
+        "x-status": "implemented",
         "security": [
           {
             "mainframe": [

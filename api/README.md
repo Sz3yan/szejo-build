@@ -46,7 +46,7 @@ Every non-public route also names `x-denial-event`: the event a 401, 403 or 429 
 
 ## Routes
 
-`x-status`: **implemented** exists today, **cli-only** exists as a command, **planned** not built, **later** not before atlas ships.
+`x-status`: **implemented** is served over HTTP today (build: by szejod, `szejo daemon`), **cli-only** exists as a command, **planned** not built, **later** not before atlas ships.
 
 | Route | Audit event | Status |
 |---|---|---|
@@ -80,14 +80,14 @@ Every non-public route also names `x-denial-event`: the event a 401, 403 or 429 
 | `GET /v1/bot/vault/secrets/{service}` | `bot.vault.secret.listed` | planned |
 | `PUT /v1/bot/vault/secrets/{service}/{name}` | `bot.vault.secret.written` | planned |
 | `POST /v1/bot/vault/read` | `bot.vault.secret.read` | planned |
-| `GET /v1/build/health` | `build.health.checked` | implemented |
-| `GET /v1/build/doctor` | `build.doctor.ran` | cli-only |
-| `GET /v1/build/services` | `build.services.discovered` | cli-only |
-| `POST /v1/build/services/{id}/register` | `build.service.registered` | cli-only |
-| `POST /v1/build/sandboxes` | `build.sandbox.created` | cli-only |
-| `GET /v1/build/sandboxes` | `build.sandbox.listed` | cli-only |
-| `POST /v1/build/sandboxes/{id}/exec` | `build.sandbox.executed` | cli-only |
-| `DELETE /v1/build/sandboxes/{id}` | `build.sandbox.removed` | cli-only |
+| `GET /v1/build/health` | `build.health.checked` | implemented (szejod) |
+| `GET /v1/build/doctor` | `build.doctor.ran` | implemented (szejod) |
+| `GET /v1/build/services` | `build.services.discovered` | implemented (szejod) |
+| `POST /v1/build/services/{id}/register` | `build.service.registered` | implemented (szejod) |
+| `POST /v1/build/sandboxes` | `build.sandbox.created` | implemented (szejod) |
+| `GET /v1/build/sandboxes` | `build.sandbox.listed` | implemented (szejod) |
+| `POST /v1/build/sandboxes/{id}/exec` | `build.sandbox.executed` | implemented (szejod) |
+| `DELETE /v1/build/sandboxes/{id}` | `build.sandbox.removed` | implemented (szejod) |
 | `POST /v1/build/secrets/check` | `build.secrets.checked` | planned |
 | `POST /v1/atlas/analyses` | `atlas.analysis.submitted` | later |
 | `GET /v1/atlas/analyses/{id}` | `atlas.analysis.read` | later |

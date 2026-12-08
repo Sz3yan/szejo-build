@@ -516,3 +516,14 @@ def test_real_sandbox_through_the_daemon(repo: Path) -> None:
         httpd.shutdown()
         loop.join()
         httpd.server_close()
+
+
+def test_served_routes_are_exactly_the_implemented_build_routes() -> None:
+    implemented = {
+        op["operationId"]
+        for path, item in SPEC["paths"].items()
+        if path.startswith("/v1/build/")
+        for op in item.values()
+        if op["x-status"] == "implemented"
+    }
+    assert implemented == set(server.SERVED)
