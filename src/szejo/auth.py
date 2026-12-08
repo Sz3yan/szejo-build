@@ -32,7 +32,9 @@ SCOPE = re.compile(r"^(bot|build|atlas)(:[a-z0-9_-]+){1,3}$")
 B64URL = re.compile(r"^[A-Za-z0-9_-]*$")
 LOOPBACK = re.compile(r"^http://(127\.0\.0\.1|localhost)(:[0-9]+)?(/|$)")
 REQUIRED_CLAIMS = ("iss", "sub", "aud", "org", "scopes", "jti", "iat", "nbf", "exp", "token_use")
-ALLOWED_CLAIMS = frozenset(REQUIRED_CLAIMS) | {"key_id", "sid", "step_up_at"}
+ALLOWED_CLAIMS = frozenset(REQUIRED_CLAIMS) | {"key_id", "sid", "step_up_at", "agent"}
+NON_DELEGABLE = frozenset({"build:approve", "bot:approve", "bot:admin"})
+AGENT_LIFETIME = 300
 
 
 class AuthError(Exception):
@@ -59,6 +61,7 @@ class Identity:
     jti: str
     expires_at: int
     step_up_at: int | None = None
+    agent: str | None = None
 
     def has(self, scope: str) -> bool:
         return scope in self.scopes
@@ -339,6 +342,14 @@ class JwtVerifier:
             raise unauthenticated("token scopes are invalid")
         if not isinstance(claims["org"], str) or not isinstance(claims["jti"], str):
             raise unauthenticated("token org and jti must be strings")
+        agent = claims.get("agent")
+        if agent is not None:
+            if not isinstance(agent, str) or token_use != "machine":
+                raise unauthenticated("the agent claim is only on machine tokens")
+            if claims["exp"] - claims["iat"] > AGENT_LIFETIME:
+                raise unauthenticated("a delegated credential lives at most 300 seconds")
+            if NON_DELEGABLE & set(scopes):
+                raise unauthenticated("a delegated credential never carries this scope")
         step_up_at = claims.get("step_up_at")
         if APPROVE_SCOPE in scopes:
             if token_use != "person" or not isinstance(step_up_at, int):
@@ -355,6 +366,7 @@ class JwtVerifier:
             jti=claims["jti"],
             expires_at=claims["exp"],
             step_up_at=step_up_at if isinstance(step_up_at, int) else None,
+            agent=agent,
         )
 
 
