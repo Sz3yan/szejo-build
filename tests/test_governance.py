@@ -32,3 +32,12 @@ def test_lint_rules_that_ban_silent_failure_stay_on():
     ruff = tomllib.loads((ROOT / "pyproject.toml").read_text())["tool"]["ruff"]["lint"]["select"]
     for rule in ("BLE", "S110", "SIM105"):
         assert rule in ruff
+
+
+def test_nightly_script_parses_and_is_executable():
+    import os
+    import subprocess
+
+    script = ROOT / "scripts" / "nightly"
+    assert os.access(script, os.X_OK)
+    assert subprocess.run(["bash", "-n", str(script)]).returncode == 0
