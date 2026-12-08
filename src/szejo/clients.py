@@ -26,6 +26,7 @@ Exposure = Literal["tailnet", "public"]
 ClientStatus = Literal["present", "missing"]
 PublicApproval = Literal["pending", "approved"]
 SECRET_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+COMPOSE_SERVICE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,62}")
 
 
 class ClientsError(Exception):
@@ -50,6 +51,7 @@ class ServiceEntry:
     routes: tuple[Route, ...]
     egress_allowlist: tuple[EgressRule, ...]
     secrets: tuple[tuple[str, VaultRef], ...] = ()
+    compose_service: str | None = None
 
 
 @dataclass(frozen=True)
@@ -176,7 +178,18 @@ def parse_service_entry(raw: dict[str, Any], path: str) -> ServiceEntry:
         routes=_parse_routes(raw.get("routes"), f"{path}.routes"),
         egress_allowlist=allowlist,
         secrets=parse_secret_refs(raw.get("secrets"), f"{path}.secrets"),
+        compose_service=_parse_compose_service(
+            raw.get("compose_service"), f"{path}.compose_service"
+        ),
     )
+
+
+def _parse_compose_service(raw: Any, path: str) -> str | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not COMPOSE_SERVICE.fullmatch(raw):
+        raise ClientsError(f"{path} must be a compose service name")
+    return raw
 
 
 def parse_service_document(raw: dict[str, Any]) -> ServiceDocument:
