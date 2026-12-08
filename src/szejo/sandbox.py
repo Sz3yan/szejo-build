@@ -698,7 +698,7 @@ def _hardening_args(spec: SandboxSpec, sandbox_id: str, role: str, paths: SzejoP
     else:
         network_args = ["--network", "none"]
         env_args = []
-    return [
+    args = [
         "--name",
         container_name(sandbox_id),
         "--label",
@@ -734,6 +734,57 @@ def _hardening_args(spec: SandboxSpec, sandbox_id: str, role: str, paths: SzejoP
         "--restart",
         "no",
     ]
+    require_hardening(args, spec)
+    return args
+
+
+FORBIDDEN_FLAGS = frozenset(
+    {
+        "--privileged",
+        "--cap-add",
+        "--pid",
+        "--ipc",
+        "--uts",
+        "--userns",
+        "--device",
+        "--volume",
+        "-v",
+        "--volumes-from",
+        "--security-opt=seccomp=unconfined",
+    }
+)
+
+
+def _flag_values(args: list[str], flag: str) -> list[str]:
+    return [args[i + 1] for i, item in enumerate(args[:-1]) if item == flag]
+
+
+def require_hardening(args: list[str], spec: SandboxSpec) -> None:
+    required = {
+        "--cap-drop": ["ALL"],
+        "--security-opt": ["no-new-privileges:true"],
+        "--user": [spec.user],
+        "--pids-limit": [str(spec.resources.pids)],
+        "--memory": [spec.resources.memory],
+        "--cpus": [spec.resources.cpus],
+        "--restart": ["no"],
+    }
+    for flag, expected in required.items():
+        if _flag_values(args, flag) != expected:
+            raise SandboxError(f"sandbox hardening missing or changed: {flag}")
+    if "--read-only" not in args:
+        raise SandboxError("sandbox hardening missing or changed: --read-only")
+    networks = _flag_values(args, "--network")
+    if len(networks) != 1 or networks[0] in {"host", "bridge", "default"}:
+        raise SandboxError("sandbox hardening missing or changed: --network")
+    if spec.network == NETWORK_NONE and networks != ["none"]:
+        raise SandboxError("sandbox hardening missing or changed: --network none")
+    for item in args:
+        if item in FORBIDDEN_FLAGS or "docker.sock" in item:
+            raise SandboxError(f"sandbox hardening forbids {item}")
+    for mount in _flag_values(args, "--mount"):
+        if not mount.startswith("type=volume,"):
+            raise SandboxError("sandbox hardening forbids non-volume mounts")
 
 
 def _ensure_volume(sandbox_id: str) -> None:

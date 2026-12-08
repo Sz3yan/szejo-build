@@ -74,14 +74,15 @@ def mark(paths: SzejoPaths, deploy_id: str, status: str) -> None:
 
 
 def previous(paths: SzejoPaths, deploy_id: str) -> dict[str, Any] | None:
-    releases = load(paths)
+    releases: list[dict[str, Any]] = load(paths)
     index = next((i for i, item in enumerate(releases) if item["deploy_id"] == deploy_id), None)
     if index is None:
         return None
     service_id = releases[index]["service_id"]
     for item in reversed(releases[:index]):
         if item["service_id"] == service_id and item["status"] in ("superseded", "restored"):
-            return item
+            found: dict[str, Any] = item
+            return found
     return None
 
 
