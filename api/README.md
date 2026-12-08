@@ -4,7 +4,9 @@ One contract. bot, build and atlas all speak it. No separate api repo.
 
 ```mermaid
 flowchart LR
-  C[caller] -->|Mainframe token or scoped key| R{route}
+  K[machine] -->|scoped key| T[Mainframe token endpoint]
+  T -->|access token| C[caller]
+  C -->|access token| R{route}
   R --> B["/v1/bot"]
   R --> D["/v1/build"]
   R --> A["/v1/atlas (later)"]
@@ -16,7 +18,7 @@ flowchart LR
 
 | Rule | Meaning |
 |---|---|
-| Sign-in | Mainframe (OIDC). Machines use scoped keys made in Mainframe |
+| Sign-in | Mainframe. People: passkey sign-in, then step-up. Machines: a scoped key, exchanged for an access token |
 | Identity | Server-side only. No header or field is identity |
 | Scopes | `group:action`, e.g. `build:sandbox`. Missing scope: 403 |
 | Audit | Every route names one event in `x-audit-event`, same name in all repos |
@@ -31,11 +33,14 @@ sequenceDiagram
   participant M as Mainframe
   participant A as audit.json
   C->>S: request + token
-  S->>M: verify, resolve identity + scopes
+  S->>M: JWKS + revocations (cached)
+  S->>S: verify token, identity + scopes from claims
   S->>S: scope check (401 / 403)
   S->>A: append x-audit-event
   S-->>C: response + X-Szejo-Audit-Event
 ```
+
+Every non-public route also names `x-denial-event`: the event a 401, 403 or 429 appends. It is `<group>.auth.denied`, or a specific name on the credential routes (`bot.mainframe.token.denied`, `bot.mainframe.enrolment.denied`, `bot.mainframe.signin.denied`, `bot.mainframe.stepup.denied`). `schemas/audit-event.v1.schema.json` allows exactly the route and denial events listed in `openapi.json`, nothing else. Names have three or four dot-separated parts.
 
 `x-audit-sink`: `chain` writes to the hash-chained `audit.json`. `log` is a structured log line only, for high-frequency routes such as health.
 
@@ -48,6 +53,33 @@ sequenceDiagram
 | `GET /v1/bot/health` | `bot.health.checked` | implemented (as `/health`) |
 | `POST /v1/bot/audit/events` | `bot.audit.appended` | cli-only |
 | `GET /v1/bot/audit/verify` | `bot.audit.verified` | cli-only |
+| `POST /v1/bot/mainframe/token` | `bot.mainframe.token.issued` | planned |
+| `GET /v1/bot/mainframe/jwks` | `bot.mainframe.jwks.read` | planned |
+| `GET /v1/bot/mainframe/revocations` | `bot.mainframe.revocations.read` | planned |
+| `POST /v1/bot/mainframe/tokens/{jti}/revoke` | `bot.mainframe.token.revoked` | planned |
+| `POST /v1/bot/mainframe/machines` | `bot.mainframe.machine.created` | planned |
+| `GET /v1/bot/mainframe/machines` | `bot.mainframe.machine.listed` | planned |
+| `DELETE /v1/bot/mainframe/machines/{id}` | `bot.mainframe.machine.revoked` | planned |
+| `POST /v1/bot/mainframe/machines/{id}/keys` | `bot.mainframe.key.created` | planned |
+| `GET /v1/bot/mainframe/machines/{id}/keys` | `bot.mainframe.key.listed` | planned |
+| `DELETE /v1/bot/mainframe/machines/{id}/keys/{key_id}` | `bot.mainframe.key.revoked` | planned |
+| `POST /v1/bot/mainframe/people` | `bot.mainframe.person.created` | planned |
+| `GET /v1/bot/mainframe/people` | `bot.mainframe.person.listed` | planned |
+| `DELETE /v1/bot/mainframe/people/{id}` | `bot.mainframe.person.disabled` | planned |
+| `POST /v1/bot/mainframe/orgs` | `bot.mainframe.org.created` | planned |
+| `GET /v1/bot/mainframe/orgs` | `bot.mainframe.org.listed` | planned |
+| `POST /v1/bot/mainframe/enrolments` | `bot.mainframe.enrolment.created` | planned |
+| `POST /v1/bot/mainframe/enrolments/redeem` | `bot.mainframe.enrolment.redeemed` | planned |
+| `POST /v1/bot/mainframe/passkeys` | `bot.mainframe.passkey.registered` | planned |
+| `POST /v1/bot/mainframe/signin/options` | `bot.mainframe.signin.started` | planned |
+| `POST /v1/bot/mainframe/signin` | `bot.mainframe.signin.completed` | planned |
+| `POST /v1/bot/mainframe/stepup/options` | `bot.mainframe.stepup.started` | planned |
+| `POST /v1/bot/mainframe/stepup` | `bot.mainframe.stepup.completed` | planned |
+| `GET /v1/bot/mainframe/sessions` | `bot.mainframe.session.listed` | planned |
+| `DELETE /v1/bot/mainframe/sessions/{id}` | `bot.mainframe.session.revoked` | planned |
+| `GET /v1/bot/vault/secrets/{service}` | `bot.vault.secret.listed` | planned |
+| `PUT /v1/bot/vault/secrets/{service}/{name}` | `bot.vault.secret.written` | planned |
+| `POST /v1/bot/vault/read` | `bot.vault.secret.read` | planned |
 | `GET /v1/build/doctor` | `build.doctor.ran` | cli-only |
 | `GET /v1/build/services` | `build.services.discovered` | cli-only |
 | `POST /v1/build/services/{id}/register` | `build.service.registered` | cli-only |
@@ -64,6 +96,79 @@ sequenceDiagram
 
 Lifted from szejo-bot: `/health`, `audit append`, `audit verify`, the event shape and the hash rule. Lifted from szejo-atlas: its `/v1/*` routes, regrouped under `/v1/atlas`. Atlas verdict words stay `proven-malicious` and `not-proven`.
 
+## Mainframe tokens
+
+Planned in szejo-bot (prompts 2A, 2C). Build and atlas only verify; they never issue.
+
+| Step | What |
+|---|---|
+| Machine | Holds a scoped key `szk_<key_id>_<secret>`, made by a person in Mainframe, shown once, stored as a hash. Accepted only by `POST /v1/bot/mainframe/token` |
+| Token | `POST /v1/bot/mainframe/token` with `Authorization: Bearer <scoped key>` returns `AccessToken` (`token_use: machine`, at most 900 s) |
+| Person | Enrolment code, then passkey registration, then sign-in: a session and an `AccessToken` (`token_use: person`) without `build:approve` |
+| Step-up | A fresh passkey assertion inside the session returns a token that may carry `build:approve`: at most 300 s, `step_up_at` set, used once by build |
+| Verify | Signature by `kid` against `GET /v1/bot/mainframe/jwks`, `typ`, `iss`, `aud`, `nbf`/`exp`, `jti` not in `GET /v1/bot/mainframe/revocations`, the route's `x-token-use`, then scopes |
+
+Access token: compact JWS, Ed25519.
+
+```json
+{"alg": "EdDSA", "typ": "at+jwt", "kid": "2026-12-a"}
+```
+
+```json
+{
+  "iss": "https://mainframe.example.com",
+  "sub": "machine:<uuid>",
+  "aud": ["build"],
+  "org": "<uuid>",
+  "scopes": ["build:sandbox"],
+  "jti": "<uuid>",
+  "iat": 1700000000,
+  "nbf": 1700000000,
+  "exp": 1700000900,
+  "token_use": "machine",
+  "key_id": "<8 chars>"
+}
+```
+
+Person tokens carry `sub: person:<uuid>` and `sid` instead of `key_id`; step-up tokens add `step_up_at`. The schemas are `AccessTokenHeader` and `AccessTokenClaims`; `additionalProperties` is false, so no email or name rides in a token.
+
+JWKS: public Ed25519 keys only, current plus still-valid previous after rotation.
+
+```json
+{"keys": [{"kty": "OKP", "crv": "Ed25519", "x": "<43 chars base64url>", "kid": "2026-12-a", "alg": "EdDSA", "use": "sig"}]}
+```
+
+### Scopes
+
+`group:action`, optionally narrowed: `bot:audit:write`, `bot:vault:read:atlas`. Pattern in `Scope`.
+
+| Scope | Who | For |
+|---|---|---|
+| `bot:mainframe:admin` | person (key and identity routes), any (token revoke) | machines, keys, people, orgs, enrolments, revocation |
+| `bot:mainframe:read` | any | list machines, keys, people, orgs |
+| `bot:mainframe:session` | person | own sessions, step-up |
+| `bot:vault:read:{service}` | any | read one service's secrets |
+| `bot:vault:write:{service}` | any | write one service's secrets |
+| `bot:vault:list:{service}` | any | list one service's names |
+| `build:approve` | person, after step-up only | approve a deploy (build prompt 6). Never on a scoped key: `ScopedKeyCreate` refuses it, `AccessTokenClaims` rejects it without `token_use: person` and `step_up_at` |
+
+### Fields that may hold a secret value
+
+Listed in `tests/test_api_contract.py` and marked `x-secret-value`. Every one travels with `Cache-Control: no-store` and never reaches a log or an audit line.
+
+| Schema | Field | Why |
+|---|---|---|
+| `ScopedKeyCreated` | `key` | One-time key creation response |
+| `VaultSecretWrite` | `value` | Secret write request body |
+| `VaultSecretValue` | `value` | Vault read response: the one place a value is handed to a caller |
+| `AccessToken` | `access_token` | The bearer token itself. Audit lines carry `jti` only |
+| `EnrolmentCreated` | `enrolment_code` | One-time enrolment code, shown once |
+| `EnrolmentRedeem` | `enrolment_code` | The person handing it back |
+
+## Vault
+
+Planned in szejo-bot (prompt 2B). `PUT /v1/bot/vault/secrets/{service}/{name}` appends a version and returns its `vault://service/name#vN`. `POST /v1/bot/vault/read` with `{"ref": "vault://service/name#vN"}` returns `{ref, version, value}`; no `#vN` means latest and the returned `ref` is always pinned. `GET /v1/bot/vault/secrets/{service}` lists names and versions, never values. A reference that does not match `VaultRef` is 422.
+
 ## Files
 
 | File | What |
@@ -78,6 +183,7 @@ Lifted from szejo-bot: `/health`, `audit append`, `audit verify`, the event shap
 - szejo-bot accepts `build` and `atlas` as audit sources (szejo-bot PR 2).
 - Atlas today uses tenant bearer tokens and unprefixed `/v1/*`. Moving to scoped keys and `/v1/atlas/*` is a follow-up in szejo-atlas.
 - Only `/health` is a real HTTP route today. Everything marked cli-only has no server yet.
+- Draft 2 (8 Dec 2026): routes take the Mainframe access token only. The scoped key is exchanged at the token endpoint and is no longer accepted by other routes.
 
 ## Changing it
 

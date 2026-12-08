@@ -31,9 +31,14 @@
       "$ref": "#/$defs/source"
     },
     "action": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/action"
+        }
+      ],
       "type": "string",
-      "pattern": "^[a-z]+(\\.[a-z_]+){2}$",
-      "description": "Equals the x-audit-event of the route that wrote it"
+      "pattern": "^[a-z]+(\\.[a-z_]+){2,3}$",
+      "description": "One of the contract's event names: a route's x-audit-event or x-denial-event"
     },
     "data": {
       "type": "object"
@@ -62,6 +67,60 @@
         "atlas"
       ],
       "description": "szejo-bot accepts all six"
+    },
+    "action": {
+      "enum": [
+        "atlas.analysis.read",
+        "atlas.analysis.submitted",
+        "atlas.auth.denied",
+        "atlas.claims.verified",
+        "atlas.triage.exported",
+        "atlas.usage.read",
+        "bot.audit.appended",
+        "bot.audit.verified",
+        "bot.auth.denied",
+        "bot.health.checked",
+        "bot.mainframe.enrolment.created",
+        "bot.mainframe.enrolment.denied",
+        "bot.mainframe.enrolment.redeemed",
+        "bot.mainframe.jwks.read",
+        "bot.mainframe.key.created",
+        "bot.mainframe.key.listed",
+        "bot.mainframe.key.revoked",
+        "bot.mainframe.machine.created",
+        "bot.mainframe.machine.listed",
+        "bot.mainframe.machine.revoked",
+        "bot.mainframe.org.created",
+        "bot.mainframe.org.listed",
+        "bot.mainframe.passkey.registered",
+        "bot.mainframe.person.created",
+        "bot.mainframe.person.disabled",
+        "bot.mainframe.person.listed",
+        "bot.mainframe.revocations.read",
+        "bot.mainframe.session.listed",
+        "bot.mainframe.session.revoked",
+        "bot.mainframe.signin.completed",
+        "bot.mainframe.signin.denied",
+        "bot.mainframe.signin.started",
+        "bot.mainframe.stepup.completed",
+        "bot.mainframe.stepup.denied",
+        "bot.mainframe.stepup.started",
+        "bot.mainframe.token.denied",
+        "bot.mainframe.token.issued",
+        "bot.mainframe.token.revoked",
+        "bot.vault.secret.listed",
+        "bot.vault.secret.read",
+        "bot.vault.secret.written",
+        "build.auth.denied",
+        "build.doctor.ran",
+        "build.sandbox.created",
+        "build.sandbox.executed",
+        "build.sandbox.listed",
+        "build.sandbox.removed",
+        "build.secrets.checked",
+        "build.service.registered",
+        "build.services.discovered"
+      ]
     }
   }
 }
