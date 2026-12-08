@@ -15,7 +15,32 @@ SPEC = json.loads((API / "openapi.json").read_text())
 AUDIT_SCHEMA = json.loads((API / "schemas" / "audit-event.v1.schema.json").read_text())
 GROUPS = ("bot", "build", "atlas")
 STATUSES = {"implemented", "cli-only", "planned", "later"}
-SECRET_FIELDS = {"password", "secret", "token", "credential", "private_key"}
+SECRET_FIELDS = {
+    "password",
+    "secret",
+    "token",
+    "credential",
+    "private_key",
+    "access_token",
+    "refresh_token",
+    "id_token",
+    "key",
+    "value",
+    "enrolment_code",
+    "api_key",
+    "d",
+}
+ALLOWED_SECRET_VALUES = {
+    ("AccessToken", "access_token"),
+    ("ScopedKeyCreated", "key"),
+    ("EnrolmentCreated", "enrolment_code"),
+    ("EnrolmentRedeem", "enrolment_code"),
+    ("VaultSecretWrite", "value"),
+    ("VaultSecretValue", "value"),
+}
+NOT_SECRET_VALUES = {("AtlasVerifyRequest", "value")}
+EVENT = re.compile(r"[a-z]+(\.[a-z_]+){2,3}")
+TOKEN_USES = {"any", "machine", "person"}
 IDENTITY_HEADERS = {"x-user", "x-user-id", "x-identity", "x-tenant", "x-forwarded-user", "x-email"}
 
 
@@ -48,7 +73,7 @@ def test_every_operation_names_one_unique_audit_event():
     events = [operation["x-audit-event"] for _, _, operation in operations()]
     assert len(events) == len(set(events))
     for event in events:
-        assert re.fullmatch(r"[a-z]+(\.[a-z_]+){2}", event), event
+        assert EVENT.fullmatch(event), event
     operation_ids = [operation["operationId"] for _, _, operation in operations()]
     assert len(operation_ids) == len(set(operation_ids))
 
@@ -67,20 +92,56 @@ def test_status_and_sink_are_known():
             assert operation["x-status"] == "later", path
 
 
+def route_scopes(operation):
+    for entry in operation["security"]:
+        yield from next(iter(entry.values()))
+
+
 def test_every_route_is_authenticated_unless_public_and_scopes_are_declared():
     schemes = SPEC["components"]["securitySchemes"]
     assert set(schemes) == {"mainframe", "scopedKey"}
+    scope = re.compile(SPEC["components"]["schemas"]["Scope"]["pattern"])
     for path, _, operation in operations():
+        group = path.split("/")[2]
         if operation.get("x-public"):
             assert operation["security"] == []
             assert operation["x-audit-sink"] == "log"
             continue
-        assert {next(iter(entry)) for entry in operation["security"]} == set(schemes), path
-        for entry in operation["security"]:
-            for scopes in entry.values():
-                assert scopes, path
-                assert all(scope.startswith(path.split("/")[2] + ":") for scope in scopes), path
+        assert EVENT.fullmatch(operation["x-denial-event"]), path
+        assert operation["x-denial-event"].startswith(f"{group}."), path
+        if operation.get("x-pre-auth"):
+            assert operation["security"] == [], path
+            assert "429" in operation["responses"], path
+            continue
+        if operation.get("x-credential-exchange"):
+            assert operation["security"] == [{"scopedKey": []}], path
+            assert {"401", "403", "429"} <= set(operation["responses"]), path
+            continue
+        assert [next(iter(entry)) for entry in operation["security"]] == ["mainframe"], path
+        assert operation["x-token-use"] in TOKEN_USES, path
+        scopes = list(route_scopes(operation))
+        assert scopes, path
+        for name in scopes:
+            assert name.startswith(group + ":"), path
+            assert scope.fullmatch(re.sub(r"\{[a-z_]+\}", "example", name)), (path, name)
         assert "401" in operation["responses"] and "403" in operation["responses"], path
+
+
+def test_scoped_keys_are_only_accepted_by_the_token_endpoint():
+    exchanges = [
+        path for path, _, operation in operations() if {"scopedKey": []} in operation["security"]
+    ]
+    assert exchanges == ["/v1/bot/mainframe/token"]
+    for path, _, operation in operations():
+        for entry in operation["security"]:
+            if "scopedKey" in entry:
+                assert operation.get("x-credential-exchange"), path
+
+
+def test_no_route_requires_build_approve_from_a_machine():
+    for path, _, operation in operations():
+        if "build:approve" in route_scopes(operation):
+            assert operation["x-token-use"] == "person", path
 
 
 def test_every_response_carries_the_audit_event_header():
@@ -95,8 +156,80 @@ def test_identity_is_never_a_parameter():
             assert parameter["name"].lower() not in IDENTITY_HEADERS, path
 
 
-def test_no_secret_valued_fields_anywhere():
-    assert not {name.lower() for name in property_names(SPEC)} & SECRET_FIELDS
+def secret_valued_properties():
+    def walk(owner, node):
+        if isinstance(node, dict):
+            for name, value in (node.get("properties") or {}).items():
+                if isinstance(value, dict):
+                    yield owner, name, value
+            for value in node.values():
+                yield from walk(owner, value)
+        elif isinstance(node, list):
+            for item in node:
+                yield from walk(owner, item)
+
+    for owner, schema in SPEC["components"]["schemas"].items():
+        yield from walk(owner, schema)
+
+
+def test_no_secret_valued_fields_except_the_listed_ones():
+    found = set()
+    for owner, name, schema in secret_valued_properties():
+        if (owner, name) in NOT_SECRET_VALUES:
+            assert not schema.get("x-secret-value"), (owner, name)
+            continue
+        if name.lower() in SECRET_FIELDS or schema.get("x-secret-value"):
+            assert (owner, name) in ALLOWED_SECRET_VALUES, (owner, name)
+            assert schema.get("x-secret-value") is True, (owner, name)
+            found.add((owner, name))
+    assert found == ALLOWED_SECRET_VALUES
+    for path, item in SPEC["paths"].items():
+        for operation in item.values():
+            assert not {name.lower() for name in property_names(operation)} & SECRET_FIELDS, path
+
+
+def schemas_reachable(node, seen=None):
+    seen = set() if seen is None else seen
+    if isinstance(node, dict):
+        target = node.get("$ref", "")
+        if target.startswith("#/components/schemas/"):
+            name = target.rsplit("/", 1)[1]
+            if name not in seen:
+                seen.add(name)
+                schemas_reachable(SPEC["components"]["schemas"][name], seen)
+        for value in node.values():
+            schemas_reachable(value, seen)
+    elif isinstance(node, list):
+        for item in node:
+            schemas_reachable(item, seen)
+    return seen
+
+
+def test_secret_values_travel_only_where_listed_and_never_cached():
+    secret_owners = {owner for owner, _ in ALLOWED_SECRET_VALUES}
+    requests, responses = set(), set()
+    for path, _, operation in operations():
+        if "requestBody" in operation:
+            requests |= schemas_reachable(operation["requestBody"]) & secret_owners
+        for response in operation["responses"].values():
+            carried = schemas_reachable(response.get("content", {})) & secret_owners
+            responses |= carried
+            if carried:
+                assert "Cache-Control" in response["headers"], path
+    assert requests == {"EnrolmentRedeem", "VaultSecretWrite"}
+    assert responses == {"AccessToken", "ScopedKeyCreated", "EnrolmentCreated", "VaultSecretValue"}
+    for owner in (
+        "Error",
+        "VaultNameList",
+        "VaultWritten",
+        "ScopedKey",
+        "ScopedKeyList",
+        "Jwks",
+        "Revocations",
+    ):
+        assert not schemas_reachable({"$ref": f"#/components/schemas/{owner}"}) & secret_owners, (
+            owner
+        )
 
 
 def test_schemas_are_valid_json_schema():
@@ -165,3 +298,128 @@ def test_every_audit_event_name_fits_the_action_pattern():
     pattern = re.compile(AUDIT_SCHEMA["properties"]["action"]["pattern"])
     for _, _, operation in operations():
         assert pattern.fullmatch(operation["x-audit-event"])
+
+
+def component_validator(name):
+    schema = {**SPEC["components"]["schemas"][name], "components": SPEC["components"]}
+    return Draft202012Validator(schema)
+
+
+ORG = "6a1f2c3d-0000-4000-8000-000000000001"
+JTI = "6a1f2c3d-0000-4000-8000-000000000002"
+
+
+def claims(**overrides):
+    base = {
+        "iss": "https://mainframe.example.com",
+        "sub": "machine:6a1f2c3d-0000-4000-8000-000000000003",
+        "aud": ["build"],
+        "org": ORG,
+        "scopes": ["build:sandbox"],
+        "jti": JTI,
+        "iat": 1700000000,
+        "nbf": 1700000000,
+        "exp": 1700000900,
+        "token_use": "machine",
+        "key_id": "abcd1234",
+    }
+    base.update(overrides)
+    return {key: value for key, value in base.items() if value is not None}
+
+
+def person(**overrides):
+    fields = {
+        "sub": "person:6a1f2c3d-0000-4000-8000-000000000004",
+        "token_use": "person",
+        "key_id": None,
+        "sid": "s1",
+    }
+    return claims(**{**fields, **overrides})
+
+
+def test_access_token_claims_accept_machine_and_person_tokens():
+    validator = component_validator("AccessTokenClaims")
+    validator.validate(claims())
+    validator.validate(person(scopes=["bot:mainframe:session"]))
+    validator.validate(person(scopes=["build:approve"], step_up_at=1700000000, exp=1700000300))
+    header = component_validator("AccessTokenHeader")
+    header.validate({"alg": "EdDSA", "typ": "at+jwt", "kid": "k1"})
+    assert not header.is_valid({"alg": "HS256", "typ": "at+jwt", "kid": "k1"})
+    assert not header.is_valid({"alg": "EdDSA", "typ": "JWT", "kid": "k1"})
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        claims(scopes=["build:approve"]),
+        claims(scopes=["build:approve"], step_up_at=1700000000),
+        person(scopes=["build:approve"]),
+        claims(sid="s1"),
+        claims(key_id=None),
+        claims(sub="person:6a1f2c3d-0000-4000-8000-000000000004"),
+        person(key_id="abcd1234"),
+        person(sid=None),
+        claims(jti=None),
+        claims(exp=None),
+        claims(token_use="service"),
+        claims(aud=["elsewhere"]),
+        claims(scopes=["deploy everything"]),
+        claims(email="someone@example.com"),
+    ],
+)
+def test_access_token_claims_reject_bad_tokens(bad):
+    assert not component_validator("AccessTokenClaims").is_valid(bad)
+
+
+def test_build_approve_can_never_be_put_on_a_scoped_key():
+    validator = component_validator("ScopedKeyCreate")
+    validator.validate({"scopes": ["build:sandbox", "bot:vault:read:atlas"]})
+    assert not validator.is_valid({"scopes": ["build:approve"]})
+    assert not validator.is_valid({"scopes": ["build:sandbox", "build:approve"]})
+
+
+def test_jwks_holds_public_ed25519_keys_only():
+    validator = component_validator("Jwks")
+    key = {"kty": "OKP", "crv": "Ed25519", "x": "A" * 43, "kid": "k1", "alg": "EdDSA", "use": "sig"}
+    validator.validate({"keys": [key]})
+    assert not validator.is_valid({"keys": [{**key, "d": "A" * 43}]})
+    assert not validator.is_valid({"keys": [{**key, "kty": "RSA"}]})
+    assert not validator.is_valid({"keys": []})
+
+
+def test_vault_read_takes_a_ref_and_names_never_carry_values():
+    read = component_validator("VaultRead")
+    read.validate({"ref": "vault://atlas/virustotal#v2"})
+    assert not read.is_valid({"ref": "vault://Atlas/key"})
+    assert not read.is_valid({"ref": "vault://atlas/virustotal", "value": "x"})
+    names = component_validator("VaultNameList")
+    entry = {"name": "virustotal", "latest_version": 2, "updated_at": "2026-12-08T00:00:00Z"}
+    names.validate({"service": "atlas", "names": [entry]})
+    assert not names.is_valid({"service": "atlas", "names": [{**entry, "value": "x"}]})
+
+
+def contract_event_names():
+    names = set()
+    for _, _, operation in operations():
+        names.add(operation["x-audit-event"])
+        if "x-denial-event" in operation:
+            names.add(operation["x-denial-event"])
+    return names
+
+
+def test_audit_schema_allows_exactly_the_contract_event_names():
+    assert set(AUDIT_SCHEMA["$defs"]["action"]["enum"]) == contract_event_names()
+    validator = Draft202012Validator(AUDIT_SCHEMA)
+    good = make_event(1, None, "bot.mainframe.token.issued")
+    validator.validate(good)
+    assert not validator.is_valid({**good, "action": "bot.mainframe.token.minted"})
+
+
+def test_readme_route_table_matches_the_contract():
+    readme = (API / "README.md").read_text()
+    rows = set(re.findall(r"^\| `([A-Z]+) (/v1/\S+)` \| `([a-z_.]+)` \| ([a-z-]+)", readme, re.M))
+    expected = {
+        (method.upper(), path, operation["x-audit-event"], operation["x-status"])
+        for path, method, operation in operations()
+    }
+    assert rows == expected
