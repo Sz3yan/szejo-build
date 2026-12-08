@@ -55,7 +55,7 @@ Proof standards: exercise the real CLI entry points, not imported helpers alone.
 
 ## Smoke and gate
 
-`make verify-smoke` runs the version, help, doctor, deploy-stub and discovery-error drives and is part of `make gate`. Gate proof is the `make gate` transcript ending `gate: passed`; the Docker-only proofs above stay "inconclusive (cloud)" without a daemon.
+`make verify-smoke` runs the version, help, doctor, deploy-without-an-id and discovery-error drives and is part of `make gate`. Gate proof is the `make gate` transcript ending `gate: passed`; the Docker-only proofs above stay "inconclusive (cloud)" without a daemon.
 
 ## Stateful changes
 
