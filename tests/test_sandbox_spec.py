@@ -99,7 +99,7 @@ def test_audit_decision_follows_rbac_not_upstream_status() -> None:
             "response_flags": "-",
         },
     )
-    assert allow_404_type == "sandbox.egress.allow"
+    assert allow_404_type == "build.sandbox.egress.allowed"
     assert allow_404["decision"] == "allow"
     assert allow_404["response_code"] == 404
     deny_type, deny = access_log_to_audit_data(
@@ -113,7 +113,7 @@ def test_audit_decision_follows_rbac_not_upstream_status() -> None:
             "response_flags": "-",
         },
     )
-    assert deny_type == "sandbox.egress.deny"
+    assert deny_type == "build.sandbox.egress.denied"
     assert deny["decision"] == "deny"
     assert deny["response_code"] == 403
 

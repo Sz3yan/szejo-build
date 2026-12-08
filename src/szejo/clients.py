@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
+from szejo import audit
 from szejo.discovery import SzejoPaths, find_szejo_paths
 from szejo.egress import EgressError, EgressRule, parse_egress_allowlist
 from szejo.schemautil import (
@@ -350,6 +351,11 @@ def discover_clients(paths: SzejoPaths | None = None) -> int:
             print(f"wrote {client_path(szejo, missing.id)} (missing)")
         else:
             print(f"unchanged {client_path(szejo, missing.id)}")
+    _audit(
+        szejo,
+        audit.SERVICES_DISCOVERED,
+        {"services": sorted(known), "updated": written},
+    )
     print(f"discover complete ({written} updated)")
     return 0
 
@@ -364,11 +370,20 @@ def register_client(client_id: str, paths: SzejoPaths | None = None) -> int:
         raise ClientsError(f"service id not found in .szejo/service.json: {client_id}")
     existing = load_existing_clients(szejo).get(client_id)
     client = client_from_service(service, status="present", existing=existing)
-    if write_client(szejo, client):
+    changed = write_client(szejo, client)
+    _audit(szejo, audit.SERVICE_REGISTERED, {"service_id": client.id, "changed": changed})
+    if changed:
         print(f"wrote {client_path(szejo, client.id)}")
     else:
         print(f"unchanged {client_path(szejo, client.id)}")
     return 0
+
+
+def _audit(szejo: SzejoPaths, action: str, data: dict[str, Any]) -> None:
+    try:
+        audit.append(audit.resolve_path(szejo.root), action, data)
+    except audit.AuditError as exc:
+        raise ClientsError(str(exc)) from exc
 
 
 def cmd_discover() -> int:

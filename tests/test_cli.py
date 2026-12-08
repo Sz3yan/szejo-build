@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -41,6 +42,7 @@ def test_help_lists_stub_groups() -> None:
             "secrets",
             "deploy",
             "daemon",
+            "audit",
         ):
             assert name in result.stdout
 
@@ -76,10 +78,18 @@ def test_stub_fails_when_szejo_missing(tmp_path: Path) -> None:
     assert "no .szejo/" in result.stderr
 
 
-def test_doctor_passes_on_committed_examples() -> None:
-    result = _run(["doctor"])
+def test_doctor_passes_on_committed_examples(tmp_path: Path) -> None:
+    shutil.copytree(REPO_ROOT / ".szejo", tmp_path / ".szejo", ignore=_local_only)
+    result = _run(["doctor"], cwd=tmp_path)
     assert result.returncode == 0, result.stderr
     assert "doctor passed" in result.stdout
+    verified = _run(["audit", "verify"], cwd=tmp_path)
+    assert verified.returncode == 0, verified.stderr
+    assert "1 events, chain intact" in verified.stdout
+
+
+def _local_only(directory: str, names: list[str]) -> list[str]:
+    return [name for name in names if name.startswith("audit")]
 
 
 def test_network_env_secrets_sandbox_require_subcommand() -> None:

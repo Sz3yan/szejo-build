@@ -5,6 +5,7 @@ import sys
 from collections.abc import Callable, Sequence
 
 from szejo import __version__
+from szejo.audit import cmd_tail, cmd_verify
 from szejo.clients import cmd_discover, cmd_register
 from szejo.compose import ComposeError, down_stack, status_stack, up_stack
 from szejo.daemon import run_daemon
@@ -194,6 +195,14 @@ def _cmd_secrets_check(_: argparse.Namespace) -> int:
         return 1
 
 
+def _cmd_audit_verify(args: argparse.Namespace) -> int:
+    return cmd_verify(args.path)
+
+
+def _cmd_audit_tail(args: argparse.Namespace) -> int:
+    return cmd_tail(args.lines, args.path)
+
+
 def _cmd_daemon(_: argparse.Namespace) -> int:
     return run_daemon()
 
@@ -363,6 +372,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="write non-secret .szejo/env.json into szejo-build.env",
     )
     p_env_sync.set_defaults(func=_cmd_env_sync)
+
+    p_audit = sub.add_parser("audit", help="hash-chained audit.json (szejo.api/v1 rule)")
+    p_audit.set_defaults(func=_need_subcommand(p_audit))
+    audit_sub = p_audit.add_subparsers(dest="audit_command")
+    p_audit_verify = audit_sub.add_parser(
+        "verify",
+        help="walk the chain and report the first break (exit 1 if broken or unchained)",
+    )
+    p_audit_verify.add_argument(
+        "--path",
+        default=None,
+        help="audit file (default: audit_log from .szejo/sandbox.json, else .szejo/audit.json)",
+    )
+    p_audit_verify.set_defaults(func=_cmd_audit_verify)
+    p_audit_tail = audit_sub.add_parser("tail", help="print the last events, one JSON per line")
+    p_audit_tail.add_argument("-n", "--lines", type=int, default=10, help="how many events")
+    p_audit_tail.add_argument("--path", default=None, help="audit file (default as for verify)")
+    p_audit_tail.set_defaults(func=_cmd_audit_tail)
 
     p_secrets = sub.add_parser("secrets", help="sops+age secrets bootstrap")
     p_secrets.set_defaults(func=_need_subcommand(p_secrets))

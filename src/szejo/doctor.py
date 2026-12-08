@@ -3,6 +3,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from szejo import audit
 from szejo.discovery import SzejoPaths, find_szejo_paths
 from szejo.schemautil import ContractError, format_validation_error, validate_json_file
 
@@ -28,10 +29,25 @@ def _candidate_files(szejo_dir: Path) -> list[Path]:
 
 def run_doctor(paths: SzejoPaths | None = None) -> int:
     szejo = paths or find_szejo_paths()
+    code, checked = _check(szejo)
+    try:
+        audit.append(
+            audit.resolve_path(szejo.root),
+            audit.DOCTOR_RAN,
+            {"passed": code == 0, "files": checked},
+        )
+    except audit.AuditError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    return code
+
+
+def _check(szejo: SzejoPaths) -> tuple[int, list[str]]:
     candidates = _candidate_files(szejo.szejo_dir)
+    checked = [path.name for path in candidates]
     if not candidates:
         print("doctor: no schema-mapped .szejo files present", file=sys.stderr)
-        return 1
+        return 1, checked
     failures: list[str] = []
     ok_files: list[Path] = []
     try:
@@ -45,12 +61,12 @@ def run_doctor(paths: SzejoPaths | None = None) -> int:
                 ok_files.append(path)
     except ContractError as exc:
         print(str(exc), file=sys.stderr)
-        return 1
+        return 1, checked
     if failures:
         for line in failures:
             print(line, file=sys.stderr)
-        return 1
+        return 1, checked
     for path in ok_files:
         print(f"ok: {path}")
     print("doctor passed")
-    return 0
+    return 0, checked
