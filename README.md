@@ -111,6 +111,12 @@ spec; the caller cannot change them. SIGTERM stops accepting calls and drains
 the ones in flight. The contract is read from `api/` in the checkout
 (`SZEJO_API_DIR` overrides).
 
+For tests, `szejo scopes mint-test --key tests/fixtures/mainframe-test-key.json
+--scope build:sandbox` signs a machine token with the published test key
+(`--print-jwks` prints its public key for a fake Mainframe). It refuses any key
+not marked `test_only`. Real tokens come from Mainframe only. Atlas's call
+sequence: `api/README.md`, Atlas handshake.
+
 ## Audit
 
 ```bash

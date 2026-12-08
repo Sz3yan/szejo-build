@@ -201,6 +201,42 @@ Listed in `tests/test_api_contract.py` and marked `x-secret-value`. Every one tr
 
 Planned in szejo-bot (prompt 2B). `PUT /v1/bot/vault/secrets/{service}/{name}` appends a version and returns its `vault://service/name#vN`. `POST /v1/bot/vault/read` with `{"ref": "vault://service/name#vN"}` returns `{ref, version, value}`; no `#vN` means latest and the returned `ref` is always pinned. `GET /v1/bot/vault/secrets/{service}` lists names and versions, never values. A reference that does not match `VaultRef` is 422.
 
+## Atlas handshake
+
+How atlas runs code in a build sandbox. Atlas never holds a build credential of its own: a person creates a scoped key for atlas's machine in Mainframe, and atlas trades it for short-lived access tokens.
+
+```mermaid
+sequenceDiagram
+  participant A as atlas (machine)
+  participant M as Mainframe (szejo-bot)
+  participant B as szejod (build)
+  A->>M: POST /v1/bot/mainframe/token, Bearer szk_<key_id>_<secret>, {"scopes":["build:sandbox"],"audience":["build"]}
+  M-->>A: AccessToken (token_use machine, <= 900 s)
+  A->>B: POST /v1/build/sandboxes, Bearer <access token>, {"network":"none","egress_allowlist":[],"secret_refs":[]}
+  B-->>A: 201 Sandbox {id, status, network: none}
+  A->>B: POST /v1/build/sandboxes/{id}/exec {"argv":[...]}
+  B-->>A: 200 SandboxExecResult
+  A->>B: DELETE /v1/build/sandboxes/{id}
+  B-->>A: 204
+```
+
+| Step | Rule |
+|---|---|
+| Key | Scoped to `build:sandbox` (plus atlas's own scopes). Sent only to the token endpoint; build answers a scoped key with 401 |
+| Token | Request only the scopes the call needs and `audience: ["build"]`. Refresh before `exp`; never log it. A revoked `jti` is 401 at build within the revocation cache window |
+| Create | The body may only restate the server's profile: `network: none`, no egress allowlist, no `secret_refs`, `image` / `user` / `workdir` / `idle_minutes` as the server has them. Anything else is 422; unknown fields are 422. Resource limits are the server's |
+| Exec | `argv` only, no shell string, no TTY, no stdin. Output is capped at 1 MiB per stream; a run past the server's timeout returns exit 124 |
+| Delete | Always, also after a failed exec. 404 if it is already gone |
+| Audit | Each call appends one event (`build.sandbox.created`, `executed`, `removed`, or `build.auth.denied` / `build.request.rejected`) with atlas's machine as `data.actor`; its id is in `X-Szejo-Audit-Event` |
+
+Runnable against the test Verifier and a fake runner (no Docker, no szejo-bot):
+
+```bash
+python tests/test_atlas_handshake.py
+```
+
+It starts a fake Mainframe on loopback that exchanges a dummy scoped key for a token signed with the published test key (`tests/fixtures/mainframe-test-key.json`), and szejod with a fake sandbox runner, then runs the four steps. `szejo scopes mint-test --key tests/fixtures/mainframe-test-key.json --scope build:sandbox` mints the same kind of token directly; it refuses any key that is not marked `test_only`, has a `test-` kid and an issuer on example.com. Real keys and tokens only ever come from Mainframe.
+
 ## Files
 
 | File | What |
@@ -215,9 +251,23 @@ Planned in szejo-bot (prompt 2B). `PUT /v1/bot/vault/secrets/{service}/{name}` a
 - Settled by sy, 7 Dec 2026: `vault://service/name#vN` for now. AWS-style ARNs may come later.
 - szejo-bot accepts `build` and `atlas` as audit sources (szejo-bot PR 2).
 - Atlas today uses tenant bearer tokens and unprefixed `/v1/*`. Moving to scoped keys and `/v1/atlas/*` is a follow-up in szejo-atlas.
-- Only `/health` is a real HTTP route today. Everything marked cli-only has no server yet.
+- bot serves `/health`; build serves its `implemented` routes through szejod (`szejo daemon`). Routes marked cli-only or planned have no server yet.
 - Draft 2 (8 Dec 2026): routes take the Mainframe access token only. The scoped key is exchanged at the token endpoint and is no longer accepted by other routes.
 
 ## Changing it
 
 Contract first, in this repo, in its own PR. Then bot and atlas follow.
+
+## Atlas checklist
+
+What szejo-atlas changes to speak `szejo.api/v1`. Done in szejo-atlas, not here; build does not edit it.
+
+- [ ] Drop tenant bearer tokens. Each atlas deployment is a Mainframe machine with a scoped key made by a person; the key lives in atlas's own secret store and is sent only to `POST /v1/bot/mainframe/token`.
+- [ ] Trade the key for an access token per batch of calls (`audience` and `scopes` narrowed to the call), cache it until shortly before `exp`, never log or persist it.
+- [ ] Verify incoming tokens on atlas's own routes the same way build does: JWKS and revocations from szejo-bot, `aud` contains `atlas`, `iss` matches, `x-token-use`, then `atlas:analyse` / `atlas:read`. No request header is identity.
+- [ ] Move every route from unprefixed `/v1/*` to `/v1/atlas/*` as listed above (`analyses`, `analyses/{id}`, `verify`, `files/{sha256}/triage`, `usage`), keeping the verdict words `proven-malicious` and `not-proven`. Keep the old paths only as a short, announced redirect window.
+- [ ] Replace service keys in config (for example a VirusTotal API key) with `vault://atlas/<name>#vN` references, read at use time through `POST /v1/bot/vault/read` with a token carrying `bot:vault:read:atlas`, held in memory only.
+- [ ] Run untrusted samples through build: the handshake above (`build:sandbox`, `network: none`, no secrets, delete after). No Docker socket, no egress and no secret in atlas's sandbox calls.
+- [ ] Append one audit event per route with the `x-audit-event` name in `openapi.json` (`atlas.analysis.submitted`, ...) and `source: atlas`, through szejo-bot's audit route once served, following the chain rule above.
+- [ ] No CORS wildcard and no `X-Tenant`-style identity header (remove any that exist); the tenant is the token's `org`, and a token whose `org` does not own an analysis gets 404.
+- [ ] Add a contract test in atlas that loads this `openapi.json` and checks its routes, events and scopes match.
