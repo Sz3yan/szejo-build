@@ -24,6 +24,7 @@ from szejo.sandbox import (
     cmd_pool_fill,
     cmd_reap,
 )
+from szejo.scopes import cmd_mint_test
 from szejo.secrets import (
     SecretsError,
     check_secrets,
@@ -202,6 +203,16 @@ def _cmd_audit_verify(args: argparse.Namespace) -> int:
 
 def _cmd_audit_tail(args: argparse.Namespace) -> int:
     return cmd_tail(args.lines, args.path)
+
+
+def _cmd_scopes_mint_test(args: argparse.Namespace) -> int:
+    return cmd_mint_test(
+        args.key,
+        args.scope,
+        audience=args.audience,
+        ttl=args.ttl,
+        print_jwks=args.print_jwks,
+    )
 
 
 def _cmd_daemon(args: argparse.Namespace) -> int:
@@ -393,6 +404,33 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit_tail.add_argument("-n", "--lines", type=int, default=10, help="how many events")
     p_audit_tail.add_argument("--path", default=None, help="audit file (default as for verify)")
     p_audit_tail.set_defaults(func=_cmd_audit_tail)
+
+    p_scopes = sub.add_parser("scopes", help="Mainframe scopes (test helpers only)")
+    p_scopes.set_defaults(func=_need_subcommand(p_scopes))
+    scopes_sub = p_scopes.add_subparsers(dest="scopes_command")
+    p_mint = scopes_sub.add_parser(
+        "mint-test",
+        help="mint a machine access token from a TEST key, for tests only",
+        description=(
+            "Sign a machine access token with a published test key "
+            "(test_only: true, kid test-*, issuer on example.com). Refuses any other key. "
+            "Real tokens come from Mainframe: POST /v1/bot/mainframe/token with a scoped key."
+        ),
+    )
+    p_mint.add_argument(
+        "--key", required=True, help="test key file, e.g. tests/fixtures/mainframe-test-key.json"
+    )
+    p_mint.add_argument("--scope", action="append", default=[], help="scope to grant (repeat)")
+    p_mint.add_argument(
+        "--audience", action="append", default=None, help="aud (repeat; default build)"
+    )
+    p_mint.add_argument("--ttl", type=int, default=600, help="lifetime in seconds, at most 900")
+    p_mint.add_argument(
+        "--print-jwks",
+        action="store_true",
+        help="print the test key's public JWKS instead of a token (for a fake Mainframe)",
+    )
+    p_mint.set_defaults(func=_cmd_scopes_mint_test)
 
     p_secrets = sub.add_parser("secrets", help="sops+age secrets bootstrap")
     p_secrets.set_defaults(func=_need_subcommand(p_secrets))
