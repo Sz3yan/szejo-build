@@ -27,9 +27,16 @@ fi
 git fetch --quiet origin main
 git merge --ff-only origin/main >>"$report" 2>&1 || { echo "nightly: checkout is not a fast-forward of main" | tee -a "$report"; exit 2; }
 
-step "full pytest including docker and egress tests" python3 -m pytest -q -p no:cacheprovider
-step "sandbox hardening argv" python3 -m pytest -q -p no:cacheprovider tests/test_sandbox_policy.py
-step "audit conformance vectors" python3 -m pytest -q -p no:cacheprovider tests/test_audit_conformance.py
+venv=".venv-nightly"
+if [ ! -x "$venv/bin/python" ]; then
+  python3 -m venv "$venv" >>"$report" 2>&1
+fi
+step "locked dev environment" bash -c '"$0/bin/python" -m pip install --quiet --require-hashes -r requirements.lock && "$0/bin/python" -m pip install --quiet --no-deps -e .' "$venv"
+export PATH="$root/$venv/bin:$PATH"
+
+step "full pytest including docker and egress tests" python -m pytest -q -p no:cacheprovider
+step "sandbox hardening argv" python -m pytest -q -p no:cacheprovider tests/test_sandbox_policy.py
+step "audit conformance vectors" python -m pytest -q -p no:cacheprovider tests/test_audit_conformance.py
 step "gate" make gate
 step "compose config renders" docker compose -f szejo-build.docker-compose.yaml config -q
 
