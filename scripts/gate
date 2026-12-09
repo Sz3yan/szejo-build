@@ -96,8 +96,8 @@ verify_pr() {
   local number=$1 sha work code=0
   sha=$(gh api "repos/${repo}/pulls/${number}" --jq .head.sha) || return 1
   work=$(mktemp -d)
-  trap 'rm -rf "$work"' RETURN
   (verify_in_clone "$number" "$sha" "$work") || code=$?
+  rm -rf "$work"
   if [ "$code" -ne 0 ]; then
     echo "verify: FAIL for ${sha:0:7} (exit ${code})" >&2
     return "$code"
@@ -120,8 +120,8 @@ verify_in_clone() {
   if git cat-file -e "${base}:scripts/gate-protected" 2>/dev/null; then
     git show "${base}:scripts/gate-protected" > "$work/gate-protected" || return 1
     python3 "$work/gate-protected" "$base" HEAD || changed=$?
-    if [ "$changed" -ne 0 ] && [ "${SZEJO_GATE_CHANGE_OK:-}" != "1" ]; then
-      echo "verify: this PR changes the gate or its config, or deletes a test. It needs sy: sy runs it with SZEJO_GATE_CHANGE_OK=1. Agents never set that." >&2
+    if [ "$changed" -ne 0 ]; then
+      echo "verify: this PR changes the gate or its config, or deletes a test. Leave it as a draft: only sy merges it, on GitHub." >&2
       return 3
     fi
   else
