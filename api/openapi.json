@@ -6558,6 +6558,36 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "The call failed and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -6707,6 +6737,36 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "The call failed and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -6804,6 +6864,36 @@
           },
           "409": {
             "description": "Not approved, plan changed since approval, or the signature is missing or does not verify. Appends build.deploy.blocked",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Compose failed, or the call failed before it finished. Appends build.deploy.blocked or build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
             "headers": {
               "X-Szejo-Audit-Event": {
                 "$ref": "#/components/headers/AuditEventId"
@@ -6925,6 +7015,36 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "The call failed and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -6969,6 +7089,41 @@
         ],
         "description": "A pointer, never a value. Grammar settled for now: vault://service/name#vN."
       },
+      "ErrorCode": {
+        "type": "string",
+        "description": "Value of error.code on an error response.",
+        "enum": [
+          "apply_failed",
+          "bad_signature",
+          "bot_not_configured",
+          "bot_unreachable",
+          "confirm_destructive_required",
+          "expired_token",
+          "image_changed",
+          "insufficient_scope",
+          "internal",
+          "invalid_body",
+          "invalid_token",
+          "method_not_allowed",
+          "missing_token",
+          "no_previous_release",
+          "not_applied",
+          "not_approved",
+          "not_audited",
+          "not_found",
+          "not_proposed",
+          "plan_changed",
+          "plan_hash_mismatch",
+          "previous_unsigned",
+          "profile_mismatch",
+          "revoked_token",
+          "rollback_failed",
+          "runtime_failed",
+          "step_up_required",
+          "unsigned",
+          "wrong_token_use"
+        ]
+      },
       "Error": {
         "type": "object",
         "required": [
@@ -6983,7 +7138,7 @@
             ],
             "properties": {
               "code": {
-                "type": "string"
+                "$ref": "#/components/schemas/ErrorCode"
               },
               "message": {
                 "type": "string",
