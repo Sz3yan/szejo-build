@@ -22,13 +22,21 @@ SKIP = {
 def test_agent_instructions_stay_minimal() -> None:
     agents: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(ROOT):
-        dirnames[:] = [name for name in dirnames if name not in SKIP and "egg-info" not in name]
         here = Path(dirpath)
-        assert ".claude" not in dirnames
-        assert ".claude" not in filenames
-        assert ".cursorrules" not in filenames
-        assert ".cursorrules" not in dirnames
-        assert "CLAUDE.md" not in filenames
+        rel = here.relative_to(ROOT)
+        raw_dirs = list(dirnames)
+        raw_files = list(filenames)
+        assert ".cursorrules" not in raw_files
+        assert ".cursorrules" not in raw_dirs
+        assert "CLAUDE.md" not in raw_files
+        if rel == Path(".claude"):
+            assert raw_dirs == []
+            assert raw_files == ["settings.json"]
+        else:
+            assert ".claude" not in raw_files
+            if rel != Path("."):
+                assert ".claude" not in raw_dirs
+        dirnames[:] = [name for name in dirnames if name not in SKIP and "egg-info" not in name]
         if here.name == ".cursor":
             assert "skills" not in dirnames
             assert "skills" not in filenames

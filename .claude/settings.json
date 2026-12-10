@@ -1,0 +1,27 @@
+{
+  "extraKnownMarketplaces": {
+    "pstack-claude": {
+      "source": {
+        "source": "github",
+        "repo": "ScriptedAlchemy/pstack-claude",
+        "ref": "a45b77f98788888d27b92403aecf88ab4a27cd6b"
+      }
+    }
+  },
+  "enabledPlugins": {
+    "pstack@pstack-claude": true
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/scripts/edit-check"
+          }
+        ]
+      }
+    ]
+  }
+}

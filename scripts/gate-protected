@@ -14,6 +14,7 @@ PROTECTED_FILES = {
     "scripts/hygiene",
     "Makefile",
     ".gitleaksignore",
+    ".claude/settings.json",
 }
 PROTECTED_PREFIXES = (".githooks/",)
 PROTECTED_TOML_SECTIONS = (("tool", "ruff"), ("tool", "mypy"), ("tool", "pytest"))
