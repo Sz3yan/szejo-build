@@ -108,8 +108,8 @@ Reads the service from `.szejo/service.json` (desired) and its client file in
 
 A delete, a removed volume or any change to or from `public` exposure marks the
 plan destructive. Egress rules added and removed, secrets as `vault://`
-references and the services touched are listed. Nothing changes in production:
-without `--plan`, `szejo deploy` refuses (approval comes in prompt 6).
+references and the services touched are listed. `--plan` only writes the plan.
+Applying it is a separate command; see `szejo deploy --help`.
 
 ## Daemon
 
@@ -176,27 +176,6 @@ Schemas live under `.szejo/schemas/`. `discover` / `register` write
 `network render` writes Envoy ingress and egress JSON under `network/render/`
 (ingress on `127.0.0.1`; public clients skipped until approved; no live reload).
 `env sync` writes non-secret keys from `.szejo/env.json` into `szejo-build.env`.
-
-## Verify
-
-```bash
-make check
-```
-
-Also exercise the CLI:
-
-```bash
-bin/szejo --help
-bin/szejo --version
-bin/szejo doctor
-bin/szejo secrets check
-szejo up
-szejo status
-szejo down
-szejo sandbox create
-szejo sandbox ls
-szejo sandbox down
-```
 
 ## Layout
 

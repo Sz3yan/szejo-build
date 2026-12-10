@@ -523,14 +523,12 @@ def test_audit_schema_allows_exactly_the_contract_event_names():
     assert not validator.is_valid({**good, "action": "bot.mainframe.token.minted"})
 
 
-def test_readme_route_table_matches_the_contract():
-    readme = (API / "README.md").read_text()
-    rows = set(re.findall(r"^\| `([A-Z]+) (/v1/\S+)` \| `([a-z_.]+)` \| ([a-z-]+)", readme, re.M))
-    expected = {
-        (method.upper(), path, operation["x-audit-event"], operation["x-status"])
-        for path, method, operation in operations()
-    }
-    assert rows == expected
+def test_readme_does_not_restate_the_route_table():
+    path = API / "README.md"
+    if not path.is_file():
+        return
+    rows = re.findall(r"^\| `(?:GET|POST|PUT|PATCH|DELETE) /v1/", path.read_text(), re.M)
+    assert not rows, "Routes live in api/openapi.json. Delete the route table from api/README.md."
 
 
 def test_route_less_events_are_named_once_and_never_shadow_a_route():

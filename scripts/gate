@@ -127,7 +127,7 @@ verify_in_clone() {
   else
     echo "verify: ${default_branch} has no gate-protected yet; this PR introduces the verifier" >&2
   fi
-  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check Makefile .githooks; do
+  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene Makefile .githooks; do
     if git cat-file -e "${base}:${path}" 2>/dev/null; then
       git checkout --quiet "$base" -- "$path" || return 1
     fi
