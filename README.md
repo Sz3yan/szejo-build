@@ -7,8 +7,7 @@ Infra and guardrails for any coding agent, on hardware you own, where only a hum
 Python CLI with sops+age secrets, `szejo up` / `down` / `status` for a local
 compose stack, hardened `szejo sandbox` containers (`network: none` or
 `network: egress-proxy` with an Envoy allowlist), and a network contract
-(`doctor`, `discover` / `register`, `network render`, `env sync`). Out-of-scope
-deploy stays stubbed. Build verifies Mainframe access tokens and resolves
+(`doctor`, `discover` / `register`, `network render`, `env sync`). Build verifies Mainframe access tokens and resolves
 `vault://` references through szejo-bot (`src/szejo/auth.py`,
 `src/szejo/vault_ref.py`); until szejo-bot serves those routes, only the test
 doubles are exercised. `szejo daemon` (szejod) serves the build routes of
@@ -119,8 +118,8 @@ curl -s http://127.0.0.1:8470/v1/build/health
 curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8470/v1/build/sandboxes
 ```
 
-szejod serves `GET /v1/build/health` (public) and the `/v1/build` doctor,
-services and sandbox routes listed as implemented in `api/README.md`. Every call
+szejod serves `GET /v1/build/health` (public) and the `/v1/build` routes whose
+`x-status` is `implemented` in `api/openapi.json`. Every call
 is checked against a Mainframe access token and the route's scope, and appends
 exactly one audit event, whose `event_id` comes back as `X-Szejo-Audit-Event`.
 401 and 403 append `build.auth.denied`; a request refused before anything ran
@@ -140,7 +139,7 @@ For tests, `szejo scopes mint-test --key tests/fixtures/mainframe-test-key.json
 --scope build:sandbox` signs a machine token with the published test key
 (`--print-jwks` prints its public key for a fake Mainframe). It refuses any key
 not marked `test_only`. Real tokens come from Mainframe only. Atlas's call
-sequence: `api/README.md`, Atlas handshake.
+sequence is the `szejo-api` skill.
 
 ## Audit
 
@@ -151,8 +150,8 @@ szejo audit tail -n 20
 
 `.szejo/audit.json` (gitignored; path from `audit_log` in the sandbox spec) is
 the same hash-chained file szejo-bot writes: one JSON document, one event per
-sandbox, doctor, discover and register command, named as in `api/`. Rule:
-`api/README.md`, Audit chain. A plain JSON-lines file from before the chain is
+sandbox, doctor, discover and register command, named as in `api/`. The hash
+rule is in `api/README.md`. A plain JSON-lines file from before the chain is
 reported as unchained and left untouched; move it aside to start a chain.
 `network: egress-proxy` uses a per-sandbox internal network and Envoy forward
 proxy; `egress_allowlist` is a list of rule objects (domain / methods / paths /
