@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import ast
+import ipaddress
+import os
+import re
+import subprocess
+import sys
+import tokenize
+from collections.abc import Iterator
+from pathlib import Path
+from urllib.parse import urlsplit
+
+PY_ROOTS = ("src/", "tests/", "scripts/", "api/conformance/")
+SKIP_DIRS = {
+    ".git",
+    ".venv",
+    "venv",
+    ".venv-nightly",
+    "__pycache__",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".eggs",
+    "dist",
+    "build",
+    "reports",
+    "node_modules",
+}
+SKIP_SUFFIXES = {".pyc", ".pyo", ".so", ".png", ".gz", ".tgz", ".zip"}
+COMMENT_FIX = (
+    "remove the comment. A shebang or a tool pragma "
+    "(# noqa, # type: ignore, and the same kind of directive) is the only # comment allowed"
+)
+DOCSTRING_FIX = "remove the docstring. CLI help belongs in argparse help= or description="
+HOST_FIX = "use example.com or a name under example.ts.net"
+PLATFORM_FIX = (
+    "remove the macOS host-agent, property list, credential store, or secure-hardware marker. "
+    "Nightly scheduling belongs to the szejo-bot job runner (POST /v1/bot/jobs)"
+)
+WORDING_FIX = 'say "the host". Do not name a person\'s machine or home directory'
+PYTHON_FIX = (
+    "Python lives under src/. Move this module under src/. "
+    "api/conformance/ is the only allowlisted generator "
+    "(tests/ and scripts/ are the existing suite and gate entry points)"
+)
+PRAGMAS = (
+    re.compile(r"#\s*noqa(?::\s*[A-Z][A-Z0-9]*(?:\s*,\s*[A-Z][A-Z0-9]*)*)?\s*\Z"),
+    re.compile(r"#\s*type:\s*ignore(?:\[[A-Za-z0-9_,\s-]+\])?\s*\Z"),
+    re.compile(r"#\s*pyright:\s*ignore(?:\s*\[[A-Za-z0-9_,\s-]+\])?\s*\Z"),
+    re.compile(r"#\s*fmt:\s*(?:off|on|skip)\s*\Z"),
+    re.compile(r"#\s*pragma:\s*no cover\s*\Z"),
+    re.compile(r"#\s*pylint:\s*(?:disable|enable)=[A-Za-z0-9_,-]+\s*\Z"),
+    re.compile(r"#\s*nosec(?:\s+B\d+(?:\s*,\s*B\d+)*)?\s*\Z"),
+    re.compile(r"#\s*coding[:=]\s*[A-Za-z0-9._-]+\s*\Z"),
+    re.compile(r"#\s*-\*-\s*coding:\s*[A-Za-z0-9._-]+\s*-\*-\s*\Z"),
+    re.compile(r"#\s*shellcheck\s+disable=SC\d+(?:,SC\d+)*\s*\Z"),
+)
+ALLOWED_HOST_SUFFIXES = (
+    "example.com",
+    "example.org",
+    "example.net",
+    "example.internal",
+    "example.ts.net",
+    "localhost",
+    "json-schema.org",
+    "googleapis.com",
+    "github.com",
+    "githubusercontent.com",
+    "python.org",
+    "pypi.org",
+    "pythonhosted.org",
+    "docker.com",
+    "apache.org",
+)
+BARE_HOST = re.compile(
+    r"(?<![A-Za-z0-9@./])((?:[a-z0-9-]+\.)+"
+    r"(?:ts\.net|local|localdomain|lan|home\.arpa|corp|intranet|internal))\b"
+)
+URL = re.compile(r"https?://[^\s\"'<>]+")
+IPV4 = re.compile(r"\b(\d{1,3}(?:\.\d{1,3}){3})\b")
+IPV6 = re.compile(r"(?<![A-Za-z0-9:])((?:[A-Fa-f0-9]{0,4}:){2,7}[A-Fa-f0-9]{0,4})(?![A-Za-z0-9:])")
+
+
+def private_nets() -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+    specs = (
+        "10" + ".0.0.0/8",
+        "172" + ".16.0.0/12",
+        "192" + ".168.0.0/16",
+        "169" + ".254.0.0/16",
+        "100" + ".64.0.0/10",
+        "fc" + "00::/7",
+        "fe" + "80::/10",
+    )
+    return tuple(ipaddress.ip_network(spec) for spec in specs)
+
+
+def platform_markers() -> list[str]:
+    return [
+        "launch" + "ctl",
+        "launch" + "d",
+        "Key" + "chain",
+        "Secure " + "Enclave",
+        "StartCalendar" + "Interval",
+        ".pl" + "ist",
+    ]
+
+
+def machine_phrases() -> list[str]:
+    mac = "Mac"
+    return [
+        "the " + mac,
+        mac + "-only",
+        "my " + mac,
+        "this " + mac,
+        "on a " + mac,
+        "my " + "laptop",
+        "this " + "laptop",
+        "/Users" + "/",
+        "Launch" + "Agents",
+        "Library/Key" + "chains",
+    ]
+
+
+def property_list_suffix() -> str:
+    return ".pl" + "ist"
+
+
+def allowed_comment(text: str, line: int) -> bool:
+    if line == 1 and text.startswith("#!"):
+        return True
+    return any(pattern.fullmatch(text) for pattern in PRAGMAS)
+
+
+def allowed_host(host: str) -> bool:
+    name = host.lower().rstrip(".")
+    if name == "test" or name.endswith(".test"):
+        return True
+    return any(name == suffix or name.endswith("." + suffix) for suffix in ALLOWED_HOST_SUFFIXES)
+
+
+def personal_ip(text: str) -> bool:
+    try:
+        address = ipaddress.ip_address(text)
+    except ValueError:
+        return False
+    if address.is_loopback or address.is_unspecified:
+        return False
+    if address.version == 4 and address in ipaddress.ip_network("192.0.2.0/24"):
+        return False
+    if address.version == 4 and address in ipaddress.ip_network("198.51.100.0/24"):
+        return False
+    if address.version == 4 and address in ipaddress.ip_network("203.0.113.0/24"):
+        return False
+    if address in {ipaddress.ip_address("1.1.1.1"), ipaddress.ip_address("1.0.0.1")}:
+        return False
+    return any(address in network for network in private_nets())
+
+
+def read_text(path: Path) -> str | None:
+    data = path.read_bytes()
+    if b"\0" in data[:8192]:
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def relative(root: Path, path: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def skip(path: Path) -> bool:
+    return path.suffix in SKIP_SUFFIXES or ".sops." in path.name
+
+
+def kept_dir(name: str) -> bool:
+    return name not in SKIP_DIRS and "egg-info" not in name
+
+
+def git_files(root: Path) -> list[Path] | None:
+    top = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+    )
+    if top.returncode != 0 or Path(top.stdout.strip()).resolve() != root.resolve():
+        return None
+    listed = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        capture_output=True,
+        check=True,
+    )
+    return [root / raw.decode() for raw in listed.stdout.split(b"\0") if raw]
+
+
+def python_paths(root: Path) -> Iterator[Path]:
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [name for name in dirnames if kept_dir(name)]
+        for name in filenames:
+            path = Path(dirpath) / name
+            if path.suffix == ".py" and not skip(path):
+                yield path
+
+
+def text_files(root: Path) -> Iterator[Path]:
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [name for name in dirnames if kept_dir(name)]
+        for name in filenames:
+            path = Path(dirpath) / name
+            if not skip(path):
+                yield path
+
+
+def kind_of(path: Path, text: str) -> str:
+    first = text.splitlines()[0] if text else ""
+    if path.suffix == ".py" or (first.startswith("#!") and "python" in first):
+        return "python"
+    if first.startswith("#!") and re.search(r"\b(?:bash|sh|dash)\b", first):
+        return "shell"
+    return "text"
+
+
+def comment_findings(path: str, text: str) -> list[str]:
+    found: list[str] = []
+    try:
+        tokens = tokenize.generate_tokens(iter(text.splitlines(keepends=True)).__next__)
+        for token in tokens:
+            if token.type != tokenize.COMMENT:
+                continue
+            if allowed_comment(token.string, token.start[0]):
+                continue
+            found.append(f"{path}:{token.start[0]}: {COMMENT_FIX}")
+    except tokenize.TokenError as exc:
+        found.append(f"{path}:1: {exc}. Fix the file so comments can be checked")
+    return found
+
+
+def shell_comment_findings(path: str, text: str) -> list[str]:
+    found: list[str] = []
+    for number, line in enumerate(text.splitlines(), 1):
+        stripped = line.strip()
+        if not stripped.startswith("#"):
+            continue
+        if allowed_comment(stripped, number):
+            continue
+        found.append(f"{path}:{number}: {COMMENT_FIX}")
+    return found
+
+
+def docstring_findings(path: str, text: str) -> list[str]:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError as exc:
+        return [f"{path}:{exc.lineno or 1}: {exc.msg}. Fix the syntax so the module can be checked"]
+    found: list[str] = []
+
+    def visit(node: ast.AST) -> None:
+        body = getattr(node, "body", None)
+        if (
+            isinstance(node, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and body
+            and isinstance(body[0], ast.Expr)
+            and isinstance(body[0].value, ast.Constant)
+            and isinstance(body[0].value.value, str)
+        ):
+            found.append(f"{path}:{body[0].lineno}: {DOCSTRING_FIX}")
+        for child in ast.iter_child_nodes(node):
+            visit(child)
+
+    visit(tree)
+    return found
+
+
+def python_location(path: str) -> str | None:
+    if any(path == root.rstrip("/") or path.startswith(root) for root in PY_ROOTS):
+        return None
+    return f"{path}: {PYTHON_FIX}"
+
+
+def line_number(text: str, index: int) -> int:
+    return text.count("\n", 0, index) + 1
+
+
+def host_findings(path: str, text: str) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    for match in URL.finditer(text):
+        try:
+            host = urlsplit(match.group(0).rstrip(").,;")).hostname
+        except ValueError:
+            continue
+        if not host:
+            continue
+        where = line_number(text, match.start())
+        if personal_ip(host):
+            key = f"ip:{host}"
+            if key not in seen:
+                seen.add(key)
+                found.append(f"{path}:{where}: personal address {host!r}. {HOST_FIX}")
+            continue
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            if "." not in host or not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+                continue
+        else:
+            continue
+        if allowed_host(host):
+            continue
+        key = f"url:{host}"
+        if key in seen:
+            continue
+        seen.add(key)
+        found.append(f"{path}:{where}: personal hostname {host!r}. {HOST_FIX}")
+    for match in BARE_HOST.finditer(text):
+        host = match.group(1)
+        if allowed_host(host):
+            continue
+        key = f"bare:{host}"
+        if key in seen:
+            continue
+        seen.add(key)
+        where = line_number(text, match.start())
+        found.append(f"{path}:{where}: personal hostname or tailnet name {host!r}. {HOST_FIX}")
+    return found
+
+
+def address_findings(path: str, text: str) -> list[str]:
+    found: list[str] = []
+    seen: set[str] = set()
+    for pattern in (IPV4, IPV6):
+        for match in pattern.finditer(text):
+            raw = match.group(1)
+            if not personal_ip(raw) or raw in seen:
+                continue
+            seen.add(raw)
+            where = line_number(text, match.start())
+            found.append(f"{path}:{where}: personal address {raw!r}. {HOST_FIX}")
+    return found
+
+
+def marker_findings(path: str, text: str, needles: list[str], fix: str) -> list[str]:
+    found: list[str] = []
+    for needle in needles:
+        edge = r"\b" if needle[-1].isalnum() else ""
+        pattern = re.compile(re.escape(needle) + edge, re.IGNORECASE)
+        for match in pattern.finditer(text):
+            found.append(f"{path}:{line_number(text, match.start())}: {match.group(0)!r}. {fix}")
+    return found
+
+
+def scanned_files(root: Path) -> tuple[list[Path], list[Path]]:
+    listed = git_files(root)
+    if listed is None:
+        return sorted(python_paths(root)), sorted(text_files(root))
+    present = [path for path in listed if path.is_file() and not skip(path)]
+    python = [path for path in present if path.suffix == ".py"]
+    return python, present
+
+
+def scan(root: Path) -> list[str]:
+    found: list[str] = []
+    markers = platform_markers()
+    phrases = machine_phrases()
+    suffix = property_list_suffix()
+    python, texts = scanned_files(root)
+    for path in python:
+        rel = relative(root, path)
+        location = python_location(rel)
+        if location:
+            found.append(location)
+    for path in texts:
+        text = read_text(path)
+        if text is None:
+            continue
+        rel = relative(root, path)
+        if path.name.endswith(suffix):
+            found.append(f"{rel}: {suffix!r}. {PLATFORM_FIX}")
+        mode = kind_of(path, text)
+        if mode == "python":
+            found.extend(comment_findings(rel, text))
+            found.extend(docstring_findings(rel, text))
+        elif mode == "shell":
+            found.extend(shell_comment_findings(rel, text))
+        found.extend(marker_findings(rel, text, markers, PLATFORM_FIX))
+        found.extend(marker_findings(rel, text, phrases, WORDING_FIX))
+        found.extend(host_findings(rel, text))
+        found.extend(address_findings(rel, text))
+    return found
+
+
+def main() -> int:
+    root = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path.cwd()
+    found = scan(root)
+    for item in found:
+        print(item)
+    return 1 if found else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

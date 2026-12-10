@@ -1,10 +1,9 @@
 # Agent rules for szejo-build
 
-- Verify every change with `make gate` (it includes `make verify-smoke`).
-- Also run the changed surface via the real CLI: `szejo ...` (help, version, or the stub/command you touched).
-- No code comments. Docstrings only when a public CLI help string needs them (argparse `help=` / description).
-- This repository is public. Never add real secrets, keys, tokens, hostnames, or IPs. Use `example.com` and other obvious placeholders.
-- Do not push to `main`. Open a PR. Do not force-push. Merge only through `make ship` or `make merge`, after the local gate passes.
+- Drive the `szejo` command you changed. The gate does not know which surface you touched.
 - Prefer the simplest thing that works. Commands must be idempotent.
-- Keep `.szejo/environment.json` and `make environment` / `make check-environment` working.
-- The shared API contract `szejo.api/v1` lives in `api/`. Change it first, in its own PR; `make check` must pass its tests.
+- Do not push to `main`. Do not force-push. Merge only through `make ship` or `make merge` after the local gate. A change to the gate, its config, or a deleted test stays a draft until the maintainer merges it on GitHub. There is no override.
+- Do not bypass the pre-push hook, do not add a real gitleaks hit to `.gitleaksignore`, and do not post the `local-gate` status by hand.
+- Contract changes go in `api/` first, in their own PR. Do not invent an endpoint, field, or audit event name. Request headers are never identity.
+- Without a Docker daemon, call the egress tests and any `docker`-marked test inconclusive. Do not skip or delete them.
+- On the host, run the Docker checks, `szejo up` / `down` / `status` against a compose stack, and `szejo secrets edit` with a real age key. Nightly scheduling is a szejo-bot job (`POST /v1/bot/jobs`), not a host agent.

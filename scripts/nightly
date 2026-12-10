@@ -20,7 +20,7 @@ step() {
 }
 
 if ! docker info >/dev/null 2>&1; then
-  echo "nightly: no Docker daemon; this script is for the Mac" | tee -a "$report"
+  echo "nightly: no Docker daemon; this script is for the host" | tee -a "$report"
   exit 2
 fi
 

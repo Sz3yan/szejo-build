@@ -19,6 +19,7 @@ check:
 	scripts/mypy-ratchet
 	ruff format --check src tests
 	pytest
+	scripts/hygiene
 	$(MAKE) check-environment
 
 gate-checks:
@@ -27,6 +28,7 @@ gate-checks:
 	scripts/mypy-ratchet
 	ruff format --check src tests
 	@if docker info >/dev/null 2>&1; then pytest; else echo "docker unavailable: tests/test_sandbox_egress.py not run (inconclusive)"; pytest --ignore=tests/test_sandbox_egress.py; fi
+	scripts/hygiene
 	$(MAKE) check-environment
 	scripts/verify-smoke
 
