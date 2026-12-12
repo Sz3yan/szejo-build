@@ -8,23 +8,30 @@ szejo-build is a self-hosted take on the Cloudflare Workers flow (repo, build on
 
 ## The story
 
-### 1. Set up once on your box *(planned: `szejo init`)*
-
-`szejo init` asks three things:
-
-- **Name suffix:** the domain your apps live under, for example `build.example.internal`.
-- **Listen address:** your box's LAN or Tailscale address. It lists them for you and never offers all interfaces.
-- **GitHub token:** read-only, stored encrypted with sops and age.
-
-It then prints the one DNS record to add, a wildcard `*.build.example.internal` pointing at the box, in your router, Pi-hole or Tailscale split DNS. It checks the setup:
+### 1. Set up once on your box *(works today: `szejo init`)*
 
 ```
-name resolves                 ✓
-listening on LAN/tailnet only ✓
-not reachable from internet   ✓
+$ szejo init
+name suffix [build.example.internal]:
+addresses on this host you can listen on:
+  192.0.2.10
+listen address [192.0.2.10]:
+wrote .szejo/build.json
+
+add this DNS record in your router, Pi-hole or Tailscale split DNS:
+  *.build.example.internal  A  192.0.2.10
+
+checks
+  listen address is LAN or tailnet only  ✓
+  listen address is on this host         ✓
+  *.build.example.internal resolves      ✓
+
+production  http://<app>.build.example.internal
+previews    http://<branch>.<app>.build.example.internal
+keep no router port forwards to this host
 ```
 
-No router port forwards. Build polls GitHub, so nothing ever needs to reach in.
+`szejo init` refuses a public address or every interface (`0.0.0.0`), so apps can only be served on your LAN or tailnet. Run it again any time to recheck. `--suffix`, `--listen` and `--port` skip the questions. Build polls GitHub, so nothing ever needs to reach in.
 
 ### 2. Add an app *(planned: `szejo add`)*
 
@@ -35,7 +42,7 @@ previews    http://<branch>.demo.build.example.internal
 watching    every branch, checked every 30s
 ```
 
-The repo needs a compose file with one web service that answers `GET /health`.
+The repo needs a compose file with one web service that answers `GET /health`. Public repos need no token. For a private repo, `szejo add` asks for a read-only GitHub token and stores it encrypted with sops and age.
 
 ### 3. Push a branch *(planned: build and preview)*
 

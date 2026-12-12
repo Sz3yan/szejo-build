@@ -52,7 +52,7 @@ def test_help_lists_only_story_commands() -> None:
     for args in (["--help"], ["help"]):
         result = _run(args)
         assert result.returncode == 0
-        assert _listed(result.stdout) == {"help", "status", "rollback"}
+        assert _listed(result.stdout) == {"help", "init", "status", "rollback"}
         assert "README.md" in result.stdout
 
 
