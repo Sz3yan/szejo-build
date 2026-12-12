@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from szejo import apps, builder, hostconfig, router
+from szejo import apps, builder, hostconfig, production, router
 from szejo.discovery import SzejoPaths
 from szejo.hostconfig import HostConfig, HostConfigError
 from szejo.router import Route
@@ -68,7 +68,9 @@ def runtime_file(paths: SzejoPaths, candidate: Candidate) -> Path:
     return paths.szejo_dir / "state" / candidate.app / "previews" / f"{candidate.project}.json"
 
 
-def runtime_config(saved: dict[str, Any], candidate: Candidate) -> dict[str, Any]:
+def runtime_config(
+    saved: dict[str, Any], app: str, branch: str, commit: str, alias: str
+) -> dict[str, Any]:
     config: dict[str, Any] = copy.deepcopy(saved["config"])
     source = Path(saved["source"])
     config.pop("name", None)
@@ -88,16 +90,16 @@ def runtime_config(saved: dict[str, Any], candidate: Candidate) -> dict[str, Any
                 )
     spec = services[web[0]]
     spec.pop("build")
-    spec["image"] = builder.image_ref(candidate.app, candidate.commit)
+    spec["image"] = builder.image_ref(app, commit)
     spec["pull_policy"] = "never"
     labels = spec.get("labels") or {}
     if isinstance(labels, dict):
-        labels.update({"szejo.app": candidate.app, "szejo.branch": candidate.branch})
+        labels.update({"szejo.app": app, "szejo.branch": branch})
         spec["labels"] = labels
     networks = spec.get("networks") or {"default": None}
     if isinstance(networks, list):
         networks = {name: None for name in networks}
-    networks[router.NETWORK] = {"aliases": [candidate.project]}
+    networks[router.NETWORK] = {"aliases": [alias]}
     spec["networks"] = networks
     config.setdefault("networks", {})[router.NETWORK] = {"external": True, "name": router.NETWORK}
     return config
@@ -109,8 +111,6 @@ def candidates(paths: SzejoPaths) -> list[Candidate]:
         branches = apps.load_state(paths, app.name).get("branches", {})
         for branch, entry in branches.items():
             build = entry.get("build") or {}
-            if branch == app.production_branch:
-                continue
             if build.get("status") != "built" or build.get("commit") != entry.get("commit"):
                 continue
             if not builder.compose_path(paths, app.name, entry["commit"]).is_file():
@@ -229,7 +229,10 @@ def sync(paths: SzejoPaths, config: HostConfig, runtime: Runtime | None = None) 
                 )
             )
             file = runtime_file(paths, candidate)
-            atomic_write_text(file, dumps_json(runtime_config(saved, candidate)))
+            config_doc = runtime_config(
+                saved, candidate.app, candidate.branch, candidate.commit, candidate.project
+            )
+            atomic_write_text(file, dumps_json(config_doc))
             runtime.up(project, file)
         except (PreviewError, OSError, json.JSONDecodeError, KeyError) as exc:
             registry[project] = _entry(candidate, "failed", str(exc))
@@ -237,18 +240,8 @@ def sync(paths: SzejoPaths, config: HostConfig, runtime: Runtime | None = None) 
             continue
         registry[project] = _entry(candidate, "starting")
         started.append(candidate)
-    routes = [
-        Route(
-            host=config.app_host(entry["app"], entry["label"]),
-            cluster=project,
-            target=project,
-            port=int(entry["port"]),
-        )
-        for project, entry in sorted(registry.items())
-        if entry.get("status") != "failed"
-    ]
     save_registry(paths, registry)
-    runtime.route(paths, config, routes)
+    runtime.route(paths, config, all_routes(paths, config))
     for candidate in started:
         host = config.app_host(candidate.app, candidate.label)
         status = wait_healthy(config, host, runtime)
@@ -281,6 +274,20 @@ def sync(paths: SzejoPaths, config: HostConfig, runtime: Runtime | None = None) 
             {k: entry[k] for k in ("commit", "status", "error") if k in entry},
         )
     return runtime.lines
+
+
+def all_routes(paths: SzejoPaths, config: HostConfig, *extra: Route) -> list[Route]:
+    found = [
+        Route(
+            host=config.app_host(entry["app"], entry["label"]),
+            cluster=project,
+            target=project,
+            port=int(entry["port"]),
+        )
+        for project, entry in sorted(load_registry(paths).items())
+        if entry.get("status") != "failed"
+    ]
+    return found + production.routes(paths, config) + list(extra)
 
 
 def _entry(candidate: Candidate, status: str, error: str | None = None) -> dict[str, Any]:

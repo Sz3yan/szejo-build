@@ -92,17 +92,17 @@ def test_poll_reports_new_updated_and_deleted_branches(remote: Path, paths: Szej
     assert [(c.branch, c.kind) for c in apps.poll_once(paths)] == [("new-login", "deleted")]
 
 
-def test_status_lists_production_first_with_urls(remote: Path, paths: SzejoPaths) -> None:
+def test_status_shows_live_then_branches(remote: Path, paths: SzejoPaths) -> None:
     assert apps.status_lines(paths, CONFIG) == ["no apps yet: run szejo add owner/repo"]
     apps.add_app(paths, "octo/Demo_App", name="demo")
-    assert "not checked yet" in apps.status_lines(paths, CONFIG)[0]
+    assert "not checked yet" in apps.status_lines(paths, CONFIG)[1]
     _commit(remote, "feature/Login_v2", "x\n")
     apps.poll_once(paths)
     lines = apps.status_lines(paths, CONFIG)
-    assert lines[0].startswith("demo  main ")
-    assert lines[0].endswith("→ http://demo.build.example.internal")
-    label = apps.label_for("feature/Login_v2")
-    assert lines[1].endswith(f"→ http://{label}.demo.build.example.internal")
+    assert lines[0].startswith("demo  live ")
+    assert lines[0].endswith("nothing promoted yet: szejo promote demo <branch>")
+    assert lines[1].strip().startswith("main ") and lines[1].endswith("waiting to build")
+    assert lines[2].strip().startswith("feature/Login_v2 ")
 
 
 @pytest.mark.parametrize(

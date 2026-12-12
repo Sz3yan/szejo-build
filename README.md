@@ -61,13 +61,14 @@ You just `git push`. Within a minute:
 
 ```
 $ szejo status
-demo  main       a1b2c3d  secrets ✓ build ✓ 41s  → http://demo.build.example.internal
+demo  live       a1b2c3d  from main  → http://demo.build.example.internal
+      main       a1b2c3d  secrets ✓ build ✓ 41s  healthy ✓  → http://main.demo.build.example.internal
       new-login  f9e8d7c  secrets ✓ build ✓ 38s  healthy ✓  → http://new-login.demo.build.example.internal
 ```
 
 Each commit is fetched fresh, scanned for secrets, then built with `docker build` into `szejo-<app>:<commit>`. The build log is kept in `.szejo/state/<app>/builds/` until `szejo logs --build` exists. Builds run with the network on, on the box's own Docker, so only add repos you trust.
 
-The preview URL is always the branch name, so you never need a notification. Up to 3 previews run at once, newest first. The production branch gets no preview: it goes live when you promote it.
+The preview URL is always the branch name, so you never need a notification. Up to 3 previews run at once, newest first. The production branch gets a preview like any other. Production itself only changes when you promote.
 
 Each preview is its own Compose project running the built image, with the repo's other services (a database, a cache) alongside it and no ports published. One router container (Envoy) listens on the address `szejo init` picked and sends each host name to its preview. New routes load without restarting it. A preview is marked healthy when `GET /health` answers 2xx through the router. Deleting a branch removes its preview within a minute.
 
@@ -75,18 +76,25 @@ Each preview is its own Compose project running the built image, with the repo's
 
 Open the URL over Tailscale or your home Wi-Fi. It's the real app, running on your box. Nobody outside your network can reach it.
 
-### 5. Promote *(planned: `szejo promote`; the gate behind it works today)*
+### 5. Promote *(works today)*
 
 ```
 $ szejo promote demo new-login
+promote demo  new-login → production
+  commit    f9e8d7c
+  image     szejo-demo:f9e8d7c6b5a4  sha256:660629d5bef
+  preview   healthy ✓
+  replaces  a1b2c3d (main, live since 2026-12-12T05:10:00Z)
+type demo to approve: demo
+live at http://demo.build.example.internal
 ```
 
-It shows what changes (commit, image digest, the version it replaces) and asks you to approve on the box. Production gets the exact image you previewed, not a rebuild. It switches over only if `/health` answers. Otherwise it stays on the old version and tells you why.
+It shows what changes and asks you to type the app name at the box's own terminal. Production gets the exact image you previewed, not a rebuild. The new version starts next to the old one and is checked on `/health` first. Production switches only if that answers 2xx, then the old version stops. Every promote is written to the hash-chained audit log with who approved it.
 
-### 6. When something breaks *(auto rollback and the secret scan work today)*
+### 6. When something breaks *(works today)*
 
-- A failed health check after promote rolls back by itself.
-- `szejo rollback demo` rolls back by hand. Today it takes a deploy id (`szejo rollback dp-...`).
+- A failed health check during promote never takes traffic. Production stays on the old version and tells you what `/health` answered.
+- `szejo rollback demo` puts the release before the live one back, after the same approval and health check. The last 5 releases are kept.
 - A leaked secret stops the build before it starts and shows the file and line, with the value hidden.
 
 ### 7. Look back *(planned: `szejo deploys`, `szejo logs`, `szejo metrics`)*

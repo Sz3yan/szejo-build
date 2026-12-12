@@ -84,6 +84,9 @@ def _built(paths: SzejoPaths, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(builder, "docker_build", fake_build)
     apps.poll_once(paths)
     builder.build_pending(paths)
+    state = apps.load_state(paths, "demo")
+    del state["branches"]["main"]
+    apps.state_path(paths, "demo").write_text(json.dumps(state), encoding="utf-8")
 
 
 class Fake:
@@ -117,7 +120,7 @@ def _status(paths: SzejoPaths) -> str:
     return "\n".join(apps.status_lines(paths, CONFIG))
 
 
-def test_each_branch_gets_a_routed_preview_and_production_does_not(
+def test_each_branch_gets_a_routed_preview(
     remote: Path, paths: SzejoPaths, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     apps.add_app(paths, "octo/demo", name="demo")
@@ -236,7 +239,7 @@ def test_bind_mounts_from_the_repo_are_refused(tmp_path: Path) -> None:
         },
     }
     with pytest.raises(PreviewError, match="mounts a folder from the repo"):
-        previews.runtime_config(saved, candidate)
+        previews.runtime_config(saved, "demo", "x", "c" * 40, candidate.project)
 
 
 def test_project_names_do_not_collide() -> None:
@@ -301,7 +304,7 @@ def test_real_preview_answers_through_the_router(
     builder.build_pending(paths)
     try:
         lines = previews.sync(paths, config)
-        assert lines[-1].startswith("demo  new-login  preview healthy"), lines
+        assert any(line.startswith("demo  new-login  preview healthy") for line in lines), lines
         request = urllib.request.Request(
             f"http://127.0.0.1:{config.port}/",
             headers={"Host": "new-login.demo.build.example.internal"},
