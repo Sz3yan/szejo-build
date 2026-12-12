@@ -1,6 +1,6 @@
 # szejo-build
 
-Infra and guardrails for coding agents on hardware you own.
+Self-hosted push-to-preview deploys on hardware you own. README.md is the spec.
 
 Run `make check` before pushing and `make gate` before merge.
 

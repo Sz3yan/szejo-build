@@ -39,12 +39,6 @@ def _fixture_env(extra: dict[str, str] | None = None) -> dict[str, str]:
     return env
 
 
-def test_help_lists_secrets_group() -> None:
-    result = _run(["--help"])
-    assert result.returncode == 0
-    assert "secrets" in result.stdout
-
-
 def test_secrets_help_lists_subcommands() -> None:
     result = _run(["secrets", "--help"])
     assert result.returncode == 0

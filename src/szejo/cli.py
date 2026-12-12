@@ -250,17 +250,24 @@ def _need_subcommand(parser: argparse.ArgumentParser) -> Callable[[argparse.Name
     return _inner
 
 
+STORY_COMMANDS = ("help", "status", "rollback")
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="szejo",
-        description="Infra and guardrails for coding agents on hardware you own.",
+        description="Push to GitHub, preview on your own network, promote when ready.",
+        epilog=(
+            "Other commands still run but are hidden while build moves to the story "
+            "in README.md. Run szejo <command> --help for any of them."
+        ),
     )
     parser.add_argument(
         "--version",
         action="version",
         version=f"szejo {__version__}",
     )
-    sub = parser.add_subparsers(dest="command")
+    sub = parser.add_subparsers(dest="command", metavar="<command>")
 
     p_help = sub.add_parser("help", help="show this help message")
     p_help.set_defaults(func=_cmd_help(parser))
@@ -540,6 +547,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_secrets_check.set_defaults(func=_cmd_secrets_check)
 
+    sub._choices_actions = [a for a in sub._choices_actions if a.dest in STORY_COMMANDS]
     return parser
 
 
