@@ -24,26 +24,42 @@ def _run(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedPro
     )
 
 
-def test_help_lists_stub_groups() -> None:
+HIDDEN_COMMANDS = (
+    "up",
+    "down",
+    "sandbox",
+    "doctor",
+    "discover",
+    "register",
+    "deploy",
+    "approve",
+    "reject",
+    "release",
+    "daemon",
+    "network",
+    "env",
+    "audit",
+    "scopes",
+    "secrets",
+)
+
+
+def _listed(stdout: str) -> set[str]:
+    return {line.split()[0] for line in stdout.splitlines() if line.startswith("    ")}
+
+
+def test_help_lists_only_story_commands() -> None:
     for args in (["--help"], ["help"]):
         result = _run(args)
         assert result.returncode == 0
-        for name in (
-            "up",
-            "down",
-            "status",
-            "sandbox",
-            "doctor",
-            "discover",
-            "register",
-            "network",
-            "env",
-            "secrets",
-            "deploy",
-            "daemon",
-            "audit",
-        ):
-            assert name in result.stdout
+        assert _listed(result.stdout) == {"help", "status", "rollback"}
+        assert "README.md" in result.stdout
+
+
+def test_hidden_commands_still_run() -> None:
+    for name in HIDDEN_COMMANDS:
+        result = _run([name, "--help"])
+        assert result.returncode == 0, name
 
 
 def test_version() -> None:

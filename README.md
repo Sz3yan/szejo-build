@@ -1,53 +1,102 @@
 # szejo-build
 
-Infra and guardrails for any coding agent, on hardware you own, where only a human can push to production.
+Push to GitHub, and a preview is running on your own network in under a minute. Promote it when it looks right. Nothing is open to the internet.
 
-## Install
+szejo-build is a self-hosted take on the Cloudflare Workers flow (repo, build on push, preview per branch, production, observability) for Docker Compose apps on hardware you own, with security choices made up front: no inbound ports, a secret scan before every build, the same image from preview to production, signed releases and a tamper-evident deploy history.
+
+> Status: this README is the spec, written before the code. Each step says whether it works today. Commands marked *planned* do not exist yet.
+
+## The story
+
+### 1. Set up once on your box *(planned: `szejo init`)*
+
+`szejo init` asks three things:
+
+- **Name suffix:** the domain your apps live under, for example `build.example.internal`.
+- **Listen address:** your box's LAN or Tailscale address. It lists them for you and never offers all interfaces.
+- **GitHub token:** read-only, stored encrypted with sops and age.
+
+It then prints the one DNS record to add, a wildcard `*.build.example.internal` pointing at the box, in your router, Pi-hole or Tailscale split DNS. It checks the setup:
+
+```
+name resolves                 ✓
+listening on LAN/tailnet only ✓
+not reachable from internet   ✓
+```
+
+No router port forwards. Build polls GitHub, so nothing ever needs to reach in.
+
+### 2. Add an app *(planned: `szejo add`)*
+
+```
+$ szejo add Sz3yan/demo
+production  http://demo.build.example.internal      (main)
+previews    http://<branch>.demo.build.example.internal
+watching    every branch, checked every 30s
+```
+
+The repo needs a compose file with one web service that answers `GET /health`.
+
+### 3. Push a branch *(planned: build and preview)*
+
+You just `git push`. Within a minute:
+
+```
+$ szejo status
+demo  new-login  a1b2c3d  secrets ✓  build ✓ 38s  healthy ✓
+      → http://new-login.demo.build.example.internal
+```
+
+The preview URL is always the branch name, so you never need a notification. Up to 3 previews run at once.
+
+### 4. Look on your phone
+
+Open the URL over Tailscale or your home Wi-Fi. It's the real app, running on your box. Nobody outside your network can reach it.
+
+### 5. Promote *(planned: `szejo promote`; the gate behind it works today)*
+
+```
+$ szejo promote demo new-login
+```
+
+It shows what changes (commit, image digest, the version it replaces) and asks you to approve on the box. Production gets the exact image you previewed, not a rebuild. It switches over only if `/health` answers. Otherwise it stays on the old version and tells you why.
+
+### 6. When something breaks *(auto rollback and the secret scan work today)*
+
+- A failed health check after promote rolls back by itself.
+- `szejo rollback demo` rolls back by hand. Today it takes a deploy id (`szejo rollback dp-...`).
+- A leaked secret stops the build before it starts and shows the file and line, with the value hidden.
+
+### 7. Look back *(planned: `szejo deploys`, `szejo logs`, `szejo metrics`)*
+
+```
+$ szejo deploys demo
+$ szejo logs demo new-login -f
+$ szejo logs demo new-login --build
+$ szejo metrics demo
+demo  production a1b2c3d   req 1,204   errors 0.4%   p50 18ms  p95 92ms   cpu 3%   mem 61 MB
+      new-login  f9e8d7c   req    37   errors 0%     p50 21ms  p95 80ms   cpu 1%   mem 58 MB
+```
+
+`deploys` lists every release, who approved it and when, from a hash-chained audit log. Requests, errors and latency come from the proxy that routes every app, and CPU and memory come from Docker. Samples stay on the box for 7 days.
+
+Deleting a branch removes its preview within a minute.
+
+## Not yet
+
+Public hosting, HTTPS, custom domains, more than one repo, pull requests from forks, runtimes other than Compose, a web dashboard, and a managed service. These come after the story above works end to end.
+
+## Develop
 
 ```bash
 python3 -m venv .venv
 . .venv/bin/activate
 pip install -e '.[dev]'
-```
-
-`sops`, `age`, and Docker Compose must be on `PATH`.
-
-## Run
-
-```bash
-szejo secrets init
-szejo secrets check
-export SZEJO_AGE_KEY_FILE="$PWD/tests/fixtures/age-test-key.txt"
-szejo up
-szejo status
-szejo down
-```
-
-The age key is `$SZEJO_AGE_KEY_FILE`, or `~/.config/sops/age/keys.txt`. Copy a `.szejo/*.example.json` file to the matching local name before use. Plaintext `.szejo/secrets.json` stays untracked.
-
-```bash
-szejo sandbox create
-szejo sandbox ls
-szejo sandbox exec <id> -- id
-szejo sandbox down <id>
-szejo doctor
-szejo discover
-szejo register example-api
-szejo network render
-szejo env sync
-szejo deploy example-api --plan
-szejo audit verify
-szejo daemon
-```
-
-`szejo daemon` (`szejod`) serves the implemented build routes on `127.0.0.1:8470`. `GET /v1/build/health` needs no token.
-
-## Test
-
-```bash
 make check
 ```
 
-## API contract
+`sops`, `age` and Docker Compose must be on `PATH`. `make gate` installs a pinned `gitleaks`.
 
-`api/openapi.json` is `szejo.api/v1`. See `api/README.md`.
+`szejo --help` lists only the story's commands. The older commands (sandbox, deploy, approve, secrets, daemon and others) still run, and each is replaced or removed as its story step lands. `szejo <command> --help` shows any of them.
+
+The HTTP contract for `szejod` is `api/openapi.json` (`szejo.api/v1`). See `api/README.md`.

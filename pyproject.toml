@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "szejo"
 version = "0.1.0"
-description = "Infra and guardrails for coding agents on hardware you own"
+description = "Self-hosted push-to-preview deploys for Docker Compose apps on hardware you own"
 readme = "README.md"
 requires-python = ">=3.12"
 license = { text = "Apache-2.0" }
