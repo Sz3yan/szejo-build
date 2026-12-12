@@ -172,8 +172,12 @@ class Runtime:
     lines: list[str] = field(default_factory=list)
 
 
+def health_url(config: HostConfig) -> str:
+    return f"http://{_url_host(config.listen)}:{config.port}{HEALTH_PATH}"
+
+
 def wait_healthy(config: HostConfig, host: str, runtime: Runtime) -> int:
-    url = f"http://{_url_host(config.listen)}:{config.port}{HEALTH_PATH}"
+    url = health_url(config)
     deadline = time.monotonic() + runtime.health_timeout
     while True:
         status = runtime.check(url, host)

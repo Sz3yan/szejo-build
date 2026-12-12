@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "szejo API",
-    "version": "1.0.0-draft.7",
+    "version": "1.0.0-draft.8",
     "x-contract": "szejo.api/v1",
     "license": {
       "name": "Apache-2.0",
@@ -55,6 +55,7 @@
     "bot:vault:read:{service}": "Read one service's secrets",
     "bot:vault:write:{service}": "Write one service's secrets",
     "bot:vault:list:{service}": "List one service's secret names",
+    "build:read": "Read apps, releases, branches, previews, build log tails and 24-hour health: the console's Deploys part. Carried by a person's sign-in token",
     "build:doctor": "Validate .szejo config",
     "build:discover": "Discover and register services",
     "build:sandbox": "Create, list, exec in and remove sandboxes",
@@ -7075,6 +7076,104 @@
           }
         }
       }
+    },
+    "/v1/build/apps": {
+      "get": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildAppsList",
+        "summary": "Every app build watches: its live release and whether /health answers, releases kept for roll back, each branch's build, preview and build log tail, and 24-hour request numbers. The console's Deploys part reads this.",
+        "x-audit-event": "build.apps.listed",
+        "x-denial-event": "build.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "implemented",
+        "security": [
+          {
+            "mainframe": [
+              "build:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Apps, oldest added first",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleApps"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "build's host config could not be read and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-token-use": "any"
+      }
     }
   },
   "components": {
@@ -9763,6 +9862,229 @@
               "$ref": "#/components/schemas/ChangelogEntry"
             },
             "description": "Newest first"
+          }
+        }
+      },
+      "ConsoleApps": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "What the console's Deploys part shows, read from build's own state. Commits, states and build log lines only, never a secret value.",
+        "required": [
+          "apps"
+        ],
+        "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsoleApp"
+            }
+          }
+        }
+      },
+      "ConsoleApp": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "repo",
+          "production_branch",
+          "address",
+          "live",
+          "up",
+          "kept",
+          "health",
+          "branches"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
+          },
+          "production_branch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "address": {
+            "type": "string",
+            "pattern": "^http://",
+            "description": "Production's address through build's router"
+          },
+          "live": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ConsoleRelease"
+              }
+            ],
+            "description": "The release serving production; null before the first promote"
+          },
+          "up": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether production's /health answered 2xx through the router for this read; null when nothing is live"
+          },
+          "kept": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/ConsoleRelease"
+            },
+            "description": "Earlier releases kept for roll back, newest first"
+          },
+          "health": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ConsoleHealth"
+              }
+            ],
+            "description": "Production's last 24 hours from the router's samples; null when there are none"
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsoleBranch"
+            }
+          }
+        }
+      },
+      "ConsoleRelease": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commit",
+          "branch",
+          "promoted_at"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1
+          },
+          "promoted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ConsoleHealth": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "hours",
+          "requests",
+          "error_rate",
+          "p95_ms"
+        ],
+        "properties": {
+          "hours": {
+            "const": 24
+          },
+          "requests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percent of requests answered 5xx; null with no requests"
+          },
+          "p95_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "95th percentile response time in milliseconds"
+          }
+        }
+      },
+      "ConsoleBranch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "branch",
+          "commit",
+          "seen_at",
+          "build",
+          "build_seconds",
+          "preview",
+          "preview_address",
+          "log"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string",
+            "minLength": 1
+          },
+          "commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "seen_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "build": {
+            "enum": [
+              "waiting",
+              "built",
+              "blocked",
+              "failed"
+            ],
+            "description": "This commit's build: waiting until szejo watch builds it, blocked when the secret scan found something"
+          },
+          "build_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "preview": {
+            "enum": [
+              null,
+              "starting",
+              "healthy",
+              "unhealthy",
+              "queued",
+              "failed"
+            ],
+            "description": "This commit's preview; null when none was started"
+          },
+          "preview_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^http://"
+          },
+          "log": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "string"
+            },
+            "description": "The last lines of this commit's build log, which names secret-scan hits by file and rule only"
           }
         }
       }

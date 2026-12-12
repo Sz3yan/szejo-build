@@ -45,6 +45,7 @@ SANDBOX_POOL_FILLED = "build.sandbox.pool_filled"
 EGRESS_ALLOWED = "build.sandbox.egress.allowed"
 EGRESS_DENIED = "build.sandbox.egress.denied"
 DOCTOR_RAN = "build.doctor.ran"
+APPS_LISTED = "build.apps.listed"
 SERVICES_DISCOVERED = "build.services.discovered"
 SERVICE_REGISTERED = "build.service.registered"
 AUTH_DENIED = "build.auth.denied"
@@ -72,6 +73,7 @@ EVENTS = frozenset(
         EGRESS_ALLOWED,
         EGRESS_DENIED,
         DOCTOR_RAN,
+        APPS_LISTED,
         SERVICES_DISCOVERED,
         SERVICE_REGISTERED,
         AUTH_DENIED,
