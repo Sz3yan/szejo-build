@@ -4,6 +4,7 @@
 
 const TOKEN_KEY = 'szejo.token';
 const TINT = { good: 'tint-moss', busy: 'tint-ocean', bad: 'tint-coral', idle: 'tint-faint' };
+const ORDER = { good: 0, busy: 1, bad: 2, idle: 3 };
 
 /**
  * @typedef {{commit: string, branch: string, promoted_at: string}} Release
@@ -40,7 +41,7 @@ export function when(iso, now) {
 /** @param {string[]} parts */
 function list(parts) {
   if (parts.length < 2) return parts.join('');
-  return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+  return `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`;
 }
 
 /**
@@ -88,12 +89,12 @@ export function view(app, now) {
       link: { href: app.address, text: `Open ${host(app.address)}` },
     });
   }
-  /** @type {string[]} */
+  /** @type {{text: string, order: number}[]} */
   const news = [];
   for (const branch of app.branches) {
     if (live && branch.commit === live.commit) continue;
     const state = branchState(branch);
-    if (state.says) news.push(`${branch.branch} ${state.says}`);
+    if (state.says) news.push({ text: `${branch.branch} ${state.says}`, order: ORDER[state.tone] });
     rows.push({
       at: branch.seen_at,
       title: branch.branch,
@@ -130,8 +131,8 @@ export function view(app, now) {
     : app.up
       ? `${app.name} is up on ${short(live.commit)}.`
       : `${app.name} is on ${short(live.commit)}, but its /health did not answer just now.`;
-  const more = list(news);
-  const lead = more ? `${where} ${more.charAt(0).toUpperCase()}${more.slice(1)}.` : where;
+  const more = list(news.sort((a, b) => a.order - b.order).map((item) => item.text));
+  const lead = more ? `${where} ${more}.` : where;
 
   /** @type {Pair[]} */
   const facts = [
