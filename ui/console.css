@@ -200,6 +200,14 @@ a {
   color: var(--accent);
 }
 
+.dep__head--still {
+  cursor: default;
+}
+
+.dep__head--still:hover .dep__title {
+  color: inherit;
+}
+
 .dep__meta {
   display: block;
   margin-top: var(--space-1);
@@ -277,4 +285,16 @@ a {
 
 .tint-faint {
   --tint: var(--fg-faint);
+}
+
+.security {
+  margin-top: clamp(48px, 6vw, 88px);
+}
+
+.sec-lead {
+  max-width: 52ch;
+  margin-bottom: var(--space-3);
+  font-size: var(--fs-lg);
+  line-height: 1.4;
+  text-wrap: pretty;
 }

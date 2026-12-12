@@ -13,7 +13,7 @@
 <body>
 <header class="top page">
   <span class="sz-pill sz-glass">szejo build</span>
-  <span class="top__note">Deploys · read-only</span>
+  <span class="top__note">Deploys and security · read-only</span>
 </header>
 
 <main class="page">
@@ -38,6 +38,13 @@
       <dl class="nums" id="nums"></dl>
     </section>
   </div>
+
+  <section class="security" id="security" aria-labelledby="security-label" hidden>
+    <h2 class="label" id="security-label">Security</h2>
+    <p class="sec-lead" id="sec-lead" aria-live="polite"></p>
+    <dl class="sz-facts" id="sec-facts"></dl>
+    <ol class="deps" id="sec-rows"></ol>
+  </section>
 </main>
 
 <template id="t-app"><label class="sz-filter"><input type="radio" name="app"><span class="dot" data-slot="dot"></span><span data-slot="name"></span></label></template>
@@ -47,6 +54,8 @@
 <template id="t-num"><div class="num"><dt class="sub" data-slot="key"></dt><dd><span class="num__value" data-slot="value"></span><span class="sub" data-slot="sub"></span></dd></div></template>
 
 <template id="t-dep"><li class="dep"><details><summary class="dep__head"><span class="dep__when" data-slot="when"></span><span class="dep__main"><span class="dep__title" data-slot="title"></span><span class="dep__meta"><span class="sz-mono" data-slot="sha"></span> · <span data-slot="meta"></span></span><span class="chips" data-slot="chips"></span></span><span class="dep__status"><span class="dot" data-slot="dot"></span><span data-slot="status"></span></span></summary><div class="dep__open"><div class="sz-panel" data-slot="panel"><div class="sz-log" role="log" aria-label="Build log" data-slot="log"></div></div><div class="acts" data-slot="acts"></div></div></details></li></template>
+
+<template id="t-item"><li class="dep"><div class="dep__head dep__head--still"><span class="dep__when" data-slot="when"></span><span class="dep__main"><span class="dep__title" data-slot="title"></span><span class="dep__meta" data-slot="meta"></span></span><span class="dep__status"><span class="dot" data-slot="dot"></span><span data-slot="status"></span></span></div></li></template>
 
 <template id="t-chip"><span class="sz-chip"></span></template>
 
