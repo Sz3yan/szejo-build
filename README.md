@@ -10,6 +10,15 @@ szejo-build is a self-hosted take on the Cloudflare Workers flow (repo, build on
 
 ### 1. Set up once on your box *(works today: `szejo init`)*
 
+Run szejo from a clone of this repo. It keeps its settings and state in the clone's `.szejo/` folder, so `szejo init` stops with "no .szejo/ directory found" anywhere else. The box needs Python 3.12+, Docker with Compose, and `gitleaks` on `PATH`.
+
+```
+$ git clone https://github.com/Sz3yan/szejo-build.git && cd szejo-build
+$ python3 -m venv .venv && . .venv/bin/activate && pip install -e .
+```
+
+Then, from that folder:
+
 ```
 $ szejo init
 name suffix [build.example.internal]:
