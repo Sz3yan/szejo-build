@@ -228,9 +228,21 @@ def status_lines(paths: SzejoPaths, config: HostConfig) -> list[str]:
             )
             head = app.name if index == 0 else " " * len(app.name)
             lines.append(
-                f"{head}  {branch.ljust(width)}  {info['commit'][:7]}  seen  → {config.url(host)}"
+                f"{head}  {branch.ljust(width)}  {info['commit'][:7]}  "
+                f"{build_column(info)}  → {config.url(host)}"
             )
     return lines
+
+
+def build_column(info: dict[str, Any]) -> str:
+    build = info.get("build")
+    if not isinstance(build, dict) or build.get("commit") != info.get("commit"):
+        return "waiting to build"
+    if build.get("status") == "built":
+        return f"secrets ✓ build ✓ {build.get('seconds', 0)}s"
+    if build.get("status") == "blocked":
+        return "secrets ✗ blocked"
+    return "secrets ✓ build ✗"
 
 
 def _paths_and_config() -> tuple[SzejoPaths, HostConfig]:
@@ -262,7 +274,9 @@ def cmd_status() -> int:
     return 0
 
 
-def cmd_watch(interval: float, once: bool) -> int:
+def cmd_watch(
+    interval: float, once: bool, after_poll: Callable[[SzejoPaths], list[str]] | None = None
+) -> int:
     try:
         paths, _ = _paths_and_config()
     except (HostConfigError, ContractError, SzejoDiscoveryError) as exc:
@@ -275,6 +289,8 @@ def cmd_watch(interval: float, once: bool) -> int:
             for change in poll_once(paths):
                 sha = (change.after or change.before or "")[:7]
                 print(f"{change.app}  {change.branch}  {sha}  {change.kind}", flush=True)
+            for line in after_poll(paths) if after_poll else []:
+                print(line, flush=True)
         except (AppError, ContractError, OSError) as exc:
             print(f"watch: {exc}", file=sys.stderr, flush=True)
             if once:
