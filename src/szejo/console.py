@@ -10,11 +10,9 @@ from szejo.hostconfig import HostConfig
 
 LOG_LINES = 40
 HEALTH_HOURS = 24
+RELEASE_FIELDS = ("commit", "branch", "promoted_at")
 
 Probe = Callable[[str, str], int]
-
-
-RELEASE_FIELDS = ("commit", "branch", "promoted_at")
 
 
 def _release(entry: dict[str, Any]) -> dict[str, Any]:
