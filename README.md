@@ -55,19 +55,21 @@ demo  main  a1b2c3d  built szejo-demo:a1b2c3d4e5f6 in 41s
 demo  new-login  f9e8d7c  built szejo-demo:f9e8d7c6b5a4 in 38s
 ```
 
-### 3. Push a branch *(secret scan and build work today; the preview and health check are planned)*
+### 3. Push a branch *(works today while `szejo watch` runs)*
 
 You just `git push`. Within a minute:
 
 ```
 $ szejo status
 demo  main       a1b2c3d  secrets ✓ build ✓ 41s  → http://demo.build.example.internal
-      new-login  f9e8d7c  secrets ✓ build ✓ 38s  → http://new-login.demo.build.example.internal
+      new-login  f9e8d7c  secrets ✓ build ✓ 38s  healthy ✓  → http://new-login.demo.build.example.internal
 ```
 
 Each commit is fetched fresh, scanned for secrets, then built with `docker build` into `szejo-<app>:<commit>`. The build log is kept in `.szejo/state/<app>/builds/` until `szejo logs --build` exists. Builds run with the network on, on the box's own Docker, so only add repos you trust.
 
-The preview URL is always the branch name, so you never need a notification. Up to 3 previews run at once.
+The preview URL is always the branch name, so you never need a notification. Up to 3 previews run at once, newest first. The production branch gets no preview: it goes live when you promote it.
+
+Each preview is its own Compose project running the built image, with the repo's other services (a database, a cache) alongside it and no ports published. One router container (Envoy) listens on the address `szejo init` picked and sends each host name to its preview. New routes load without restarting it. A preview is marked healthy when `GET /health` answers 2xx through the router. Deleting a branch removes its preview within a minute.
 
 ### 4. Look on your phone
 
@@ -100,7 +102,6 @@ demo  production a1b2c3d   req 1,204   errors 0.4%   p50 18ms  p95 92ms   cpu 3%
 
 `deploys` lists every release, who approved it and when, from a hash-chained audit log. Requests, errors and latency come from the proxy that routes every app, and CPU and memory come from Docker. Samples stay on the box for 7 days.
 
-Deleting a branch removes its preview within a minute.
 
 ## Not yet
 

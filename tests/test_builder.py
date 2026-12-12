@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
 from pathlib import Path
@@ -58,16 +59,16 @@ def paths(tmp_path: Path) -> SzejoPaths:
 def fake_docker(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     built: list[str] = []
 
-    def service(source: Path, log: list[str]) -> builder.WebService:
+    def config(source: Path, log: list[str]) -> dict[str, Any]:
         assert (source / "compose.yaml").is_file()
-        return builder.WebService("web", source, "Dockerfile", None, {}, 8080)
+        return {"services": {"web": {"build": {"context": str(source)}, "expose": ["8080"]}}}
 
     def build(app: str, commit: str, svc: builder.WebService, log: list[str]) -> str:
         built.append(commit)
         log.append("step 1/2 done")
         return "sha256:" + "a" * 64
 
-    monkeypatch.setattr(builder, "web_service", service)
+    monkeypatch.setattr(builder, "compose_config", config)
     monkeypatch.setattr(builder, "docker_build", build)
     return built
 
@@ -92,6 +93,8 @@ def test_each_new_commit_is_built_once(
     log = builder.log_path(paths, "demo", head).read_text(encoding="utf-8")
     assert "secret scan: nothing found" in log and "step 1/2 done" in log
     assert not (paths.szejo_dir / "state" / "demo" / "src" / head).exists()
+    saved = json.loads(builder.compose_path(paths, "demo", head).read_text(encoding="utf-8"))
+    assert saved["config"]["services"]["web"]["expose"] == ["8080"]
     assert "secrets ✓ build ✓" in apps.status_lines(paths, CONFIG)[0]
 
 
@@ -128,11 +131,11 @@ def test_a_branch_that_moved_is_not_built_from_the_new_commit(
 def test_a_failed_build_is_recorded_with_its_log(
     remote: Path, paths: SzejoPaths, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def broken(source: Path, log: list[str]) -> builder.WebService:
+    def broken(source: Path, log: list[str]) -> dict[str, Any]:
         log.append("compose said no")
         raise BuildError("the compose file needs exactly one service with a build section")
 
-    monkeypatch.setattr(builder, "web_service", broken)
+    monkeypatch.setattr(builder, "compose_config", broken)
     _watched(paths)
     [(_, _, result)] = builder.build_pending(paths)
     assert result["status"] == "failed"
