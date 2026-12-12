@@ -257,10 +257,6 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="szejo",
         description="Push to GitHub, preview on your own network, promote when ready.",
-        epilog=(
-            "Other commands still run but are hidden while build moves to the story "
-            "in README.md. Run szejo <command> --help for any of them."
-        ),
     )
     parser.add_argument(
         "--version",
@@ -547,7 +543,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_secrets_check.set_defaults(func=_cmd_secrets_check)
 
+    hidden = [a.dest for a in sub._choices_actions if a.dest not in STORY_COMMANDS]
     sub._choices_actions = [a for a in sub._choices_actions if a.dest in STORY_COMMANDS]
+    parser.epilog = (
+        "Hidden while build moves to the story in README.md, but still working: "
+        + ", ".join(hidden)
+        + ". Run szejo <command> --help for any of them."
+    )
     return parser
 
 
