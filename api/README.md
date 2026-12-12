@@ -1,6 +1,6 @@
 # szejo.api/v1
 
-The contract bot, build, and atlas share. It lives in this directory.
+The contract bot, build, and atlas share, and the shape of the static files the site publishes. It lives in this directory.
 
 | File | What |
 | --- | --- |
@@ -10,3 +10,5 @@ The contract bot, build, and atlas share. It lives in this directory.
 | `conformance/audit-chain.v1.json` | Hash-chain vectors, written by `conformance/generate_audit_vectors.py` |
 
 szejod serves the build routes whose `x-status` is `implemented`.
+
+A route with `x-static` is a file another repo publishes, at the path `x-static` names, with no server, token or audit event. The portfolio build writes `/v1/changelog.json` this way.
