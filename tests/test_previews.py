@@ -5,12 +5,13 @@ import shutil
 import socket
 import subprocess
 import urllib.request
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from szejo import apps, builder, previews, router
+from szejo import apps, builder, metrics, previews, router
 from szejo.discovery import SzejoPaths, find_szejo_paths
 from szejo.hostconfig import HostConfig
 from szejo.previews import Candidate, PreviewError, Runtime
@@ -312,6 +313,12 @@ def test_real_preview_answers_through_the_router(
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         with opener.open(request, timeout=5) as response:
             assert response.read() == b"new-login\n"
+        metrics.sample(paths)
+        [project] = [p for p, e in previews.load_registry(paths).items() if e["branch"] != "main"]
+        [record] = metrics.load_samples(paths, datetime.now(UTC) - timedelta(minutes=5))
+        assert record["clusters"][project]["rq"] >= 2
+        assert record["clusters"][project]["buckets"]
+        assert record["containers"][project]["mem"] > 0
     finally:
         for project in previews.load_registry(paths):
             subprocess.run(

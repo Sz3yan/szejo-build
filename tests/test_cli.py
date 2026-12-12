@@ -45,7 +45,18 @@ HIDDEN_COMMANDS = (
 )
 
 
-STORY = ("help", "init", "add", "watch", "status", "promote", "rollback", "deploys", "logs")
+STORY = (
+    "help",
+    "init",
+    "add",
+    "watch",
+    "status",
+    "promote",
+    "rollback",
+    "deploys",
+    "logs",
+    "metrics",
+)
 
 
 def _listed(stdout: str) -> set[str]:

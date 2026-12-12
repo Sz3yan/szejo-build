@@ -4,7 +4,7 @@ import argparse
 import sys
 from collections.abc import Callable, Sequence
 
-from szejo import __version__, previews
+from szejo import __version__, metrics, previews
 from szejo.apps import cmd_add, cmd_status, cmd_watch
 from szejo.audit import cmd_tail, cmd_verify
 from szejo.clients import cmd_discover, cmd_register
@@ -12,7 +12,7 @@ from szejo.compose import ComposeError, down_stack, status_stack, up_stack
 from szejo.daemon import add_arguments as add_daemon_arguments
 from szejo.daemon import run_daemon
 from szejo.deploy import cmd_deploy
-from szejo.discovery import SzejoDiscoveryError, find_szejo_paths
+from szejo.discovery import SzejoDiscoveryError, SzejoPaths, find_szejo_paths
 from szejo.doctor import run_doctor
 from szejo.envsync import cmd_env_sync
 from szejo.history import cmd_deploys, cmd_logs
@@ -72,8 +72,12 @@ def _cmd_add(args: argparse.Namespace) -> int:
     return cmd_add(args.repo, args.name, args.branch)
 
 
+def _watch_hook(paths: SzejoPaths) -> list[str]:
+    return previews.watch_hook(paths) + metrics.watch_hook(paths)
+
+
 def _cmd_watch(args: argparse.Namespace) -> int:
-    return cmd_watch(args.interval, args.once, previews.watch_hook)
+    return cmd_watch(args.interval, args.once, _watch_hook)
 
 
 def _cmd_ps(_: argparse.Namespace) -> int:
@@ -175,6 +179,10 @@ def _cmd_deploys(args: argparse.Namespace) -> int:
 
 def _cmd_logs(args: argparse.Namespace) -> int:
     return cmd_logs(args.app, args.branch, args.follow, args.build, args.lines)
+
+
+def _cmd_metrics(args: argparse.Namespace) -> int:
+    return metrics.cmd_metrics(args.app, args.since)
 
 
 def _cmd_release_key(_: argparse.Namespace) -> int:
@@ -294,6 +302,7 @@ STORY_COMMANDS = (
     "rollback",
     "deploys",
     "logs",
+    "metrics",
 )
 
 
@@ -380,6 +389,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_logs.add_argument("--build", action="store_true", help="show the branch's build log")
     p_logs.add_argument("-n", "--lines", type=int, default=200, help="lines to show (default 200)")
     p_logs.set_defaults(func=_cmd_logs)
+
+    p_metrics = sub.add_parser(
+        "metrics", help="requests, errors, latency, CPU and memory per version"
+    )
+    p_metrics.add_argument("app", help="app name, as in szejo status")
+    p_metrics.add_argument("--since", default="1h", help="how far back: 30m, 6h or 7d (default 1h)")
+    p_metrics.set_defaults(func=_cmd_metrics)
 
     p_ps = sub.add_parser("ps", help="show the szejo-build compose stack")
     p_ps.set_defaults(func=_cmd_ps)
