@@ -230,13 +230,17 @@ export function security(answers, now) {
   const asks = (approvals ?? [])
     .slice()
     .sort((a, b) => Date.parse(a.expires_at) - Date.parse(b.expires_at))
-    .map((approval) => ({
-      at: approval.created_at,
-      title: approval.summary || `${words(approval.action)} ${approval.target}`,
-      meta: `${words(approval.action)} ${approval.target} · asked by ${approval.requester} · expires ${until(approval.expires_at, now)}`,
-      status: 'Waiting for you',
-      tone: 'busy',
-    }));
+    .map((approval) => {
+      const what = `${words(approval.action)} ${approval.target}`;
+      const ask = `asked by ${approval.requester} · expires ${until(approval.expires_at, now)}`;
+      return {
+        at: approval.created_at,
+        title: approval.summary || what,
+        meta: approval.summary ? `${what} · ${ask}` : ask,
+        status: 'Waiting for you',
+        tone: 'busy',
+      };
+    });
   /** @type {Item[]} */
   const raised = (findings ?? [])
     .slice()
@@ -436,7 +440,7 @@ async function read(path, headers) {
 }
 
 /** @param {Record<string, string>} headers */
-async function deploys(headers) {
+async function loadDeploys(headers) {
   const answer = await read('/v1/build/apps', headers);
   if (answer.status === 0) return say('build could not be reached.');
   if (answer.status === 401) return say('Your sign-in has ended. Sign in through Mainframe again.');
@@ -451,7 +455,7 @@ async function deploys(headers) {
 }
 
 /** @param {Record<string, string>} headers */
-async function guard(headers) {
+async function loadSecurity(headers) {
   const [approvals, findings, audit] = await Promise.all(
     [BOT_READS.approvals, BOT_READS.findings, BOT_READS.audit].map((path) => read(path, headers)),
   );
@@ -462,7 +466,7 @@ async function start() {
   const token = window.sessionStorage.getItem(TOKEN_KEY);
   if (!token) return say('Sign in through Mainframe to see your apps.');
   const headers = { Authorization: `Bearer ${token}` };
-  await Promise.all([deploys(headers), guard(headers)]);
+  await Promise.all([loadDeploys(headers), loadSecurity(headers)]);
 }
 
 if (typeof document !== 'undefined') start();
