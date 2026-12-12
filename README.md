@@ -97,7 +97,7 @@ It shows what changes and asks you to type the app name at the box's own termina
 - `szejo rollback demo` puts the release before the live one back, after the same approval and health check. The last 5 releases are kept.
 - A leaked secret stops the build before it starts and shows the file and line, with the value hidden.
 
-### 7. Look back *(`szejo deploys` and `szejo logs` work today; `szejo metrics` is planned)*
+### 7. Look back *(works today)*
 
 ```
 $ szejo deploys demo
@@ -110,9 +110,10 @@ history is intact ✓ (4 events in the audit log)
 $ szejo logs demo                   # production
 $ szejo logs demo new-login -f      # a preview, following
 $ szejo logs demo new-login --build # how its last commit was built
-$ szejo metrics demo
-demo  production a1b2c3d   req 1,204   errors 0.4%   p50 18ms  p95 92ms   cpu 3%   mem 61 MB
-      new-login  f9e8d7c   req    37   errors 0%     p50 21ms  p95 80ms   cpu 1%   mem 58 MB
+$ szejo metrics demo                 # --since 30m, 6h or 7d
+demo  production  a1b2c3d  req   1204   errors  0.4%   p50   18ms   p95   92ms   cpu 3%   mem 61 MB
+      new-login   f9e8d7c  req     37   errors  0.0%   p50   21ms   p95   80ms   cpu 1%   mem 58 MB
+last 1h, sampled every 30s while szejo watch runs, kept 7 days
 ```
 
 `deploys` lists every release, who approved it and when, and any release the health check refused, from the hash-chained audit log, and checks that the chain is unbroken. Requests, errors and latency come from the proxy that routes every app, and CPU and memory come from Docker. Samples stay on the box for 7 days.
