@@ -40,7 +40,7 @@ export function when(iso, now) {
 
 /** @param {string[]} parts */
 function list(parts) {
-  if (parts.length < 2) return parts.join('');
+  if (parts.length < 3) return parts.join(' and ');
   return `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`;
 }
 
