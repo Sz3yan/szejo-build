@@ -42,26 +42,30 @@ previews    http://<branch>.demo.build.example.internal
 watching    every branch while szejo watch runs
 ```
 
-The repo needs a compose file with one web service that answers `GET /health`. Private repos come later.
+The repo needs a compose file at its root with exactly one service that has a `build:` section and lists its port under `expose:` or `ports:`. That service should answer `GET /health`. Private repos come later.
 
-Keep `szejo watch` running on the box (a systemd service, tmux, or a terminal you leave open). It asks GitHub for every app's branches every 30 seconds:
+Keep `szejo watch` running on the box (a systemd service, tmux, or a terminal you leave open). It asks GitHub for every app's branches every 30 seconds and builds each new commit:
 
 ```
 $ szejo watch
 watching 1 app(s) every 30s
 demo  main       a1b2c3d  new
 demo  new-login  f9e8d7c  new
+demo  main  a1b2c3d  built szejo-demo:a1b2c3d4e5f6 in 41s
+demo  new-login  f9e8d7c  built szejo-demo:f9e8d7c6b5a4 in 38s
 ```
 
-### 3. Push a branch *(`szejo status` works today and shows branches as seen; build and preview are planned)*
+### 3. Push a branch *(secret scan and build work today; the preview and health check are planned)*
 
 You just `git push`. Within a minute:
 
 ```
 $ szejo status
-demo  new-login  a1b2c3d  secrets ✓  build ✓ 38s  healthy ✓
-      → http://new-login.demo.build.example.internal
+demo  main       a1b2c3d  secrets ✓ build ✓ 41s  → http://demo.build.example.internal
+      new-login  f9e8d7c  secrets ✓ build ✓ 38s  → http://new-login.demo.build.example.internal
 ```
+
+Each commit is fetched fresh, scanned for secrets, then built with `docker build` into `szejo-<app>:<commit>`. The build log is kept in `.szejo/state/<app>/builds/` until `szejo logs --build` exists. Builds run with the network on, on the box's own Docker, so only add repos you trust.
 
 The preview URL is always the branch name, so you never need a notification. Up to 3 previews run at once.
 
