@@ -27,6 +27,7 @@ def _run(args: list[str], *, cwd: Path | None = None) -> subprocess.CompletedPro
 HIDDEN_COMMANDS = (
     "up",
     "down",
+    "ps",
     "sandbox",
     "doctor",
     "discover",
@@ -52,7 +53,7 @@ def test_help_lists_only_story_commands() -> None:
     for args in (["--help"], ["help"]):
         result = _run(args)
         assert result.returncode == 0
-        assert _listed(result.stdout) == {"help", "init", "status", "rollback"}
+        assert _listed(result.stdout) == {"help", "init", "add", "watch", "status", "rollback"}
         assert "README.md" in result.stdout
 
 

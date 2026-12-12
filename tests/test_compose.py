@@ -111,7 +111,7 @@ def test_up_status_down_idempotent() -> None:
     first = _run(["up"], env=env)
     assert first.returncode == 0, first.stderr + first.stdout
 
-    status = _run(["status"], env=env)
+    status = _run(["ps"], env=env)
     assert status.returncode == 0, status.stderr
     assert "hello" in status.stdout
     assert "healthy" in status.stdout.lower()

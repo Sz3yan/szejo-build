@@ -33,18 +33,27 @@ keep no router port forwards to this host
 
 `szejo init` refuses a public address or every interface (`0.0.0.0`), so apps can only be served on your LAN or tailnet. Run it again any time to recheck. `--suffix`, `--listen` and `--port` skip the questions. Build polls GitHub, so nothing ever needs to reach in.
 
-### 2. Add an app *(planned: `szejo add`)*
+### 2. Add an app *(works today: `szejo add`, `szejo watch`; public repos only)*
 
 ```
 $ szejo add Sz3yan/demo
 production  http://demo.build.example.internal      (main)
 previews    http://<branch>.demo.build.example.internal
-watching    every branch, checked every 30s
+watching    every branch while szejo watch runs
 ```
 
-The repo needs a compose file with one web service that answers `GET /health`. Public repos need no token. For a private repo, `szejo add` asks for a read-only GitHub token and stores it encrypted with sops and age.
+The repo needs a compose file with one web service that answers `GET /health`. Private repos come later.
 
-### 3. Push a branch *(planned: build and preview)*
+Keep `szejo watch` running on the box (a systemd service, tmux, or a terminal you leave open). It asks GitHub for every app's branches every 30 seconds:
+
+```
+$ szejo watch
+watching 1 app(s) every 30s
+demo  main       a1b2c3d  new
+demo  new-login  f9e8d7c  new
+```
+
+### 3. Push a branch *(`szejo status` works today and shows branches as seen; build and preview are planned)*
 
 You just `git push`. Within a minute:
 

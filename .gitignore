@@ -20,6 +20,8 @@ build/
 !.szejo/*.example.sops.yaml
 .szejo/envoy/
 .szejo/deploys/
+.szejo/apps/
+.szejo/state/
 .szejo/*.lock
 .szejo/*.jsonl
 

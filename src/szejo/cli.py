@@ -5,6 +5,7 @@ import sys
 from collections.abc import Callable, Sequence
 
 from szejo import __version__
+from szejo.apps import cmd_add, cmd_status, cmd_watch
 from szejo.audit import cmd_tail, cmd_verify
 from szejo.clients import cmd_discover, cmd_register
 from szejo.compose import ComposeError, down_stack, status_stack, up_stack
@@ -62,6 +63,18 @@ def _cmd_down(_: argparse.Namespace) -> int:
 
 
 def _cmd_status(_: argparse.Namespace) -> int:
+    return cmd_status()
+
+
+def _cmd_add(args: argparse.Namespace) -> int:
+    return cmd_add(args.repo, args.name, args.branch)
+
+
+def _cmd_watch(args: argparse.Namespace) -> int:
+    return cmd_watch(args.interval, args.once)
+
+
+def _cmd_ps(_: argparse.Namespace) -> int:
     try:
         return status_stack()
     except (ComposeError, SzejoDiscoveryError) as exc:
@@ -255,7 +268,7 @@ def _need_subcommand(parser: argparse.ArgumentParser) -> Callable[[argparse.Name
     return _inner
 
 
-STORY_COMMANDS = ("help", "init", "status", "rollback")
+STORY_COMMANDS = ("help", "init", "add", "watch", "status", "rollback")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -292,8 +305,27 @@ def build_parser() -> argparse.ArgumentParser:
     p_down = sub.add_parser("down", help="stop and remove local szejo services")
     p_down.set_defaults(func=_cmd_down)
 
-    p_status = sub.add_parser("status", help="show local szejo service status")
+    p_add = sub.add_parser(
+        "add",
+        help="watch a GitHub repo, with a preview per branch",
+    )
+    p_add.add_argument("repo", help="owner/repo on GitHub (public repos for now)")
+    p_add.add_argument("--name", help="app name in URLs (default: from the repo name)")
+    p_add.add_argument("--branch", help="production branch (default: the repo's default)")
+    p_add.set_defaults(func=_cmd_add)
+
+    p_watch = sub.add_parser("watch", help="check every app's branches on GitHub until stopped")
+    p_watch.add_argument(
+        "--interval", type=float, default=30.0, help="seconds between checks (default 30)"
+    )
+    p_watch.add_argument("--once", action="store_true", help="check once and exit")
+    p_watch.set_defaults(func=_cmd_watch)
+
+    p_status = sub.add_parser("status", help="show every app's branches and URLs")
     p_status.set_defaults(func=_cmd_status)
+
+    p_ps = sub.add_parser("ps", help="show the szejo-build compose stack")
+    p_ps.set_defaults(func=_cmd_ps)
 
     p_sandbox = sub.add_parser("sandbox", help="hardened throwaway sandboxes")
     p_sandbox.set_defaults(func=_need_subcommand(p_sandbox))

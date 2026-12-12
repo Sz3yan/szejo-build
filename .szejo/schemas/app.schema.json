@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/szejo/schemas/app.schema.json",
+  "title": "App",
+  "description": "One GitHub repo build watches. Written by szejo add to .szejo/apps/<name>.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "name", "repo", "production_branch"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "name": { "type": "string", "pattern": "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$", "description": "DNS label; the app is served at <name>.<suffix>" },
+    "repo": { "type": "string", "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$", "description": "owner/repo on GitHub" },
+    "production_branch": { "type": "string", "minLength": 1, "maxLength": 255 }
+  }
+}
