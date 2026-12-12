@@ -239,10 +239,26 @@ def build_column(info: dict[str, Any]) -> str:
     if not isinstance(build, dict) or build.get("commit") != info.get("commit"):
         return "waiting to build"
     if build.get("status") == "built":
-        return f"secrets ✓ build ✓ {build.get('seconds', 0)}s"
+        return f"secrets ✓ build ✓ {build.get('seconds', 0)}s{preview_column(info)}"
     if build.get("status") == "blocked":
         return "secrets ✗ blocked"
     return "secrets ✓ build ✗"
+
+
+PREVIEW_WORDS = {
+    "healthy": "  healthy ✓",
+    "unhealthy": "  healthy ✗",
+    "starting": "  starting",
+    "queued": "  waiting: 3 previews max",
+    "failed": "  preview ✗",
+}
+
+
+def preview_column(info: dict[str, Any]) -> str:
+    preview = info.get("preview")
+    if not isinstance(preview, dict) or preview.get("commit") != info.get("commit"):
+        return ""
+    return PREVIEW_WORDS.get(str(preview.get("status")), "")
 
 
 def _paths_and_config() -> tuple[SzejoPaths, HostConfig]:

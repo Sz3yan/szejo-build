@@ -96,7 +96,11 @@ def compose_file(source: Path) -> Path:
     raise BuildError("no compose.yaml or docker-compose.yml at the repo root")
 
 
-def web_service(source: Path, log: list[str]) -> WebService:
+def compose_path(paths: SzejoPaths, app: str, commit: str) -> Path:
+    return builds_dir(paths, app) / f"{commit}.compose.json"
+
+
+def compose_config(source: Path, log: list[str]) -> dict[str, Any]:
     file = compose_file(source)
     raw = _run(
         [
@@ -117,7 +121,9 @@ def web_service(source: Path, log: list[str]) -> WebService:
         config = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise BuildError("docker compose config did not return JSON") from exc
-    return pick_web_service(source, config)
+    if not isinstance(config, dict):
+        raise BuildError("docker compose config did not return an object")
+    return config
 
 
 def pick_web_service(source: Path, config: dict[str, Any]) -> WebService:
@@ -194,8 +200,13 @@ def build_commit(paths: SzejoPaths, app: App, branch: str, commit: str) -> dict[
             log += [f"  {f.file}:{f.line}  {f.rule}" for f in findings]
         else:
             log.append("secret scan: nothing found")
-            service = web_service(source, log)
+            config = compose_config(source, log)
+            service = pick_web_service(source, config)
             digest = docker_build(app.name, commit, service, log)
+            atomic_write_text(
+                compose_path(paths, app.name, commit),
+                dumps_json({"source": str(source), "config": config}),
+            )
             result.update(
                 status="built",
                 image=image_ref(app.name, commit),

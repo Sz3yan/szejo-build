@@ -4,7 +4,7 @@ import argparse
 import sys
 from collections.abc import Callable, Sequence
 
-from szejo import __version__, builder
+from szejo import __version__, previews
 from szejo.apps import cmd_add, cmd_status, cmd_watch
 from szejo.audit import cmd_tail, cmd_verify
 from szejo.clients import cmd_discover, cmd_register
@@ -71,7 +71,7 @@ def _cmd_add(args: argparse.Namespace) -> int:
 
 
 def _cmd_watch(args: argparse.Namespace) -> int:
-    return cmd_watch(args.interval, args.once, builder.watch_hook)
+    return cmd_watch(args.interval, args.once, previews.watch_hook)
 
 
 def _cmd_ps(_: argparse.Namespace) -> int:
@@ -314,9 +314,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_add.add_argument("--branch", help="production branch (default: the repo's default)")
     p_add.set_defaults(func=_cmd_add)
 
-    p_watch = sub.add_parser(
-        "watch", help="check every app's branches on GitHub and build new commits"
-    )
+    p_watch = sub.add_parser("watch", help="build each branch push and run its preview")
     p_watch.add_argument(
         "--interval", type=float, default=30.0, help="seconds between checks (default 30)"
     )
