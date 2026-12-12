@@ -212,26 +212,34 @@ def status_lines(paths: SzejoPaths, config: HostConfig) -> list[str]:
         return ["no apps yet: run szejo add owner/repo"]
     lines: list[str] = []
     for app in apps:
-        state = load_state(paths, app.name)
-        branches: dict[str, Any] = state.get("branches", {})
-        if not branches:
-            lines.append(f"{app.name}  {app.repo}  not checked yet: run szejo watch")
-            continue
-        width = max(len(branch) for branch in branches)
+        branches: dict[str, Any] = load_state(paths, app.name).get("branches", {})
+        rows = [_live_row(paths, app, config)]
         order = sorted(branches, key=lambda b: (b != app.production_branch, b))
-        for index, branch in enumerate(order):
+        for branch in order:
             info = branches[branch]
-            host = (
-                config.app_host(app.name)
-                if branch == app.production_branch
-                else config.app_host(app.name, info.get("label") or label_for(branch))
-            )
+            preview = config.app_host(app.name, info.get("label") or label_for(branch))
+            shown = preview_column(info).strip()
+            url = f"  → {config.url(preview)}" if shown.startswith("healthy") else ""
+            rows.append((branch, info["commit"][:7], f"{build_column(info)}{url}"))
+        if not branches:
+            rows.append(("", "", "not checked yet: run szejo watch"))
+        width = max(len(row[0]) for row in rows)
+        for index, (name, sha, rest) in enumerate(rows):
             head = app.name if index == 0 else " " * len(app.name)
-            lines.append(
-                f"{head}  {branch.ljust(width)}  {info['commit'][:7]}  "
-                f"{build_column(info)}  → {config.url(host)}"
-            )
+            lines.append(f"{head}  {name.ljust(width)}  {sha.ljust(7)}  {rest}".rstrip())
     return lines
+
+
+def _live_row(paths: SzejoPaths, app: App, config: HostConfig) -> tuple[str, str, str]:
+    path = paths.szejo_dir / "state" / app.name / "production.json"
+    current = None
+    if path.is_file():
+        data = json.loads(path.read_text(encoding="utf-8"))
+        current = data.get("current") if isinstance(data, dict) else None
+    url = config.url(config.app_host(app.name))
+    if not isinstance(current, dict):
+        return ("live", "", f"nothing promoted yet: szejo promote {app.name} <branch>")
+    return ("live", str(current["commit"])[:7], f"from {current['branch']}  → {url}")
 
 
 def build_column(info: dict[str, Any]) -> str:

@@ -95,7 +95,7 @@ def test_each_new_commit_is_built_once(
     assert not (paths.szejo_dir / "state" / "demo" / "src" / head).exists()
     saved = json.loads(builder.compose_path(paths, "demo", head).read_text(encoding="utf-8"))
     assert saved["config"]["services"]["web"]["expose"] == ["8080"]
-    assert "secrets ✓ build ✓" in apps.status_lines(paths, CONFIG)[0]
+    assert "secrets ✓ build ✓" in "\n".join(apps.status_lines(paths, CONFIG))
 
 
 def test_a_secret_blocks_the_build_and_the_value_never_lands_on_disk(
@@ -112,7 +112,7 @@ def test_a_secret_blocks_the_build_and_the_value_never_lands_on_disk(
     for path in paths.szejo_dir.rglob("*"):
         if path.is_file():
             assert DUMMY not in path.read_text(encoding="utf-8", errors="ignore")
-    assert "secrets ✗ blocked" in apps.status_lines(paths, CONFIG)[0]
+    assert "secrets ✗ blocked" in "\n".join(apps.status_lines(paths, CONFIG))
 
 
 def test_a_branch_that_moved_is_not_built_from_the_new_commit(
@@ -141,7 +141,7 @@ def test_a_failed_build_is_recorded_with_its_log(
     assert result["status"] == "failed"
     head = _git(remote, "rev-parse", "HEAD")
     assert "compose said no" in builder.log_path(paths, "demo", head).read_text(encoding="utf-8")
-    assert "build ✗" in apps.status_lines(paths, CONFIG)[0]
+    assert "build ✗" in "\n".join(apps.status_lines(paths, CONFIG))
     assert builder.build_pending(paths) == []
 
 

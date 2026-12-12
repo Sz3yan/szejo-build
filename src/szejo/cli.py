@@ -17,6 +17,7 @@ from szejo.doctor import run_doctor
 from szejo.envsync import cmd_env_sync
 from szejo.hostconfig import cmd_init
 from szejo.network import cmd_network_render
+from szejo.promote import cmd_promote, cmd_rollback_app
 from szejo.sandbox import (
     cmd_attach,
     cmd_create,
@@ -156,9 +157,15 @@ def _cmd_reject(args: argparse.Namespace) -> int:
 
 
 def _cmd_rollback(args: argparse.Namespace) -> int:
+    if not args.id.startswith("dp-"):
+        return cmd_rollback_app(args.id)
     from szejo.approve_cli import cmd_rollback
 
     return cmd_rollback(args.id)
+
+
+def _cmd_promote(args: argparse.Namespace) -> int:
+    return cmd_promote(args.app, args.branch)
 
 
 def _cmd_release_key(_: argparse.Namespace) -> int:
@@ -268,7 +275,7 @@ def _need_subcommand(parser: argparse.ArgumentParser) -> Callable[[argparse.Name
     return _inner
 
 
-STORY_COMMANDS = ("help", "init", "add", "watch", "status", "rollback")
+STORY_COMMANDS = ("help", "init", "add", "watch", "status", "promote", "rollback")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -323,6 +330,18 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_status = sub.add_parser("status", help="show every app's branches and URLs")
     p_status.set_defaults(func=_cmd_status)
+
+    p_promote = sub.add_parser(
+        "promote",
+        help="put a branch's built image in production after you approve it",
+        description=(
+            "Shows what changes, asks you to type the app name, starts the exact image the "
+            "branch built, and switches production over only if GET /health answers."
+        ),
+    )
+    p_promote.add_argument("app", help="app name, as in szejo status")
+    p_promote.add_argument("branch", help="branch whose build goes live")
+    p_promote.set_defaults(func=_cmd_promote)
 
     p_ps = sub.add_parser("ps", help="show the szejo-build compose stack")
     p_ps.set_defaults(func=_cmd_ps)
@@ -455,13 +474,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_rollback = sub.add_parser(
         "rollback",
-        help="roll an applied deploy back to the previous release",
+        help="put an app's previous release back in production",
         description=(
-            "Restore the previous signed release. Needs no extra approval. "
-            "The first release has no previous one and is refused."
+            "szejo rollback <app> puts the release before the live one back, after you "
+            "approve it here. szejo rollback dp-... restores the previous signed release "
+            "of a gate deploy and needs no extra approval."
         ),
     )
-    p_rollback.add_argument("id", help="deploy id, dp-...")
+    p_rollback.add_argument("id", metavar="app", help="app name, or a deploy id dp-...")
     p_rollback.set_defaults(func=_cmd_rollback)
 
     p_release = sub.add_parser("release", help="release signing")
