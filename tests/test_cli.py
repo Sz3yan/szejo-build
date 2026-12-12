@@ -45,7 +45,7 @@ HIDDEN_COMMANDS = (
 )
 
 
-STORY = ("help", "init", "add", "watch", "status", "promote", "rollback")
+STORY = ("help", "init", "add", "watch", "status", "promote", "rollback", "deploys", "logs")
 
 
 def _listed(stdout: str) -> set[str]:
@@ -56,15 +56,7 @@ def test_help_lists_only_story_commands() -> None:
     for args in (["--help"], ["help"]):
         result = _run(args)
         assert result.returncode == 0
-        assert _listed(result.stdout) == {
-            "help",
-            "init",
-            "add",
-            "watch",
-            "status",
-            "promote",
-            "rollback",
-        }
+        assert _listed(result.stdout) == set(STORY)
         assert "README.md" in result.stdout
 
 

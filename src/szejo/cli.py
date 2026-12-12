@@ -15,6 +15,7 @@ from szejo.deploy import cmd_deploy
 from szejo.discovery import SzejoDiscoveryError, find_szejo_paths
 from szejo.doctor import run_doctor
 from szejo.envsync import cmd_env_sync
+from szejo.history import cmd_deploys, cmd_logs
 from szejo.hostconfig import cmd_init
 from szejo.network import cmd_network_render
 from szejo.promote import cmd_promote, cmd_rollback_app
@@ -168,6 +169,14 @@ def _cmd_promote(args: argparse.Namespace) -> int:
     return cmd_promote(args.app, args.branch)
 
 
+def _cmd_deploys(args: argparse.Namespace) -> int:
+    return cmd_deploys(args.app)
+
+
+def _cmd_logs(args: argparse.Namespace) -> int:
+    return cmd_logs(args.app, args.branch, args.follow, args.build, args.lines)
+
+
 def _cmd_release_key(_: argparse.Namespace) -> int:
     from szejo.approve_cli import cmd_key_generate
 
@@ -275,7 +284,17 @@ def _need_subcommand(parser: argparse.ArgumentParser) -> Callable[[argparse.Name
     return _inner
 
 
-STORY_COMMANDS = ("help", "init", "add", "watch", "status", "promote", "rollback")
+STORY_COMMANDS = (
+    "help",
+    "init",
+    "add",
+    "watch",
+    "status",
+    "promote",
+    "rollback",
+    "deploys",
+    "logs",
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -342,6 +361,25 @@ def build_parser() -> argparse.ArgumentParser:
     p_promote.add_argument("app", help="app name, as in szejo status")
     p_promote.add_argument("branch", help="branch whose build goes live")
     p_promote.set_defaults(func=_cmd_promote)
+
+    p_deploys = sub.add_parser("deploys", help="list an app's releases, newest first")
+    p_deploys.add_argument("app", help="app name, as in szejo status")
+    p_deploys.set_defaults(func=_cmd_deploys)
+
+    p_logs = sub.add_parser(
+        "logs",
+        help="show an app's logs, or a branch's build log",
+        description=(
+            "szejo logs <app> shows production. szejo logs <app> <branch> shows that "
+            "branch's preview, and --build shows how its last commit was built."
+        ),
+    )
+    p_logs.add_argument("app", help="app name, as in szejo status")
+    p_logs.add_argument("branch", nargs="?", help="a branch's preview; leave out for production")
+    p_logs.add_argument("-f", "--follow", action="store_true", help="keep printing new lines")
+    p_logs.add_argument("--build", action="store_true", help="show the branch's build log")
+    p_logs.add_argument("-n", "--lines", type=int, default=200, help="lines to show (default 200)")
+    p_logs.set_defaults(func=_cmd_logs)
 
     p_ps = sub.add_parser("ps", help="show the szejo-build compose stack")
     p_ps.set_defaults(func=_cmd_ps)
