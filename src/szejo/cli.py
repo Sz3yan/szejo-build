@@ -14,6 +14,7 @@ from szejo.deploy import cmd_deploy
 from szejo.discovery import SzejoDiscoveryError, find_szejo_paths
 from szejo.doctor import run_doctor
 from szejo.envsync import cmd_env_sync
+from szejo.hostconfig import cmd_init
 from szejo.network import cmd_network_render
 from szejo.sandbox import (
     cmd_attach,
@@ -234,6 +235,10 @@ def _cmd_daemon(args: argparse.Namespace) -> int:
     return run_daemon(args.host, args.port, allow_non_loopback=args.allow_non_loopback)
 
 
+def _cmd_init(args: argparse.Namespace) -> int:
+    return cmd_init(args.suffix, args.listen, args.port)
+
+
 def _cmd_help(parser: argparse.ArgumentParser) -> Callable[[argparse.Namespace], int]:
     def _inner(_: argparse.Namespace) -> int:
         parser.print_help()
@@ -250,7 +255,7 @@ def _need_subcommand(parser: argparse.ArgumentParser) -> Callable[[argparse.Name
     return _inner
 
 
-STORY_COMMANDS = ("help", "status", "rollback")
+STORY_COMMANDS = ("help", "init", "status", "rollback")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -267,6 +272,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     p_help = sub.add_parser("help", help="show this help message")
     p_help.set_defaults(func=_cmd_help(parser))
+
+    p_init = sub.add_parser(
+        "init",
+        help="set where apps are served on this host and check DNS",
+        description=(
+            "Write .szejo/build.json and check it: the listen address is LAN or Tailscale only "
+            "and on this host, and the wildcard DNS name points at it. Run again to recheck."
+        ),
+    )
+    p_init.add_argument("--suffix", help="domain apps live under, e.g. build.example.internal")
+    p_init.add_argument("--listen", help="this host's LAN or Tailscale address")
+    p_init.add_argument("--port", type=int, help="port apps are served on (default 80)")
+    p_init.set_defaults(func=_cmd_init)
 
     p_up = sub.add_parser("up", help="bring up local szejo services from compose")
     p_up.set_defaults(func=_cmd_up)
