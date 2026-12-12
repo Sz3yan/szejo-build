@@ -97,18 +97,25 @@ It shows what changes and asks you to type the app name at the box's own termina
 - `szejo rollback demo` puts the release before the live one back, after the same approval and health check. The last 5 releases are kept.
 - A leaked secret stops the build before it starts and shows the file and line, with the value hidden.
 
-### 7. Look back *(planned: `szejo deploys`, `szejo logs`, `szejo metrics`)*
+### 7. Look back *(`szejo deploys` and `szejo logs` work today; `szejo metrics` is planned)*
 
 ```
 $ szejo deploys demo
-$ szejo logs demo new-login -f
-$ szejo logs demo new-login --build
+2026-12-12 05:12 UTC  live         f9e8d7c  /health 200
+2026-12-12 05:12 UTC  approved     f9e8d7c  from new-login  by sy on this host, replacing a1b2c3d
+2026-12-12 05:10 UTC  live         a1b2c3d  /health 200
+2026-12-12 05:10 UTC  approved     a1b2c3d  from main  by sy on this host
+history is intact ✓ (4 events in the audit log)
+
+$ szejo logs demo                   # production
+$ szejo logs demo new-login -f      # a preview, following
+$ szejo logs demo new-login --build # how its last commit was built
 $ szejo metrics demo
 demo  production a1b2c3d   req 1,204   errors 0.4%   p50 18ms  p95 92ms   cpu 3%   mem 61 MB
       new-login  f9e8d7c   req    37   errors 0%     p50 21ms  p95 80ms   cpu 1%   mem 58 MB
 ```
 
-`deploys` lists every release, who approved it and when, from a hash-chained audit log. Requests, errors and latency come from the proxy that routes every app, and CPU and memory come from Docker. Samples stay on the box for 7 days.
+`deploys` lists every release, who approved it and when, and any release the health check refused, from the hash-chained audit log, and checks that the chain is unbroken. Requests, errors and latency come from the proxy that routes every app, and CPU and memory come from Docker. Samples stay on the box for 7 days.
 
 
 ## Not yet
