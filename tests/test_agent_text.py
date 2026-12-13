@@ -30,8 +30,11 @@ def test_agent_instructions_stay_minimal() -> None:
         assert ".cursorrules" not in raw_dirs
         assert "CLAUDE.md" not in raw_files
         if rel == Path(".claude"):
-            assert raw_dirs == []
+            assert raw_dirs in ([], ["skills"])
             assert raw_files == ["settings.json"]
+        elif rel == Path(".claude/skills"):
+            assert raw_dirs == ["verify-szejo-build"]
+            assert raw_files == []
         else:
             assert ".claude" not in raw_files
             if rel != Path("."):
