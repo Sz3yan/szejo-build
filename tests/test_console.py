@@ -277,3 +277,45 @@ def test_every_template_and_slot_the_script_fills_is_on_the_page() -> None:
     assert {f"t-{name}" for name in templates} <= ids
     assert slots <= set(re.findall(r'data-slot="([a-z-]+)"', page))
     assert set(re.findall(r"byId\('([a-z-]+)'\)", script)) <= ids
+
+
+BOT_ROUTES = {
+    "approvals": "botApprovalList",
+    "findings": "botFindingList",
+    "audit": "botAuditVerify",
+}
+
+
+def _object(script: str, name: str) -> str:
+    found = re.search(rf"const {name} = \{{(.*?)\}};", script, re.S)
+    assert found, f"{name} is missing from console.js"
+    return found.group(1)
+
+
+def test_security_reads_only_bot_routes_the_contract_lists() -> None:
+    script = (UI / "console.js").read_text()
+    reads = dict(re.findall(r"(\w+): '([^']+)'", _object(script, "BOT_READS")))
+    scopes = dict(re.findall(r"(\w+): '([^']+)'", _object(script, "BOT_SCOPES")))
+    handled = {int(code) for code in re.findall(r"^\s+(\d+): ", _object(script, "REASONS"), re.M)}
+    contract = json.loads((ROOT / "api" / "openapi.json").read_text())
+    assert set(reads) == set(scopes) == set(BOT_ROUTES)
+    for name, target in reads.items():
+        path, _, query = target.partition("?")
+        operation = contract["paths"][path]["get"]
+        assert operation["operationId"] == BOT_ROUTES[name]
+        assert operation["security"] == [{"mainframe": [scopes[name]]}]
+        for pair in filter(None, query.split("&")):
+            key, _, value = pair.partition("=")
+            query_params = {p["name"]: p for p in operation["parameters"] if p["in"] == "query"}
+            assert value in query_params[key]["schema"]["enum"]
+        codes = {int(code) for code in operation["responses"]} - {200, 409}
+        assert codes <= handled, codes - handled
+    assert "audit.status === 409" in script
+
+
+def test_szejod_leaves_bot_routes_to_the_router(client: Client) -> None:
+    person = mf.mint(mf.person_claims(scopes=["bot:approval", "bot:finding", "build:read"]))
+    for target in ("/v1/bot/approvals?status=pending", "/v1/bot/findings", "/v1/bot/audit/verify"):
+        status, _, body = client.get(target, token=person)
+        assert status == 404
+        assert json.loads(body)["error"]["code"] == "not_found"

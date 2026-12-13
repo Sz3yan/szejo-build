@@ -1,12 +1,13 @@
 # Console
 
-szejod serves the console page from `ui/` at `/` and its one data route, `GET /v1/build/apps`, from the contract. The page is plain HTML, CSS and an ES module with no build step. Its look comes only from szejo-ui's `szejo.css`, `tokens.css` and fonts, copied into `ui/szejo-ui/` by `make ui-sync` from the commit pinned in the `Makefile`.
+szejod serves the console page from `ui/` at `/` and its one data route, `GET /v1/build/apps`, from the contract. Its Security part reads szejo-bot's approvals, findings and audit check straight from the browser, because Envoy sends `/v1/bot/*` on the same origin to bot. The page is plain HTML, CSS and an ES module with no build step. Its look comes only from szejo-ui's `szejo.css`, `tokens.css` and fonts, copied into `ui/szejo-ui/` by `make ui-sync` from the commit pinned in the `Makefile`.
 
 ## Sub-features
 
 - `console-files` `/`, `/console.css`, `/console.js` and `/szejo-ui/...` are served byte for byte with a strict CSP, `nosniff`, `no-cache` and `no-referrer`. No token is needed and no chain event is written. Any other path, `/index.html` and `MANIFEST` included, is 404.
 - `console-apps` `GET /v1/build/apps` with `build:read` gives every app with its live release, a live `/health` probe, kept releases, 24-hour health and each branch's build, preview and a 40-line log tail. Each call writes one `build.apps.listed` event.
 - `console-view` `ui/console.js` turns one app into the lead sentence, facts, numbers and deployment rows. `view()` is pure, so node can run it on served JSON.
+- `console-security` `ui/console.js` reads `GET /v1/bot/approvals?status=pending`, `GET /v1/bot/findings?status=open` and `GET /v1/bot/audit/verify` with the same token. `security()` turns the three answers into a lead, facts and rows. szejod never answers `/v1/bot/*`.
 - `console-ui-sync` `make ui-sync` copies the pinned szejo-ui commit. `make check-ui` compares `ui/szejo-ui/MANIFEST` with that commit over the network. `tests/test_ui_sync.py` compares the files on disk with `MANIFEST` offline.
 
 ## How to get to it (user POV)
@@ -27,10 +28,12 @@ Preconditions:
 - **Types.** `tsc --noEmit --allowJs --checkJs --strict --target es2022 --module es2022 --lib es2022,dom,dom.iterable ui/console.js` gives 0 errors.
 - **Look.** `make check-ui` prints that the MANIFEST matches the pin. To prove the guard, append a rule to `ui/szejo-ui/szejo.css` and run `pytest tests/test_ui_sync.py`: it fails with "differs from its MANIFEST". Restore the file afterwards.
 - **Chain.** `szb doctor <name>` counts one event per apps call and none for files.
+- **Security against a real bot.** This needs a szejo-bot checkout and verify-szejo-bot's `drive.py`. Run `drive.py launch` in that checkout, then a Python script that loads `drive.py` and calls `journey_signin(run)`. The script asks for an approval with `szejo-bot approvals request`, makes six reads with a bad token, runs `szejo-bot watch --once` (that raises a repeated-denials finding), and reads the three routes with `run.access`. Save the bodies and validate them against `ApprovalList`, `FindingList` and `AuditVerified` (or `Error`). Then run `security()` from `ui/console.js` in node on them. Run `drive.py cleanup` afterwards. On szejod, the same three paths with `$(szb token --person bot:approval bot:finding)` are 404.
 
 ## Gotchas
 
 - No browser here, so no screenshots, and `paint()` never runs against a DOM. `tests/test_console.py` checks statically that every template, slot and id the module uses exists in `index.html`, and that every class is defined in `szejo.css` or `console.css`.
 - Node and tsc are in this workspace only. The box has no Node, so they are evidence tools, never build steps.
 - `up` probes `http://<listen>:<port>/health` with the app's host header through the router. In the scratch run the stub Mainframe answers it, so `szb seed` sets the port to the stub's.
+- szejo-bot serves `botAuditVerify` only as a CLI today (`x-status: cli-only`, 404 over HTTP), and its person tokens do not carry `bot:audit:read`. So the audit check reads "Not checked" until bot serves the route and grants the scope. `test_security_reads_only_bot_routes_the_contract_lists` keeps the page's paths, scopes and handled statuses in step with the contract.
 - szejo-bot does not know `build:read` yet, and person tokens carry no build scopes. Until bot adds them and the console sign-in lands, a real sign-in gets 403 from this route.

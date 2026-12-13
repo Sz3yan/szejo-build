@@ -32,4 +32,4 @@ Each file has an H1, one paragraph, then `Sub-features`, `How to get to it (user
 - [szejod over HTTP](./szejod-http.md): health, auth, scopes, denials and the audit chain.
 - [CLI story](./cli-story.md): `szejo` help, init, status, deploys, logs, metrics, promote, rollback.
 - [API contract](./api-contract.md): `api/openapi.json`, its schemas and the contract tests.
-- [Console](./console.md): the page szejod serves from `ui/`, `GET /v1/build/apps`, and the synced szejo-ui look.
+- [Console](./console.md): the page szejod serves from `ui/`, `GET /v1/build/apps`, the Security part's bot reads, and the synced szejo-ui look.
