@@ -44,7 +44,7 @@ Put proof in `$SZB_EVIDENCE` (or the `check-*` folder `szb check` prints): the e
 
 ## What a cloud session can run
 
-- Run `scripts/cloud-setup` first. It is safe to rerun. It installs sops and age (pinned, checksummed), builds `.venv` from `requirements.lock`, starts Docker, pulls the nginx and Envoy images and prebuilds the two sandbox test images. `make gate` fetches gitleaks itself. The script exits non-zero and names each part that is not ready.
+- Run `scripts/cloud-setup` first. It is safe to rerun. It installs sops and age (pinned, checksummed), builds `.venv` from `requirements.lock`, starts Docker, pulls the images the tests use and prebuilds the two sandbox test images. `make gate` fetches gitleaks itself. The script exits non-zero and names each part that is not ready.
 - The two sandbox test images need Alpine's package host. Until the environment's network allows it, their 20 tests error, and `szb check` reports them against the base, never as passed.
 - No browser. Console pages are proven by served HTML, curl and node running the page's own `view()`, not screenshots.
 

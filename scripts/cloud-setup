@@ -46,7 +46,7 @@ if ! bash .cursor/start.sh; then
 fi
 
 if docker info >/dev/null 2>&1; then
-  for image in nginx:1.27.3-alpine envoyproxy/envoy:v1.31.5; do
+  for image in nginx:1.27.3-alpine envoyproxy/envoy:v1.31.5 busybox:1.37.0 debian:bookworm-slim; do
     docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null || missing+=("pull $image")
   done
   for fixture in sandbox-egress sandbox-escape; do
