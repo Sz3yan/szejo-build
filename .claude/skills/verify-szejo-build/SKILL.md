@@ -42,11 +42,10 @@ Put proof in `$SZB_EVIDENCE` (or the `check-*` folder `szb check` prints): the e
 
 `szb down <name>` stops the two processes it started (by pid, then waits), copies evidence, and deletes the scratch host and stub dirs. Evidence stays in `/tmp/verify-szejo-build/<name>/evidence/` and `check-*/`. After a failed `szb up`, still run `szb down <name>`.
 
-## What this workspace cannot run
+## What a cloud session can run
 
-- No Docker daemon, no `gitleaks`, no `sops`. 67 tests fail on main for those reasons alone (gitleaks 47, sops and age 9, Docker 11) and 21 skip. `szb check` runs pytest on the PR head and on its merge base and fails only on a test that fails at head and not at base. Report the rest as inconclusive here, never as passed.
-- `types-jsonschema` is not installed, so mypy reports `import-untyped` for jsonschema. `szb check` reruns mypy without that code and marks mypy and the ratchet PARTIAL.
-- `make gate` downloads gitleaks, and installs are not allowed here, so the gate is INCONCLUSIVE. `make gate`, `make verify-pr PR=<n>` and the Docker journeys (build, preview, promote, rollback, sandboxes) run only on a host with Docker and gitleaks.
+- Run `scripts/cloud-setup` first. It is safe to rerun. It installs sops and age (pinned, checksummed), builds `.venv` from `requirements.lock`, starts Docker, pulls the images the tests use and prebuilds the two sandbox test images. `make gate` fetches gitleaks itself. The script exits non-zero and names each part that is not ready.
+- The two sandbox test images need Alpine's package host. Until the environment's network allows it, their 20 tests error, and `szb check` reports them against the base, never as passed.
 - No browser. Console pages are proven by served HTML, curl and node running the page's own `view()`, not screenshots.
 
 ## Verified, and when a PR may auto-merge
@@ -55,7 +54,7 @@ Put proof in `$SZB_EVIDENCE` (or the `check-*` folder `szb check` prints): the e
 
 A szejo-build PR may auto-merge only when all of these hold:
 
-1. `make gate` passed at the PR head and `make verify-pr PR=<n>` passed, on a host with Docker and gitleaks. A cloud run can reach `VERIFIED-HERE-PARTIAL` at best, which means ready for sy, not mergeable.
+1. `make gate` passed at the PR head and `make verify-pr PR=<n>` passed, on a host with Docker and gitleaks. A cloud session counts once `scripts/cloud-setup` reports ready; until then it reaches `VERIFIED-HERE-PARTIAL` at best, which means ready for sy, not mergeable.
 2. `szb check` shows no failure that the base does not have.
 3. Every feature file the diff touches had its journeys run, with evidence linked from the PR.
 4. The diff touches none of the always-wait paths below.

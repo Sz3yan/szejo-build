@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+cd "$root"
+missing=()
+
+install_pinned() {
+  local name=$1 url=$2 sum=$3 member=${4:-}
+  command -v "$name" >/dev/null 2>&1 && return
+  local dir
+  dir=$(mktemp -d)
+  curl -fsSL -o "$dir/download" "$url"
+  echo "$sum  $dir/download" | sha256sum -c - >/dev/null
+  if [ -n "$member" ]; then
+    tar -xzf "$dir/download" -C "$dir" "$member"
+    install -m 0755 "$dir/$member" "/usr/local/bin/$name"
+  else
+    install -m 0755 "$dir/download" "/usr/local/bin/$name"
+  fi
+  rm -rf "$dir"
+}
+
+case "$(uname -m)" in
+  x86_64 | amd64)
+    install_pinned sops https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64 e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
+    install_pinned age https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-linux-amd64.tar.gz 7df45a6cc87d4da11cc03a539a7470c15b1041ab2b396af088fe9990f7c79d50 age/age
+    ;;
+  arm64 | aarch64)
+    install_pinned sops https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.arm64 53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77
+    install_pinned age https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-linux-arm64.tar.gz 57fd79a7ece5fe501f351b9dd51a82fbee1ea8db65a8839db17f5c080245e99f age/age
+    ;;
+esac
+
+lock=$(sha256sum requirements.lock pyproject.toml | sha256sum | cut -c1-16)
+if [ "$(cat .venv/.cloud-setup 2>/dev/null)" != "$lock" ]; then
+  rm -rf .venv
+  scripts/verify-bootstrap .venv
+  echo "$lock" > .venv/.cloud-setup
+fi
+line="[ -d '$root/.venv/bin' ] && export PATH='$root/.venv/bin':\"\$PATH\""
+grep -qxF "$line" "$HOME/.bashrc" 2>/dev/null || echo "$line" >> "$HOME/.bashrc"
+
+if ! bash .cursor/start.sh; then
+  missing+=("Docker daemon (log: /tmp/dockerd.log)")
+fi
+
+if [ -n "${DOCKERHUB_USERNAME:-}" ] && [ -n "${DOCKERHUB_TOKEN:-}" ] && docker info >/dev/null 2>&1; then
+  printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin >/dev/null 2>&1 || missing+=("Docker Hub sign-in with DOCKERHUB_USERNAME")
+fi
+if docker info >/dev/null 2>&1; then
+  for image in nginx:1.27.3-alpine envoyproxy/envoy:v1.31.5 busybox:1.37.0 debian:bookworm-slim; do
+    docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null || missing+=("pull $image")
+  done
+  for fixture in sandbox-egress sandbox-escape; do
+    image="szejo-$fixture:test"
+    docker image inspect "$image" >/dev/null 2>&1 && continue
+    scripts/cloud-docker-build -q -t "$image" "tests/fixtures/$fixture" >"/tmp/cloud-setup-$fixture.log" 2>&1 \
+      || missing+=("build $image (log: /tmp/cloud-setup-$fixture.log)")
+  done
+fi
+
+if [ ${#missing[@]} -gt 0 ]; then
+  printf 'cloud-setup: not ready: %s\n' "${missing[@]}" >&2
+  echo "cloud-setup: tests that need these will error, not pass" >&2
+  exit 1
+fi
+echo "cloud-setup: ready (venv .venv, sops, age, Docker, test images)"
