@@ -45,6 +45,9 @@ if ! bash .cursor/start.sh; then
   missing+=("Docker daemon (log: /tmp/dockerd.log)")
 fi
 
+if [ -n "${DOCKERHUB_USERNAME:-}" ] && [ -n "${DOCKERHUB_TOKEN:-}" ] && docker info >/dev/null 2>&1; then
+  printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin >/dev/null 2>&1 || missing+=("Docker Hub sign-in with DOCKERHUB_USERNAME")
+fi
 if docker info >/dev/null 2>&1; then
   for image in nginx:1.27.3-alpine envoyproxy/envoy:v1.31.5 busybox:1.37.0 debian:bookworm-slim; do
     docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null || missing+=("pull $image")
