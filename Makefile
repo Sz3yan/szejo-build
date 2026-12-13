@@ -2,7 +2,7 @@
 
 SZEJO_ENV := .szejo/environment.json
 CURSOR_ENV := .cursor/environment.json
-SZEJO_UI_REF := f1018f66cae94e0ac8c7da832444feb85fc6282a
+SZEJO_UI_REF := v0.2.0
 
 environment:
 	python3 -c 'import json, pathlib; src=json.loads(pathlib.Path("$(SZEJO_ENV)").read_text()); pathlib.Path("$(CURSOR_ENV)").write_text(json.dumps(src, indent=2) + "\n")'
