@@ -1,0 +1,496 @@
+{
+  "entries": [
+    {
+      "date": "2026-12-12",
+      "product": "site",
+      "title": "A changelog for SZEJO",
+      "summary": "This page: what shipped across Atlas, Bot, Build and this site, newest first, with an RSS feed."
+    },
+    {
+      "date": "2026-12-11",
+      "product": "site",
+      "title": "Previews for every change",
+      "summary": "Each change to the site now gets its own preview build before it goes live.",
+      "tags": [
+        "Deploys"
+      ]
+    },
+    {
+      "date": "2026-12-11",
+      "product": "site",
+      "title": "Mobile layout",
+      "summary": "The site fits phone screens, with the ask box docked at the bottom.",
+      "tags": [
+        "Design"
+      ],
+      "picture": {
+        "kind": "shot",
+        "src": "/changelog/mobile-layout.webp",
+        "alt": "sz3yan.com on a phone: the photo, the intro card and the ask box docked at the bottom",
+        "width": 485,
+        "height": 900,
+        "phone": true
+      }
+    },
+    {
+      "date": "2026-12-10",
+      "product": "build",
+      "title": "Agent rules became checks",
+      "summary": "Written rules for coding agents were replaced by hygiene checks in the local gate, leaving one short AGENTS.md.",
+      "tags": [
+        "Open source",
+        "Gate"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "product": "build",
+      "title": "Every check proves it can fail",
+      "summary": "Each lint, format, type, test and secret check must catch a planted defect, and an independent verifier reviews every change before merge.",
+      "tags": [
+        "Open source",
+        "Gate"
+      ],
+      "picture": {
+        "kind": "terminal",
+        "alt": "Sketch of a terminal running the local gate: lint, types, format, tests, hygiene and a smoke check",
+        "lines": [
+          "$ make gate",
+          "ruff check src tests",
+          "python3 -m mypy",
+          "ruff format --check src tests",
+          "pytest",
+          "scripts/hygiene",
+          "verify-smoke: version, help, doctor, deploy without an id and discovery error all held"
+        ]
+      }
+    },
+    {
+      "date": "2026-12-09",
+      "product": "bot",
+      "title": "Audit log tested under crashes",
+      "summary": "The audit log now has concurrency and crash tests, and shares conformance vectors with Build.",
+      "tags": [
+        "Audit"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "product": "build",
+      "title": "Deploys wait for a human",
+      "summary": "A deploy needs an approval and ships as a signed release, with a health check and rollback after.",
+      "tags": [
+        "Open source",
+        "Deploys"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "product": "build",
+      "title": "Sandbox policy without Docker",
+      "summary": "The sandbox hardening policy is checked and tested on machines with no Docker running.",
+      "tags": [
+        "Open source",
+        "Sandbox"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "product": "bot",
+      "title": "Vault for secrets",
+      "summary": "Put, read, list, revoke and restore service secrets.",
+      "tags": [
+        "Secrets"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "product": "bot",
+      "title": "Passkey sign-in",
+      "summary": "Sign in with a passkey, with sessions and a step-up check for sensitive actions.",
+      "tags": [
+        "Identity"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "product": "bot",
+      "title": "Agents get their own identity",
+      "summary": "Each agent gets its own identity through token exchange, and a kill switch stops it.",
+      "tags": [
+        "Identity",
+        "Agents"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "product": "bot",
+      "title": "Watch, triage, then ask",
+      "summary": "The bot watches, ranks what it finds and acts only after an approval tap.",
+      "tags": [
+        "Agents"
+      ],
+      "picture": {
+        "kind": "card",
+        "alt": "Sketch of an approval card: a deploy proposal that runs through SZEJO Build, with Approve and Decline",
+        "title": "Needs your approval",
+        "rows": [
+          [
+            "Proposal",
+            "Deploy"
+          ],
+          [
+            "Runs through",
+            "SZEJO Build"
+          ]
+        ],
+        "actions": [
+          "Approve",
+          "Decline"
+        ]
+      }
+    },
+    {
+      "date": "2026-12-09",
+      "product": "bot",
+      "title": "Deploy proposals through Build",
+      "summary": "The bot proposes deploys as jobs that run through SZEJO Build.",
+      "tags": [
+        "Deploys"
+      ]
+    },
+    {
+      "date": "2026-12-09",
+      "product": "site",
+      "title": "Typed questions stay private",
+      "summary": "Questions typed into the ask box are no longer sent to analytics. The site moved to Astro 7.",
+      "tags": [
+        "Security"
+      ]
+    },
+    {
+      "date": "2026-12-08",
+      "product": "build",
+      "title": "Build serves its API",
+      "summary": "szejod serves the build routes over HTTP with auth, scopes and an audit entry for every call.",
+      "tags": [
+        "Open source",
+        "API"
+      ]
+    },
+    {
+      "date": "2026-12-08",
+      "product": "build",
+      "title": "One audit chain",
+      "summary": "Build and Bot write to one hash-chained audit log with shared event names.",
+      "tags": [
+        "Open source",
+        "Audit"
+      ]
+    },
+    {
+      "date": "2026-12-08",
+      "product": "build",
+      "title": "Ship after a green gate",
+      "summary": "Changes merge on their own once the local gate passes, with no CI runners in the loop.",
+      "tags": [
+        "Open source",
+        "Gate"
+      ]
+    },
+    {
+      "date": "2026-12-08",
+      "product": "bot",
+      "title": "Machine identities",
+      "summary": "Machines get scoped keys and access tokens, with published signing keys and revocations.",
+      "tags": [
+        "Identity"
+      ]
+    },
+    {
+      "date": "2026-12-08",
+      "product": "atlas",
+      "title": "Pilot guide",
+      "summary": "A guide for design partners trying Atlas, and a pinned per-tenant usage report."
+    },
+    {
+      "date": "2026-12-07",
+      "product": "build",
+      "title": "One contract for every part",
+      "summary": "szejo.api/v1, an OpenAPI contract with an audit event schema and tests, shared by Build and Bot.",
+      "tags": [
+        "Open source",
+        "API"
+      ]
+    },
+    {
+      "date": "2026-12-07",
+      "product": "build",
+      "title": "A local gate replaces CI",
+      "summary": "Lint, types, tests and a secret scan run in a local gate before any merge, across all three repos.",
+      "tags": [
+        "Open source",
+        "Gate"
+      ]
+    },
+    {
+      "date": "2026-12-05",
+      "product": "build",
+      "title": "Secrets the agent never sees",
+      "summary": "sops and age hold the secrets; szejo up injects them into services in memory only.",
+      "tags": [
+        "Open source",
+        "Secrets"
+      ]
+    },
+    {
+      "date": "2026-12-05",
+      "product": "build",
+      "title": "A sandbox with an allowlist",
+      "summary": "A hardened sandbox with no network, and an egress proxy that only reaches allowed hosts.",
+      "tags": [
+        "Open source",
+        "Sandbox"
+      ]
+    },
+    {
+      "date": "2026-12-05",
+      "product": "build",
+      "title": "SZEJO Build is open source",
+      "summary": "Guardrails for any coding agent, published under Apache-2.0.",
+      "tags": [
+        "Open source"
+      ],
+      "picture": {
+        "kind": "terminal",
+        "alt": "Sketch of a terminal running szejo commands: secrets, up, status, sandbox and audit",
+        "lines": [
+          "$ szejo secrets init",
+          "$ szejo up",
+          "$ szejo status",
+          "$ szejo sandbox create",
+          "$ szejo audit verify"
+        ]
+      }
+    },
+    {
+      "date": "2026-11-30",
+      "product": "site",
+      "title": "Ask the site",
+      "summary": "An ask box answers questions about my work, with photo scenes for school, projects and me.",
+      "tags": [
+        "Design"
+      ],
+      "picture": {
+        "kind": "shot",
+        "src": "/changelog/ask-the-site.webp",
+        "alt": "The sz3yan.com home page: a photo scene, the intro card and the ask box",
+        "width": 1200,
+        "height": 759
+      }
+    },
+    {
+      "date": "2026-11-17",
+      "product": "atlas",
+      "title": "Triage card and related files",
+      "summary": "Studio shows a verdict, priority and next actions for each file, and the files it links to.",
+      "tags": [
+        "Studio",
+        "Triage"
+      ]
+    },
+    {
+      "date": "2026-11-17",
+      "product": "atlas",
+      "title": "Triage exports",
+      "summary": "Triage results export as STIX or CSV, and are available over the API and MCP.",
+      "tags": [
+        "Triage"
+      ]
+    },
+    {
+      "date": "2026-11-17",
+      "product": "atlas",
+      "title": ".NET string deobfuscation",
+      "summary": "Atlas decrypts strings hidden behind IL decryptor routines in .NET samples.",
+      "tags": [
+        "Analysis"
+      ]
+    },
+    {
+      "date": "2026-11-16",
+      "product": "atlas",
+      "title": "Recipes",
+      "summary": "Reusable decoding recipes, run in the container and audited. Escalate tries recipes first, and learned ones join the pipeline.",
+      "tags": [
+        "Analysis"
+      ]
+    },
+    {
+      "date": "2026-11-16",
+      "product": "atlas",
+      "title": ".NET crypter unpacker",
+      "summary": "A static unpacker recovers payloads from .NET crypters for the static pass to analyse.",
+      "tags": [
+        "Analysis"
+      ]
+    },
+    {
+      "date": "2026-11-13",
+      "product": "atlas",
+      "title": "Two results, no Suspicious",
+      "summary": "A file is either proven malicious or not proven. Atlas never calls a file clean.",
+      "tags": [
+        "Verdicts"
+      ],
+      "picture": {
+        "kind": "card",
+        "alt": "Sketch of the two Atlas results: proven malicious, or not proven",
+        "title": "Result",
+        "rows": [
+          [
+            "Proven malicious",
+            "With cited evidence"
+          ],
+          [
+            "Not proven",
+            "Never called clean"
+          ]
+        ]
+      }
+    },
+    {
+      "date": "2026-11-12",
+      "product": "atlas",
+      "title": "Unpacked payloads become layers",
+      "summary": "A reviewed unpacker turns a packed file’s payload into a layer the static pass analyses.",
+      "tags": [
+        "Escalate"
+      ]
+    },
+    {
+      "date": "2026-11-11",
+      "product": "atlas",
+      "title": "Vendor accuracy benchmark",
+      "summary": "A benchmark against vendor answers, plus search and an upload queue in Studio.",
+      "tags": [
+        "Benchmark"
+      ]
+    },
+    {
+      "date": "2026-11-09",
+      "product": "atlas",
+      "title": "Escalate and Replay",
+      "summary": "Escalate a file from Studio and replay the run. Studio fits phone screens and maps every byte.",
+      "tags": [
+        "Studio",
+        "Escalate"
+      ]
+    },
+    {
+      "date": "2026-11-08",
+      "product": "atlas",
+      "title": "Sandbox in its own VM",
+      "summary": "The sandbox broker runs in its own VM, behind a token, with a tighter seccomp profile.",
+      "tags": [
+        "Sandbox"
+      ]
+    },
+    {
+      "date": "2026-11-03",
+      "product": "atlas",
+      "title": "Atlas Studio",
+      "summary": "Studio replaces the canvas workbench, and Atlas ships to production as release images.",
+      "tags": [
+        "Studio"
+      ]
+    },
+    {
+      "date": "2026-11-01",
+      "product": "atlas",
+      "title": "Evidence you can verify",
+      "summary": "atlas.evidence/v1 with a verify command, config extractors, and a benchmark of whether Atlas evidence makes LLMs more accurate.",
+      "tags": [
+        "Evidence",
+        "Benchmark"
+      ]
+    },
+    {
+      "date": "2026-11-01",
+      "product": "atlas",
+      "title": "JavaScript loader emulation",
+      "summary": "JavaScript loaders run in an emulator inside their own sandbox image.",
+      "tags": [
+        "Sandbox",
+        "Analysis"
+      ]
+    },
+    {
+      "date": "2026-10-27",
+      "product": "atlas",
+      "title": "Diff, next and a corpus",
+      "summary": "atlas diff compares two runs, atlas next asks what comes next, and a corpus of ten published cases.",
+      "tags": [
+        "Analysis"
+      ]
+    },
+    {
+      "date": "2026-10-21",
+      "product": "atlas",
+      "title": "Sign in with Mainframe",
+      "summary": "Atlas signs in through Mainframe over OIDC and admits only its one owner.",
+      "tags": [
+        "Identity"
+      ]
+    },
+    {
+      "date": "2026-09-25",
+      "product": "atlas",
+      "title": "Investigation store",
+      "summary": "A PostgreSQL store and an admin plane for investigations."
+    },
+    {
+      "date": "2026-09-21",
+      "product": "atlas",
+      "title": "Verdicts, YARA and Go",
+      "summary": "A Verdict primitive, YARA matching and Go support, plus fixes for a false positive.",
+      "tags": [
+        "Verdicts",
+        "Analysis"
+      ]
+    },
+    {
+      "date": "2026-09-17",
+      "product": "atlas",
+      "title": "Rebuilt as a static pipeline",
+      "summary": "Atlas was rebuilt as a composable static-analysis pipeline that reads .NET, PDF and scripts.",
+      "tags": [
+        "Analysis"
+      ]
+    },
+    {
+      "date": "2026-08-27",
+      "product": "atlas",
+      "title": ".NET analysis",
+      "summary": "A .NET analysis chain, with generated detection rules checked before use.",
+      "tags": [
+        "Analysis"
+      ]
+    },
+    {
+      "date": "2026-06-10",
+      "product": "atlas",
+      "title": "A web UI",
+      "summary": "A React UI on top of a graph-based analysis pipeline."
+    },
+    {
+      "date": "2026-05-30",
+      "product": "atlas",
+      "title": "Atlas begins",
+      "summary": "The first malware analysis pipeline: static workers, ATT&CK mapping and AI-written reports.",
+      "tags": [
+        "Analysis"
+      ]
+    }
+  ]
+}

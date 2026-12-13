@@ -2,13 +2,13 @@
   "openapi": "3.1.0",
   "info": {
     "title": "szejo API",
-    "version": "1.0.0-draft.6",
+    "version": "1.0.0-draft.7",
     "x-contract": "szejo.api/v1",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "description": "One contract for bot, build and atlas. Home: szejo-build api/. Draft: nothing here is final until sy merges it."
+    "description": "One contract for bot, build and atlas, and the static files the site publishes. Home: szejo-build api/. Draft: nothing here is final until sy merges it."
   },
   "servers": [
     {
@@ -32,6 +32,10 @@
     {
       "name": "atlas",
       "description": "Later. Malware triage"
+    },
+    {
+      "name": "site",
+      "description": "The portfolio site. Static files its build writes; no server, no token, no audit event"
     }
   ],
   "security": [
@@ -7048,6 +7052,29 @@
           }
         }
       }
+    },
+    "/v1/changelog": {
+      "get": {
+        "tags": [
+          "site"
+        ],
+        "operationId": "siteChangelog",
+        "summary": "Everything that shipped across SZEJO, newest first. A static file, not a server route: the portfolio build writes it to /v1/changelog.json from the same entries as its /changelog page.",
+        "x-static": "/v1/changelog.json",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The changelog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changelog"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -9556,6 +9583,186 @@
             "type": "string",
             "maxLength": 500,
             "description": "Why a deploy was rejected, failed or rolled back. Never a value"
+          }
+        }
+      },
+      "ChangelogEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "product",
+          "title",
+          "summary"
+        ],
+        "description": "One shipped change. Only facts from merged work, public-safe: no private code, hosts or secrets",
+        "properties": {
+          "date": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "description": "The Singapore day the work merged, YYYY-MM-DD"
+          },
+          "product": {
+            "type": "string",
+            "enum": [
+              "atlas",
+              "bot",
+              "build",
+              "site"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "picture": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "src",
+                  "alt",
+                  "width",
+                  "height"
+                ],
+                "description": "A screenshot of SZEJO's own work, served by the site under /changelog/",
+                "properties": {
+                  "kind": {
+                    "const": "shot"
+                  },
+                  "src": {
+                    "type": "string",
+                    "pattern": "^/changelog/[^/]+$"
+                  },
+                  "alt": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "width": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "height": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "phone": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "alt",
+                  "lines"
+                ],
+                "description": "A sketch of a terminal: real commands, drawn from text",
+                "properties": {
+                  "kind": {
+                    "const": "terminal"
+                  },
+                  "alt": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "lines": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "alt",
+                  "title",
+                  "rows"
+                ],
+                "description": "A sketch of a screen: a titled card of label and value rows, with up to two buttons",
+                "properties": {
+                  "kind": {
+                    "const": "card"
+                  },
+                  "alt": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "rows": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2
+                    }
+                  },
+                  "actions": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 2
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "Changelog": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangelogEntry"
+            },
+            "description": "Newest first"
           }
         }
       }
