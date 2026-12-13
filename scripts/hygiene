@@ -73,6 +73,7 @@ ALLOWED_HOST_SUFFIXES = (
     "pythonhosted.org",
     "docker.com",
     "apache.org",
+    "sil.org",
 )
 BARE_HOST = re.compile(
     r"(?<![A-Za-z0-9@./])((?:[a-z0-9-]+\.)+"

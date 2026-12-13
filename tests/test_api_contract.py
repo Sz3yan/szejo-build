@@ -572,6 +572,7 @@ def test_every_route_scope_is_in_the_catalogue():
 def test_build_scopes_are_group_action():
     build = {name for name in SPEC["x-scopes"] if name.startswith("build:")}
     assert build == {
+        "build:read",
         "build:doctor",
         "build:discover",
         "build:sandbox",

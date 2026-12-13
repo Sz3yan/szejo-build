@@ -8,7 +8,7 @@ runs=${SZB_RUNS:-/tmp/verify-szejo-build}
 issuer=https://mainframe.example.com
 
 usage() {
-  echo "usage: szb env | check [base-ref] | up <name> | doctor <name> | token [--person] [--step-up] <scope>... | down <name>" >&2
+  echo "usage: szb env | check [base-ref] | up <name> | seed <name> | doctor <name> | token [--person] [--step-up] <scope>... | down <name>" >&2
   exit 2
 }
 
@@ -154,6 +154,85 @@ up() {
   exit 1
 }
 
+seed() {
+  local dir=$runs/${1:?name}
+  [ -f "$dir/run.env" ] || { echo "seed: no run at $dir; run szb up $1 first" >&2; exit 1; }
+  printf 'ok\n' > "$dir/mf/health"
+  PYTHONPATH="$repo/src" python3 - "$dir" <<'PY'
+import json
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from szejo import apps, builder, hostconfig, metrics, production
+from szejo.discovery import find_szejo_paths
+from szejo.hostconfig import HostConfig
+from szejo.schemautil import atomic_write_text, dumps_json
+
+run = Path(sys.argv[1])
+paths = find_szejo_paths(run / "host")
+port = int(json.loads((run / "host/.szejo/bot.json").read_text())["url"].rsplit(":", 1)[1])
+hostconfig.save(paths, HostConfig(suffix="build.example.internal", listen="127.0.0.1", port=port))
+app = apps.App(name="shop", repo="octo/shop", production_branch="main")
+atomic_write_text(apps.apps_dir(paths) / "shop.json", dumps_json(app.document()))
+now = datetime.now(UTC)
+
+
+def stamp(minutes):
+    return (now - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+live, kept, ready, waiting, refused = (
+    "a1b2c3d" + "0" * 33,
+    "9f8e7d6" + "0" * 33,
+    "4c5d6e7" + "0" * 33,
+    "e7f6a55" + "0" * 33,
+    "d41c0b2" + "0" * 33,
+)
+branches = {
+    "main": {"commit": live, "seen_at": stamp(130), "label": "main",
+             "build": {"commit": live, "status": "built", "seconds": 74}},
+    "new-login": {"commit": ready, "seen_at": stamp(48), "label": "new-login",
+                  "build": {"commit": ready, "status": "built", "seconds": 52},
+                  "preview": {"commit": ready, "status": "healthy"}},
+    "fix-cart": {"commit": waiting, "seen_at": stamp(3), "label": "fix-cart"},
+    "local-config": {"commit": refused, "seen_at": stamp(3 * 24 * 60), "label": "local-config",
+                     "build": {"commit": refused, "status": "blocked", "seconds": 2}},
+}
+atomic_write_text(apps.state_path(paths, "shop"),
+                  dumps_json({"version": 1, "checked_at": stamp(1), "branches": branches}))
+logs = {
+    live: ["build shop main " + live, "secret scan: nothing found", "compose check: 1 service, port 3000",
+           "image szejo-shop:a1b2c3d built"],
+    ready: ["build shop new-login " + ready, "secret scan: nothing found", "compose check: 1 service, port 3000",
+            "image szejo-shop:4c5d6e7 built"],
+    refused: ["build shop local-config " + refused, "secret scan found possible secrets, values hidden:",
+              "  .env:3  generic-api-key"],
+}
+for commit, lines in logs.items():
+    atomic_write_text(builder.log_path(paths, "shop", commit), "\n".join(lines) + "\n")
+
+
+def release(commit, minutes):
+    return {"commit": commit, "branch": "main", "project": production.project_name("shop", commit),
+            "promoted_at": stamp(minutes)}
+
+
+production.save(paths, "shop", {"current": release(live, 125), "previous": [release(kept, 2 * 24 * 60)]})
+project = production.project_name("shop", live)
+for minutes, total, errors in ((23 * 60, 1000, 4), (1, 2370, 10)):
+    text = "\n".join([
+        f'envoy_cluster_upstream_rq_total{{envoy_cluster_name="{project}"}} {total}',
+        f'envoy_cluster_upstream_rq_xx{{envoy_response_code_class="5",envoy_cluster_name="{project}"}} {errors}',
+        f'envoy_cluster_upstream_rq_time_bucket{{envoy_cluster_name="{project}",le="50"}} {total * 6 // 10}',
+        f'envoy_cluster_upstream_rq_time_bucket{{envoy_cluster_name="{project}",le="250"}} {total}',
+        f'envoy_cluster_upstream_rq_time_bucket{{envoy_cluster_name="{project}",le="+Inf"}} {total}',
+    ])
+    metrics.sample(paths, fetch=lambda t=text: t, stats=dict, now=lambda m=minutes: now - timedelta(minutes=m))
+print("seeded app shop: live a1b2c3d, kept 9f8e7d6, branches new-login (ready), fix-cart (waiting), local-config (refused)")
+PY
+}
+
 alive() {
   [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null
 }
@@ -223,6 +302,7 @@ case "${1:-}" in
   env) pyenv "$repo" ;;
   check) shift; check "$@" ;;
   up) shift; up "$@" ;;
+  seed) shift; seed "$@" ;;
   doctor) shift; doctor "$@" ;;
   token) shift; token "$@" ;;
   down) shift; down "$@" ;;

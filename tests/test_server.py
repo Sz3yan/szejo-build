@@ -27,6 +27,7 @@ REGISTRY = Registry().with_resource(
 )
 SANDBOX = "sb-fake01"
 ROUTES = [
+    ("GET", "/v1/build/apps", "/v1/build/apps", None),
     ("GET", "/v1/build/doctor", "/v1/build/doctor", None),
     ("GET", "/v1/build/services", "/v1/build/services", None),
     ("POST", "/v1/build/services/{id}/register", "/v1/build/services/example-api/register", None),

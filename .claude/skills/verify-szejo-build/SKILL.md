@@ -23,6 +23,7 @@ $szb down pr                    # stop both, keep evidence
 
 - `szb check [base]` needs nothing running. It builds the environment the repo expects without installing anything: `PYTHONPATH=src` (szejo is not pip-installed here), `bin/` on `PATH` (for `szejo` in `scripts/verify-smoke`), and a shim in `/tmp/szb-shim` so `python3 -m ruff` runs the `ruff` binary when ruff is not a Python module. `eval "$(szb env)"` gives you the same environment by hand.
 - `szb up <name>` makes a scratch host dir (`.szejo/schemas` copied from the repo, a `bot.json` pointing at the stub), serves the fixture JWKS and an empty revocation list from `python3 -m http.server`, and starts `python3 -m szejo.daemon --port <free>` in that dir with this tree's `src/`. Ready means `GET /v1/build/health` answered 200; it prints the URL. The stub is `tests/mainframe_fixture.py`'s published test key, issuer `https://mainframe.example.com`, so tokens from `szb token` verify and nothing real does.
+- `szb seed <name>` adds one app, `shop`, to the run's host dir: a live and a kept release, three branches (ready with a healthy preview, waiting, refused by the secret scan), build logs and two metrics samples. Console journeys need it.
 - The `szejo` CLI needs no launch. Each journey runs in its own `mktemp -d` host dir so it never reads the repo's own `.szejo/`.
 
 ## Doctor
@@ -46,7 +47,7 @@ Put proof in `$SZB_EVIDENCE` (or the `check-*` folder `szb check` prints): the e
 - No Docker daemon, no `gitleaks`, no `sops`. 67 tests fail on main for those reasons alone (gitleaks 47, sops and age 9, Docker 11) and 21 skip. `szb check` runs pytest on the PR head and on its merge base and fails only on a test that fails at head and not at base. Report the rest as inconclusive here, never as passed.
 - `types-jsonschema` is not installed, so mypy reports `import-untyped` for jsonschema. `szb check` reruns mypy without that code and marks mypy and the ratchet PARTIAL.
 - `make gate` downloads gitleaks, and installs are not allowed here, so the gate is INCONCLUSIVE. `make gate`, `make verify-pr PR=<n>` and the Docker journeys (build, preview, promote, rollback, sandboxes) run only on a host with Docker and gitleaks.
-- No browser. Console pages are proven by served HTML and curl, not screenshots.
+- No browser. Console pages are proven by served HTML, curl and node running the page's own `view()`, not screenshots.
 
 ## Verified, and when a PR may auto-merge
 
