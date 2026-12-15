@@ -27,7 +27,7 @@ Preconditions:
 - **All steps.** Run `szb check origin/main` (or the stacked base). One line per step, then `verdict:`. Exit 1 only on `FAIL`.
 - **Pytest base comparison.** Open `failing-new.txt` in the printed folder. It must be empty. `failing-head.txt` and `failing-base.txt` list what fails at each commit here.
 - **Markers.** `-m docker` tests (test_deploy, test_server, test_sandbox_escape, test_sandbox_egress) skip or error without a Docker daemon. `-m bot` (test_bot_live) skips unless `SZEJO_BOT_URL`, `SZEJO_BOT_ISSUER`, `SZEJO_BOT_TOKEN` point at a running szejo-bot. The skip reasons are in `pytest-head.log` (`-rs`).
-- **Tool-bound failures on main here.** gitleaks: test_gate, test_deploy, test_builder, test_previews, test_promote, test_history (47). sops or age: test_secrets, test_compose (9). Docker: test_sandbox_egress (11 errors).
+- **Tool-bound failures on main here.** gitleaks: test_gate, test_deploy, test_builder, test_previews, test_promote, test_history (47). sops or age: test_secrets, test_compose (9). Docker: the `-m docker` tests error until a daemon runs; `scripts/cloud-setup` starts one and builds the sandbox test images from Docker Hub images only (gcc:14, alpine:3.20.3, curlimages/curl), so no package mirror is needed.
 - **Protected paths.** `protected` prints `WAITS-FOR-SY` with the paths when the diff touches gate machinery or deletes a test.
 - **Full gate.** Only with `gitleaks` on `PATH` and `docker info` working: `szb check` runs `scripts/gate run`, which stamps `.git/local-gate-pass`. Then `make verify-pr PR=<n>` reruns it in a clean clone with the gate from main.
 
