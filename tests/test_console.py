@@ -334,3 +334,90 @@ def test_szejod_leaves_bot_routes_to_the_router(client: Client) -> None:
         status, _, body = client.get(target, token=person)
         assert status == 404
         assert json.loads(body)["error"]["code"] == "not_found"
+
+
+CONSOLE_ORIGIN = "https://console.example.com"
+
+
+@pytest.fixture
+def cross(paths: SzejoPaths) -> Iterator[Client]:
+    settings = server.Settings(port=0, console_origin=CONSOLE_ORIGIN)
+    service = server.Service(paths, mf.verifier(), settings)
+    service.probe = lambda url, host: 0
+    httpd = server.make_server(service, "127.0.0.1", 0, allow_non_loopback=False)
+    thread = threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.05})
+    thread.start()
+    try:
+        yield Client(f"http://127.0.0.1:{httpd.server_address[1]}", audit.resolve_path(paths.root))
+    finally:
+        httpd.shutdown()
+        thread.join()
+        httpd.server_close()
+
+
+def _call(
+    client: Client, path: str, method: str, headers: dict[str, str]
+) -> tuple[int, dict[str, str]]:
+    request = urllib.request.Request(client.base + path, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(request, timeout=10) as response:
+            return response.status, dict(response.headers)
+    except urllib.error.HTTPError as exc:
+        return exc.code, dict(exc.headers)
+
+
+def test_the_console_origin_may_read_get_routes_from_a_browser(cross: Client) -> None:
+    ask = {
+        "Origin": CONSOLE_ORIGIN,
+        "Access-Control-Request-Method": "GET",
+        "Access-Control-Request-Headers": "authorization",
+        "Access-Control-Request-Private-Network": "true",
+    }
+    status, head = _call(cross, "/v1/build/apps", "OPTIONS", ask)
+    assert status == 204
+    assert head["Access-Control-Allow-Origin"] == CONSOLE_ORIGIN
+    assert head["Access-Control-Allow-Methods"] == "GET"
+    assert head["Access-Control-Allow-Headers"] == "Authorization"
+    assert head["Access-Control-Allow-Private-Network"] == "true"
+    assert cross.events() == []
+    status, head = _call(
+        cross,
+        "/v1/build/apps",
+        "GET",
+        {"Origin": CONSOLE_ORIGIN, "Authorization": f"Bearer {token('build:read')}"},
+    )
+    assert status == 200
+    assert head["Access-Control-Allow-Origin"] == CONSOLE_ORIGIN
+    assert head["Vary"] == "Origin"
+
+
+def test_other_origins_and_writes_get_no_browser_access(cross: Client) -> None:
+    for origin, method in (("https://evil.example.com", "GET"), (CONSOLE_ORIGIN, "POST")):
+        ask = {"Origin": origin, "Access-Control-Request-Method": method}
+        status, head = _call(cross, "/v1/build/apps", "OPTIONS", ask)
+        assert status == 405
+        assert "Access-Control-Allow-Origin" not in head
+    status, head = _call(cross, "/v1/build/apps", "GET", {"Origin": "https://evil.example.com"})
+    assert status == 401
+    assert "Access-Control-Allow-Origin" not in head
+
+
+def test_szejod_answers_no_browser_from_elsewhere_without_a_console_origin(client: Client) -> None:
+    ask = {"Origin": CONSOLE_ORIGIN, "Access-Control-Request-Method": "GET"}
+    status, head = _call(client, "/v1/build/apps", "OPTIONS", ask)
+    assert status == 405
+    assert "Access-Control-Allow-Origin" not in head
+
+
+def test_the_worker_serves_the_same_files_as_szejod() -> None:
+    worker = (ROOT / "console" / "worker.js").read_text(encoding="utf-8")
+    found = re.search(r"export const SUFFIXES = \[([^\]]*)\];", worker)
+    assert found is not None
+    assert re.findall(r"'([^']+)'", found.group(1)) == list(server.CONSOLE_TYPES)
+    assert "connect-src" in worker and "frame-ancestors 'none'" in worker
+    config = (ROOT / "console" / "wrangler.jsonc").read_text(encoding="utf-8")
+    body = json.loads("\n".join(line for line in config.splitlines() if not line.startswith("//")))
+    assert body["assets"]["directory"] == "../ui"
+    assert body["assets"]["run_worker_first"] is True
+    assert (body["workers_dev"], body["preview_urls"]) == (False, False)
+    assert '<meta name="szejo-api" content="">' in (UI / "index.html").read_text(encoding="utf-8")
