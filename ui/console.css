@@ -98,8 +98,20 @@ a {
   .body {
     grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
     grid-template-areas: 'deps facts' 'deps health';
+    /* A long Deploys list grows the second row, so Health sits right under the facts. */
+    grid-template-rows: auto 1fr;
     align-items: start;
   }
+}
+
+/* Build logs wrap inside their panel instead of running off a narrow screen. */
+.a-deps .sz-log {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.a-deps .sz-log > * {
+  min-width: 0;
 }
 
 .a-facts {
