@@ -1,3 +1,2 @@
-FROM alpine:3.20.3
-RUN apk add --no-cache curl
+FROM curlimages/curl:8.11.1
 USER 65534:65534
