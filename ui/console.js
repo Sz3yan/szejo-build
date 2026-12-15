@@ -20,8 +20,8 @@ const REASONS = {
 };
 
 /**
- * @typedef {{commit: string, branch: string, promoted_at: string}} Release
- * @typedef {{branch: string, commit: string, seen_at: string, build: string, build_seconds: number | null,
+ * @typedef {{commit: string, message: string | null, author: string | null, branch: string, promoted_at: string}} Release
+ * @typedef {{branch: string, commit: string, message: string | null, author: string | null, seen_at: string, build: string, build_seconds: number | null,
  *   preview: string | null, preview_address: string | null, log: string[]}} Branch
  * @typedef {{hours: number, requests: number, error_rate: number | null, p95_ms: number | null}} Health
  * @typedef {{name: string, repo: string, production_branch: string, address: string, live: Release | null,
@@ -105,6 +105,16 @@ function appTone(app) {
 }
 
 /**
+ * A row's second line: what it is, its branch when the title is the commit message, and who wrote it.
+ * @param {string | null} label
+ * @param {{branch: string, message: string | null, author: string | null}} entry
+ */
+function byline(label, entry) {
+  const parts = [label, entry.message ? entry.branch : label ? null : 'branch', entry.author];
+  return parts.filter((part) => part).join(' · ');
+}
+
+/**
  * Everything the page says about one app.
  * @param {App} app
  * @param {number} now
@@ -116,9 +126,9 @@ export function view(app, now) {
   if (live) {
     rows.push({
       at: live.promoted_at,
-      title: live.branch,
+      title: live.message ?? live.branch,
       sha: short(live.commit),
-      meta: 'production',
+      meta: byline('production', live),
       status: app.up ? 'Live' : 'Live · not answering',
       tone: app.up ? 'good' : 'bad',
       chips: [{ text: 'production', tone: 'good' }],
@@ -134,9 +144,9 @@ export function view(app, now) {
     if (state.says) news.push({ text: `${branch.branch} ${state.says}`, order: ORDER[state.tone] });
     rows.push({
       at: branch.seen_at,
-      title: branch.branch,
+      title: branch.message ?? branch.branch,
       sha: short(branch.commit),
-      meta: branch.branch === app.production_branch ? 'not promoted yet' : 'branch',
+      meta: byline(branch.branch === app.production_branch ? 'not promoted yet' : null, branch),
       status: state.status,
       tone: state.tone,
       chips: branch.preview_address
@@ -151,9 +161,9 @@ export function view(app, now) {
   for (const kept of app.kept) {
     rows.push({
       at: kept.promoted_at,
-      title: kept.branch,
+      title: kept.message ?? kept.branch,
       sha: short(kept.commit),
-      meta: 'earlier production',
+      meta: byline('earlier production', kept),
       status: 'Kept',
       tone: 'idle',
       chips: [{ text: 'kept for roll back', tone: null }],
@@ -175,7 +185,7 @@ export function view(app, now) {
   const facts = [
     { key: 'Address', value: host(app.address), sub: `${app.repo} · deploys from ${app.production_branch}` },
     live
-      ? { key: 'Live version', value: short(live.commit), sub: `From ${live.branch}, promoted ${when(live.promoted_at, now).toLowerCase()}` }
+      ? { key: 'Live version', value: short(live.commit), sub: `${live.message ? `${live.message} · ` : `From ${live.branch}, `}promoted ${when(live.promoted_at, now).toLowerCase()}` }
       : { key: 'Live version', value: 'None yet', sub: `szejo promote ${app.name} <branch>` },
     app.kept.length
       ? { key: 'Roll back to', value: short(app.kept[0].commit), sub: `${app.kept.length} earlier ${app.kept.length === 1 ? 'release' : 'releases'} kept` }

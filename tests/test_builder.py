@@ -92,6 +92,8 @@ def test_each_new_commit_is_built_once(
     assert builder.build_pending(paths) == []
     log = builder.log_path(paths, "demo", head).read_text(encoding="utf-8")
     assert "secret scan: nothing found" in log and "step 1/2 done" in log
+    assert builder.about(paths, "demo", head) == {"message": "v1", "author": "t"}
+    assert builder.about(paths, "demo", "0" * 40) == {"message": None, "author": None}
     assert not (paths.szejo_dir / "state" / "demo" / "src" / head).exists()
     saved = json.loads(builder.compose_path(paths, "demo", head).read_text(encoding="utf-8"))
     assert saved["config"]["services"]["web"]["expose"] == ["8080"]

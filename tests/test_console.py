@@ -111,6 +111,12 @@ def _seed(paths: SzejoPaths) -> None:
     )
     log = [f"step {n}" for n in range(60)] + ["secret scan: nothing found"]
     atomic_write_text(builder.log_path(paths, "shop", READY), "\n".join(log) + "\n")
+    for commit, message, author in (
+        (LIVE, "Ship the new checkout", "Sze Yan"),
+        (READY, "Sign in with a passkey", "Sze Yan"),
+    ):
+        about = {"message": message, "author": author}
+        atomic_write_text(builder.about_path(paths, "shop", commit), dumps_json(about))
 
     def release(commit: str, at: str) -> dict[str, Any]:
         project = production.project_name("shop", commit)
@@ -169,9 +175,16 @@ def test_apps_read_shows_what_build_knows_about_each_app(paths: SzejoPaths, clie
     _seed(paths)
     (shop,) = _apps(client)["apps"]
     assert shop["address"] == "http://shop.build.example.internal"
-    assert shop["live"] == {"commit": LIVE, "branch": "main", "promoted_at": "2026-12-12T20:41:00Z"}
+    assert shop["live"] == {
+        "commit": LIVE,
+        "message": "Ship the new checkout",
+        "author": "Sze Yan",
+        "branch": "main",
+        "promoted_at": "2026-12-12T20:41:00Z",
+    }
     assert shop["up"] is True
     assert [entry["commit"] for entry in shop["kept"]] == [KEPT]
+    assert (shop["kept"][0]["message"], shop["kept"][0]["author"]) == (None, None)
     assert shop["health"] == {"hours": 24, "requests": 200, "error_rate": 1.0, "p95_ms": 91.0}
     rows = {row["branch"]: row for row in shop["branches"]}
     assert [row["branch"] for row in shop["branches"]] == [
@@ -186,6 +199,8 @@ def test_apps_read_shows_what_build_knows_about_each_app(paths: SzejoPaths, clie
     ready = rows["new-login"]
     assert (ready["build"], ready["preview"]) == ("built", "healthy")
     assert ready["preview_address"] == "http://new-login.shop.build.example.internal"
+    assert (ready["message"], ready["author"]) == ("Sign in with a passkey", "Sze Yan")
+    assert rows["fix-cart"]["message"] is None
     assert len(ready["log"]) == 40
     assert ready["log"][-1] == "secret scan: nothing found"
     assert rows["main"]["log"] == []

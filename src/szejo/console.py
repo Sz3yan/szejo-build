@@ -15,8 +15,10 @@ RELEASE_FIELDS = ("commit", "branch", "promoted_at")
 Probe = Callable[[str, str], int]
 
 
-def _release(entry: dict[str, Any]) -> dict[str, Any]:
-    return {name: entry[name] for name in RELEASE_FIELDS}
+def _release(paths: SzejoPaths, app: str, entry: dict[str, Any]) -> dict[str, Any]:
+    found = {name: entry[name] for name in RELEASE_FIELDS}
+    found.update(builder.about(paths, app, entry["commit"]))
+    return found
 
 
 def _health(samples: list[dict[str, Any]], project: str) -> dict[str, Any] | None:
@@ -63,6 +65,7 @@ def _branch(
     return {
         "branch": name,
         "commit": info["commit"],
+        **builder.about(paths, app, info["commit"]),
         "seen_at": info["seen_at"],
         "build": build,
         "build_seconds": seconds,
@@ -93,9 +96,9 @@ def _app(
         "repo": app.repo,
         "production_branch": app.production_branch,
         "address": config.url(host),
-        "live": _release(current) if current else None,
+        "live": _release(paths, app.name, current) if current else None,
         "up": up,
-        "kept": [_release(entry) for entry in state["previous"]],
+        "kept": [_release(paths, app.name, entry) for entry in state["previous"]],
         "health": _health(samples, current["project"]) if current else None,
         "branches": [_branch(paths, config, app.name, name, branches[name]) for name in order],
     }
