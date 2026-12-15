@@ -51,6 +51,7 @@ CONSOLE_TYPES = {
     ".woff2": "font/woff2",
     ".txt": "text/plain; charset=utf-8",
 }
+PREFLIGHT_SECONDS = 600
 CONSOLE_POLICY = (
     "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
     "connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; "
@@ -83,6 +84,7 @@ class Settings:
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
     exec_timeout: int = DEFAULT_EXEC_TIMEOUT
+    console_origin: str | None = None
 
 
 @dataclass
@@ -207,6 +209,7 @@ def load_settings(paths: SzejoPaths) -> Settings:
         host=raw["host"],
         port=raw["port"],
         exec_timeout=raw.get("exec_timeout_seconds", DEFAULT_EXEC_TIMEOUT),
+        console_origin=raw.get("console_origin"),
     )
 
 
@@ -417,6 +420,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Szejo-Audit-Event", event_id)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if self.command == "GET" and self._console_origin():
+            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+            self.send_header("Vary", "Origin")
         if status == 401:
             self.send_header("WWW-Authenticate", 'Bearer realm="szejo"')
         if payload is not None:
@@ -480,8 +486,34 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 self.send_error(500)
 
+    def _console_origin(self) -> bool:
+        origin = self.service.settings.console_origin
+        return origin is not None and self.headers.get("Origin") == origin
+
+    def _preflight(self, path: str) -> bool:
+        if self.command != "OPTIONS" or not self._console_origin():
+            return False
+        if self.headers.get("Access-Control-Request-Method") != "GET":
+            return False
+        route, _, _ = self.service.match("GET", path)
+        if route is None:
+            return False
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+        self.send_header("Access-Control-Allow-Methods", "GET")
+        self.send_header("Access-Control-Allow-Headers", "Authorization")
+        self.send_header("Access-Control-Max-Age", str(PREFLIGHT_SECONDS))
+        if self.headers.get("Access-Control-Request-Private-Network") == "true":
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Vary", "Origin")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
+
     def _serve(self) -> None:
         path = urlsplit(self.path).path
+        if self._preflight(path):
+            return
         if self.command in ("GET", "HEAD") and path in self.service.console:
             self._send_file(self.service.console[path])
             return

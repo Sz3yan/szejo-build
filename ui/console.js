@@ -4,6 +4,9 @@
 // every word; paint() and paintSecurity() only fill templates.
 
 const TOKEN_KEY = 'szejo.token';
+// Where build's API is. Empty when szejod serves this page itself; the Worker at console.example.com
+// fills in the tailnet address, or 'none' when it has none set.
+const API = document.querySelector('meta[name="szejo-api"]')?.getAttribute('content') ?? '';
 const TINT = { good: 'tint-moss', busy: 'tint-ocean', bad: 'tint-coral', idle: 'tint-faint' };
 const ORDER = { good: 0, busy: 1, bad: 2, idle: 3 };
 const BOT_READS = {
@@ -432,7 +435,7 @@ function say(text) {
  */
 async function read(path, headers) {
   try {
-    const response = await fetch(path, { headers, cache: 'no-store' });
+    const response = await fetch(API + path, { headers, cache: 'no-store' });
     return { status: response.status, body: await response.json().catch(() => null) };
   } catch {
     return { status: 0, body: null };
@@ -442,7 +445,9 @@ async function read(path, headers) {
 /** @param {Record<string, string>} headers */
 async function loadDeploys(headers) {
   const answer = await read('/v1/build/apps', headers);
-  if (answer.status === 0) return say('build could not be reached.');
+  if (answer.status === 0) {
+    return say(API ? 'build could not be reached. Open this page on a device that is on your tailnet.' : 'build could not be reached.');
+  }
   if (answer.status === 401) return say('Your sign-in has ended. Sign in through Mainframe again.');
   if (answer.status === 403) return say('This sign-in cannot read build: it needs the build:read scope.');
   if (answer.status !== 200) return say(`build answered ${answer.status}, so nothing is shown.`);
@@ -463,6 +468,7 @@ async function loadSecurity(headers) {
 }
 
 async function start() {
+  if (API === 'none') return say('This console has no build address set yet.');
   const token = window.sessionStorage.getItem(TOKEN_KEY);
   if (!token) return say('Sign in through Mainframe to see your apps.');
   const headers = { Authorization: `Bearer ${token}` };
