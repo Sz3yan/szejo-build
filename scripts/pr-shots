@@ -36,7 +36,7 @@ for (const pair of pairs) {
   const name = pair.slice(0, at);
   const url = pair.slice(at + 1);
   for (const [size, device] of Object.entries(sizes)) {
-    const page = await browser.newPage({ ...device, deviceScaleFactor: 2 });
+    const page = await browser.newPage({ ...device, deviceScaleFactor: 2, reducedMotion: 'reduce' });
     await page.addInitScript((items) => {
       for (const [key, value] of Object.entries(items)) window.sessionStorage.setItem(key, value);
     }, session);
@@ -45,10 +45,10 @@ for (const pair of pairs) {
     if (status >= 400 || status === 0) failed += 1;
     await page.evaluate(async () => {
       for (let y = 0; y < document.documentElement.scrollHeight; y += window.innerHeight) {
-        window.scrollTo(0, y);
+        window.scrollTo({ top: y, behavior: 'instant' });
         await new Promise((done) => setTimeout(done, 150));
       }
-      window.scrollTo(0, 0);
+      window.scrollTo({ top: 0, behavior: 'instant' });
     });
     await page.waitForLoadState('networkidle');
     await page.screenshot({ path: `${out}/${name}-${size}.png`, fullPage: true });
