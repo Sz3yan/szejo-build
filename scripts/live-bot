@@ -1,0 +1,151 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from types import ModuleType
+
+ROOT = Path(os.environ.get("SZEJO_LIVE_BOT_ROOT", Path(tempfile.gettempdir()) / "szejo-live-bot"))
+ENV_FILE = ROOT / "bot.env"
+SERVICE, NAME = "example", "live-check"
+SCOPES = ("build:doctor", f"bot:vault:read:{SERVICE}")
+
+
+def fail(message: str) -> int:
+    print(f"live-bot: {message}", file=sys.stderr)
+    return 1
+
+
+def bot_python(checkout: Path) -> Path:
+    venv = ROOT / "venv"
+    if not (venv / "bin" / "python3").exists():
+        subprocess.run(
+            [str(checkout / "scripts" / "verify-bootstrap"), str(venv)], cwd=checkout, check=True
+        )
+    return venv / "bin" / "python3"
+
+
+def load_drive(checkout: Path) -> ModuleType:
+    path = checkout / ".claude" / "skills" / "verify-szejo-bot" / "drive.py"
+    spec = importlib.util.spec_from_file_location("drive", path)
+    if spec is None or spec.loader is None:
+        raise SystemExit(f"live-bot: no drive.py at {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["drive"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def bot_cli(run: object, env: dict[str, str], *args: str) -> dict[str, object]:
+    done = subprocess.run(
+        [sys.executable, "-m", "szejo_bot.cli", *args],
+        env=env,
+        cwd=run.scratch,  # type: ignore[attr-defined]
+        capture_output=True,
+        text=True,
+    )
+    if done.returncode != 0:
+        raise SystemExit(f"live-bot: szejo-bot {' '.join(args[:2])} failed: {done.stderr.strip()}")
+    answer: dict[str, object] = json.loads(done.stdout)
+    return answer
+
+
+def up(checkout: Path) -> int:
+    if (ROOT / "run").exists():
+        return fail(f"a bot is already up; run `scripts/live-bot down` first ({ROOT})")
+    ROOT.mkdir(parents=True, exist_ok=True)
+    python = bot_python(checkout)
+    if Path(sys.prefix).resolve() != python.parent.parent.resolve():
+        os.execv(str(python), [str(python), __file__, "up", str(checkout)])
+    os.chdir(checkout)
+    drive = load_drive(checkout)
+    launched = subprocess.run(
+        [sys.executable, str(Path(drive.__file__)), "launch"],
+        env={**os.environ, "VERIFY_ROOT": str(ROOT)},
+        capture_output=True,
+        text=True,
+    )
+    if launched.returncode != 0:
+        return fail(f"the bot did not start: {launched.stderr.strip()}")
+    folder = next(
+        line.split("=", 1)[1] for line in launched.stdout.splitlines() if "VERIFY_RUN=" in line
+    )
+    (ROOT / "run").write_text(json.dumps({"run": folder, "checkout": str(checkout)}))
+    os.environ["VERIFY_RUN"] = folder
+    run = drive.current()
+    env = run.env()
+    machine = str(run.state["requester"]).split(":", 1)[1]
+    scope_args = [part for scope in SCOPES for part in ("--scope", scope)]
+    key = bot_cli(
+        run, env, "mainframe", "scoped-keys", "create", "--org", "verify", "--machine", machine,
+        *scope_args,
+    )
+    put = bot_cli(run, {**env, "SZEJO_VAULT_VALUE": "live-check-value"}, "vault", "put", SERVICE, NAME)
+    saved = run.scratch / "token.json"
+    bot_cli(
+        run, {**env, "SZEJO_SCOPED_KEY": str(key["key"])},
+        "mainframe", "token", "--url", run.base, *scope_args, "--save", str(saved),
+    )
+    issued = saved.read_text().strip()
+    saved.unlink()
+    token = json.loads(issued)["access_token"] if issued.startswith("{") else issued
+    lines = [
+        f"export SZEJO_BOT_URL={run.base}",
+        f"export SZEJO_BOT_ISSUER={run.state['issuer']}",
+        f"export SZEJO_BOT_REF={put['ref']}",
+        f"export SZEJO_BOT_TOKEN={token}",
+    ]
+    descriptor = os.open(ENV_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(descriptor, "w") as handle:
+        handle.write("\n".join(lines) + "\n")
+    print(f"live-bot: up at {run.base}, scopes {' '.join(SCOPES)}")
+    print(f"live-bot: . {ENV_FILE} && python3 -m pytest -m bot")
+    return 0
+
+
+def down() -> int:
+    marker = ROOT / "run"
+    if not marker.exists():
+        print("live-bot: nothing is up")
+        return 0
+    state = json.loads(marker.read_text())
+    checkout = Path(state["checkout"])
+    drive = checkout / ".claude" / "skills" / "verify-szejo-bot" / "drive.py"
+    ENV_FILE.unlink(missing_ok=True)
+    done = subprocess.run(
+        [str(bot_python(checkout)), str(drive), "cleanup"],
+        cwd=checkout,
+        env={**os.environ, "VERIFY_RUN": state["run"]},
+    )
+    marker.unlink()
+    return done.returncode
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Start a throwaway szejo-bot from a szejo-bot checkout, with its own Mainframe and "
+            "Vault keys, and write a test token for tests/test_bot_live.py. Nothing real is used."
+        )
+    )
+    actions = parser.add_subparsers(dest="action", required=True)
+    start = actions.add_parser("up")
+    start.add_argument("checkout", type=Path, help="a szejo-bot checkout")
+    actions.add_parser("down")
+    args = parser.parse_args()
+    if args.action == "down":
+        return down()
+    checkout = args.checkout.resolve()
+    if not (checkout / "src" / "szejo_bot").is_dir():
+        return fail(f"{checkout} is not a szejo-bot checkout")
+    return up(checkout)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
