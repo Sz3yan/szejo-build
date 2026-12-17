@@ -419,5 +419,5 @@ def test_the_worker_serves_the_same_files_as_szejod() -> None:
     body = json.loads("\n".join(line for line in config.splitlines() if not line.startswith("//")))
     assert body["assets"]["directory"] == "../ui"
     assert body["assets"]["run_worker_first"] is True
-    assert (body["workers_dev"], body["preview_urls"]) == (False, False)
+    assert (body["workers_dev"], body["preview_urls"]) == (False, True)
     assert '<meta name="szejo-api" content="">' in (UI / "index.html").read_text(encoding="utf-8")
