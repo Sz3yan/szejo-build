@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -uo pipefail
+file=$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("tool_input",{}).get("file_path",""))' 2>/dev/null || true)
+case "$file" in
+  *.py) ;;
+  *) exit 0 ;;
+esac
+out=$(python3 -m ruff check "$file" 2>&1; python3 -m ruff format --check "$file" 2>&1; python3 -m mypy 2>&1 | grep -F "$(basename "$file")" || true)
+if printf '%s' "$out" | grep -qE 'error|Would reformat|^[^ ]+:[0-9]+:[0-9]+:'; then
+  printf '%s\n' "$out" >&2
+  exit 2
+fi
+exit 0

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "url": "https://bot.example.com",
+  "issuer": "https://mainframe.example.com",
+  "audience": "build",
+  "jwks_cache_seconds": 300,
+  "revocations_cache_seconds": 30,
+  "timeout_seconds": 5
+}

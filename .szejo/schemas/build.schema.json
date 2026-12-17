@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/szejo/schemas/build.schema.json",
+  "title": "BuildHostConfig",
+  "description": "Where apps are served on this host. Written by szejo init. The listen address must be a LAN or Tailscale address, never a public one or every interface.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "suffix", "listen", "port"],
+  "properties": {
+    "version": { "type": "integer", "const": 1 },
+    "suffix": {
+      "type": "string",
+      "maxLength": 200,
+      "pattern": "^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$",
+      "description": "Apps are served at <app>.<suffix> and previews at <branch>.<app>.<suffix>"
+    },
+    "listen": { "type": "string", "pattern": "^[0-9A-Fa-f.:]+$", "description": "LAN or Tailscale address of this host" },
+    "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+  }
+}

@@ -1,0 +1,289 @@
+/* szejo-ui pieces: the parts the SZEJO apps share, lifted from the sz3yan.com portfolio.
+   Import after tokens.css and after the app's own resets. Every class starts with sz-, so none can meet an app's own
+   class names. Chips and panels read --tint, which the app sets (the portfolio sets one per product). */
+
+/* ---------- glass and pills: the name pill is .sz-pill.sz-glass ---------- */
+.sz-glass {
+  position: relative;
+  background: var(--glass-bg);
+  color: var(--glass-fg);
+  -webkit-backdrop-filter: blur(18px) saturate(1.6);
+  backdrop-filter: blur(18px) saturate(1.6);
+  box-shadow:
+    inset 0 1px 0 0 var(--glass-rim),
+    inset 0 0 0 1px var(--glass-edge),
+    var(--shadow-soft);
+}
+
+.sz-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 18px;
+  border-radius: 999px;
+  font-size: 0.9375rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  transition:
+    transform 0.25s var(--ease-out),
+    background-color 0.25s var(--ease-out),
+    box-shadow 0.25s var(--ease-out);
+}
+.sz-pill:hover {
+  background: var(--glass-bg-strong);
+}
+.sz-pill:active {
+  transform: scale(0.97);
+}
+
+/* ---------- filter pills: each a label round a radio or checkbox; the chosen one is ink ---------- */
+.sz-filter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 36px;
+  margin: 0;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  color: var(--fg);
+  background: var(--bg-elev);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  cursor: pointer;
+}
+.sz-filter input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.sz-filter:hover {
+  color: var(--fg);
+  background: color-mix(in oklab, var(--accent) 8%, var(--bg-elev));
+}
+.sz-filter:has(input:checked) {
+  color: var(--bg);
+  background: var(--fg);
+  box-shadow: none;
+}
+.sz-filter:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.sz-filter__count {
+  font-size: var(--fs-sm);
+  color: var(--fg-faint);
+}
+.sz-filter:has(input:checked) .sz-filter__count {
+  color: color-mix(in oklab, var(--bg) 70%, transparent);
+}
+
+/* ---------- lead sentence: the large first line of an answer or a page ---------- */
+.sz-lead {
+  max-width: 34ch;
+  font-size: clamp(1.375rem, 0.95rem + 1.5vw, 2.125rem);
+  font-weight: 440;
+  line-height: 1.32;
+  letter-spacing: -0.018em;
+  text-wrap: pretty;
+}
+
+/* ---------- fact rows: a <dl> of label and value rows, one column on narrow screens ---------- */
+.sz-facts {
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+.sz-facts__row {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  gap: var(--space-4);
+  padding-block: 13px;
+  border-bottom: 1px solid var(--line);
+}
+.sz-facts__row dt {
+  font-size: var(--fs-sm);
+  font-weight: 520;
+  color: var(--fg-muted);
+  padding-top: 2px;
+}
+.sz-facts__row dd {
+  margin: 0;
+  font-size: 1.0625rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+@media (max-width: 599px) {
+  .sz-facts__row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+/* ---------- chips: small tags; --tint fills one in the product's colour ---------- */
+.sz-chip {
+  padding: 2px 8px;
+  border-radius: var(--radius-chip);
+  font-size: 0.75rem;
+  color: var(--fg-muted);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.sz-chip--tint {
+  color: var(--fg);
+  box-shadow: none;
+  background: color-mix(in oklab, var(--tint) 14%, transparent);
+}
+
+/* ---------- tinted panel: a picture's ground in --tint; what it holds bleeds off the bottom right ---------- */
+.sz-panel {
+  padding: clamp(20px, 4vw, 44px) 0 0 clamp(20px, 4vw, 44px);
+  overflow: hidden;
+  border-radius: var(--radius-panel);
+  background: color-mix(in oklab, var(--tint) 13%, var(--bg));
+}
+
+/* ---------- dark log panel: terminal lines; rounded top left only, to sit in a .sz-panel ---------- */
+.sz-log {
+  display: grid;
+  gap: 6px;
+  white-space: nowrap;
+  padding: 22px 24px 28px;
+  overflow: hidden;
+  border-radius: 14px 0 0 0;
+  font: 0.8125rem/1.5 ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  color: #c9c9d1;
+  background: #141416;
+  box-shadow: var(--shadow-float);
+}
+.sz-log__cmd {
+  color: #f4f4f6;
+}
+.sz-log__prompt {
+  margin-right: 1ch;
+  color: #75757e;
+}
+.sz-log__out {
+  padding-left: 2ch;
+}
+
+/* The log panel's monospace stack, for anything else set in mono. */
+.sz-mono {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+/* ---------- confirm card: a title, label and value rows, then the actions ---------- */
+.sz-card {
+  max-width: 380px;
+  padding: 20px 22px;
+  border-radius: 16px;
+  background: var(--bg-elev);
+  box-shadow: var(--shadow-float);
+}
+.sz-card__title {
+  font-weight: 560;
+}
+.sz-card__rows {
+  display: grid;
+  margin-top: var(--space-3);
+}
+.sz-card__rows div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 0.9375rem;
+}
+.sz-card__rows dt {
+  color: var(--fg-muted);
+}
+.sz-card__actions {
+  display: flex;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+/* ---------- buttons: outlined; .sz-btn--ink is the primary, filled with ink ---------- */
+.sz-btn {
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 0.875rem;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.sz-btn--ink {
+  color: var(--bg);
+  background: var(--fg);
+  box-shadow: none;
+}
+
+/* ---------- docked ask bar: a bar fixed to the bottom holding the question box ---------- */
+.sz-dock {
+  position: fixed;
+  z-index: 40;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--gutter) max(var(--space-3), env(safe-area-inset-bottom));
+  background: var(--bg);
+  border-top: 1px solid var(--line-strong);
+}
+.sz-ask {
+  position: relative;
+  flex: 1;
+  max-width: 560px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  height: 52px;
+  padding: 0 6px 0 20px;
+  border-radius: 999px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.sz-ask__field {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+.sz-ask__input {
+  width: 100%;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 1rem;
+  color: var(--glass-fg);
+  outline: none;
+}
+.sz-ask:focus-within {
+  box-shadow: 0 0 0 2px var(--focus);
+}
+.sz-ask__send {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  color: var(--fg);
+  background: var(--bg-elev);
+  box-shadow:
+    0 0 0 1px var(--line),
+    0 2px 6px -2px rgb(20 20 30 / 0.2);
+  transition:
+    transform 0.2s var(--ease-out),
+    background-color 0.2s var(--ease-out),
+    color 0.2s var(--ease-out);
+}
+.sz-ask__send:hover {
+  background: var(--accent);
+  color: var(--accent-fg);
+}
+.sz-ask__send:active {
+  transform: scale(0.94);
+}

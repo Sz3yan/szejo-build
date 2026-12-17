@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "suffix": "build.example.internal",
+  "listen": "192.0.2.10",
+  "port": 80
+}

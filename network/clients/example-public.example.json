@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "id": "example-public",
+  "address": "public.example.ts.net",
+  "port": 8443,
+  "exposure": "public",
+  "status": "present",
+  "public_approval": "pending",
+  "routes": [
+    {
+      "prefix": "/api"
+    }
+  ],
+  "egress_allowlist": []
+}

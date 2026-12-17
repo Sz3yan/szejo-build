@@ -1,0 +1,7 @@
+src/szejo/audit.py no-any-return 1
+src/szejo/clients.py no-any-return 1
+src/szejo/deploy.py no-any-return 1
+src/szejo/gate.py no-any-return 2
+src/szejo/network.py no-untyped-def 1
+src/szejo/schemautil.py no-any-return 1
+src/szejo/server.py no-any-return 2

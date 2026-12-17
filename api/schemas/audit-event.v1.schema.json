@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/szejo/api/v1/audit-event.schema.json",
+  "title": "szejo audit event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "sequence",
+    "event_id",
+    "recorded_at",
+    "source",
+    "action",
+    "data",
+    "previous_hash",
+    "hash"
+  ],
+  "properties": {
+    "sequence": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "event_id": {
+      "type": "string",
+      "format": "uuid"
+    },
+    "recorded_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "$ref": "#/$defs/source"
+    },
+    "action": {
+      "allOf": [
+        {
+          "$ref": "#/$defs/action"
+        }
+      ],
+      "type": "string",
+      "pattern": "^[a-z]+(\\.[a-z_]+){2,3}$",
+      "description": "One of the contract's event names: a route's x-audit-event or x-denial-event, or an entry in openapi.json x-events"
+    },
+    "data": {
+      "type": "object"
+    },
+    "previous_hash": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "null for sequence 1 (genesis), else the hash of the event before"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "sha256, lowercase hex, of the UTF-8 JSON of every other field: sorted keys, separators (',', ':'), ASCII escaping. See api/README.md, Audit chain"
+    }
+  },
+  "$defs": {
+    "source": {
+      "enum": [
+        "mainframe",
+        "vault",
+        "mcp",
+        "bot",
+        "build",
+        "atlas"
+      ],
+      "description": "szejo-bot accepts all six"
+    },
+    "action": {
+      "enum": [
+        "atlas.analysis.read",
+        "atlas.analysis.submitted",
+        "atlas.auth.denied",
+        "atlas.claims.verified",
+        "atlas.triage.exported",
+        "atlas.usage.read",
+        "bot.action.applied",
+        "bot.action.failed",
+        "bot.action.planned",
+        "bot.action.undone",
+        "bot.agent.read",
+        "bot.agent.registered",
+        "bot.agent.restored",
+        "bot.agent.revoked",
+        "bot.approval.expired",
+        "bot.approval.granted",
+        "bot.approval.listed",
+        "bot.approval.read",
+        "bot.approval.rejected",
+        "bot.approval.requested",
+        "bot.audit.appended",
+        "bot.audit.verified",
+        "bot.auth.denied",
+        "bot.finding.listed",
+        "bot.finding.raised",
+        "bot.finding.read",
+        "bot.finding.updated",
+        "bot.gate.decision",
+        "bot.gate.decision.read",
+        "bot.gate.policy_changed",
+        "bot.health.checked",
+        "bot.job.cancelled",
+        "bot.job.completed",
+        "bot.job.created",
+        "bot.job.failed",
+        "bot.job.read",
+        "bot.job.started",
+        "bot.job.timed_out",
+        "bot.mainframe.enrolment.created",
+        "bot.mainframe.enrolment.denied",
+        "bot.mainframe.enrolment.redeemed",
+        "bot.mainframe.jwks.read",
+        "bot.mainframe.key.created",
+        "bot.mainframe.key.listed",
+        "bot.mainframe.key.revoked",
+        "bot.mainframe.machine.created",
+        "bot.mainframe.machine.listed",
+        "bot.mainframe.machine.revoked",
+        "bot.mainframe.org.created",
+        "bot.mainframe.org.listed",
+        "bot.mainframe.passkey.registered",
+        "bot.mainframe.person.created",
+        "bot.mainframe.person.disabled",
+        "bot.mainframe.person.listed",
+        "bot.mainframe.revocations.read",
+        "bot.mainframe.session.listed",
+        "bot.mainframe.session.revoked",
+        "bot.mainframe.signin.completed",
+        "bot.mainframe.signin.denied",
+        "bot.mainframe.signin.started",
+        "bot.mainframe.stepup.completed",
+        "bot.mainframe.stepup.denied",
+        "bot.mainframe.stepup.started",
+        "bot.mainframe.token.denied",
+        "bot.mainframe.token.exchanged",
+        "bot.mainframe.token.issued",
+        "bot.mainframe.token.revoked",
+        "bot.session.quarantined",
+        "bot.triage.notified",
+        "bot.vault.secret.listed",
+        "bot.vault.secret.read",
+        "bot.vault.secret.restored",
+        "bot.vault.secret.revoked",
+        "bot.vault.secret.written",
+        "bot.webhook.denied",
+        "bot.webhook.received",
+        "build.apps.listed",
+        "build.auth.denied",
+        "build.deploy.applied",
+        "build.deploy.approved",
+        "build.deploy.blocked",
+        "build.deploy.proposed",
+        "build.deploy.read",
+        "build.deploy.rejected",
+        "build.doctor.ran",
+        "build.health.checked",
+        "build.release.healthy",
+        "build.release.rolled_back",
+        "build.release.signed",
+        "build.request.rejected",
+        "build.sandbox.attached",
+        "build.sandbox.created",
+        "build.sandbox.egress.allowed",
+        "build.sandbox.egress.denied",
+        "build.sandbox.executed",
+        "build.sandbox.interrupted",
+        "build.sandbox.listed",
+        "build.sandbox.pool_filled",
+        "build.sandbox.reaped",
+        "build.sandbox.removed",
+        "build.secrets.checked",
+        "build.service.registered",
+        "build.services.discovered"
+      ]
+    }
+  }
+}

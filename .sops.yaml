@@ -1,0 +1,3 @@
+creation_rules:
+  - path_regex: \.szejo/.*\.example\.sops\..*$
+    age: age1p3426gzq2eshpv8z588ylky0uqgdphn4dfv8gxkml7sd7vslfuuskvmyp8

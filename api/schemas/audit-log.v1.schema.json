@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.com/szejo/api/v1/audit-log.schema.json",
+  "title": "szejo audit.json",
+  "description": "The whole audit.json file: one JSON document, rewritten atomically on every append. Same format in bot, build and atlas.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "events"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "$ref": "audit-event.v1.schema.json"
+      }
+    }
+  }
+}

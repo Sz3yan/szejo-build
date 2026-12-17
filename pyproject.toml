@@ -1,0 +1,53 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "szejo"
+version = "0.1.0"
+description = "Self-hosted push-to-preview deploys for Docker Compose apps on hardware you own"
+readme = "README.md"
+requires-python = ">=3.12"
+license = { text = "Apache-2.0" }
+authors = [{ name = "Sz3yan" }]
+dependencies = [
+    "jsonschema>=4.23",
+    "cryptography>=42",
+]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.8", "pytest>=8", "mypy>=1.10", "types-jsonschema>=4.23"]
+
+[project.scripts]
+szejo = "szejo.cli:main"
+szejod = "szejo.daemon:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+target-version = "py312"
+src = ["src", "tests"]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "W", "BLE", "S110", "SIM105"]
+
+[tool.ruff.lint.per-file-ignores]
+"src/szejo/server.py" = ["BLE001"]
+"tests/mainframe_fixture.py" = ["BLE001"]
+"tests/test_vault_ref.py" = ["BLE001"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = [
+    "docker: tests that need a working Docker daemon",
+    "bot: tests that need a running szejo-bot Mainframe and Vault (SZEJO_BOT_URL)",
+]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["src"]
+warn_unused_ignores = true
+warn_redundant_casts = true
