@@ -8,4 +8,4 @@ Run `make check` before pushing and `make gate` before merge.
 
 The API contract is `api/openapi.json`.
 
-To run the two `-m bot` tests too, attach szejo-bot, then `scripts/live-bot up <szejo-bot checkout>`, `. /tmp/szejo-live-bot/bot.env`, `python3 -m pytest -m bot`, and `scripts/live-bot down`. It starts a throwaway bot with its own keys and a test token; nothing real is used.
+With szejo-bot attached, `scripts/live-bot up <its checkout>` and `. /tmp/szejo-live-bot/bot.env` let `pytest -m bot` run; `scripts/live-bot down` cleans up.
