@@ -1,0 +1,123 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[ $# -ge 2 ] || {
+  echo "usage: scripts/pr-shots <pr> name=url [name=url ...]" >&2
+  echo "  SHOT_SESSION='{...}' sessionStorage items, SHOT_FOOTER=text ends the comment," >&2
+  echo "  SHOT_DRY=1 saves to \${SHOT_OUT:-/tmp/pr-shots-out} and pushes nothing" >&2
+  exit 2
+}
+pr=$1; shift
+case "$pr" in *[!0-9]*|'') echo "pr-shots: $pr is not a PR number" >&2; exit 2 ;; esac
+
+pw=$(node -p "require.resolve('playwright/package.json')" 2>/dev/null || readlink -e "$(npm root -g)/playwright/package.json") ||
+  { echo "pr-shots: needs the playwright npm package, here or global (npm i -g playwright)" >&2; exit 1; }
+pw=$(readlink -f "$pw")
+modules=$(dirname "$(dirname "$pw")")
+version=$(node -p "require('$pw').version")
+image="mcr.microsoft.com/playwright:v${version}-noble"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/out"
+cat > "$work/shot.mjs" <<'JS'
+import { createRequire } from 'node:module';
+const { chromium } = createRequire(`${process.env.PW_MODULES}/`)('playwright');
+const [out, ...pairs] = process.argv.slice(2);
+const session = JSON.parse(process.env.SHOT_SESSION || '{}');
+const sizes = {
+  phone: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true },
+  desktop: { viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false },
+};
+const browser = await chromium.launch();
+let failed = 0;
+for (const pair of pairs) {
+  const at = pair.indexOf('=');
+  const name = pair.slice(0, at);
+  const url = pair.slice(at + 1);
+  for (const [size, device] of Object.entries(sizes)) {
+    const page = await browser.newPage({ ...device, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+    await page.addInitScript((items) => {
+      for (const [key, value] of Object.entries(items)) window.sessionStorage.setItem(key, value);
+    }, session);
+    const answer = await page.goto(url, { waitUntil: 'networkidle' });
+    const status = answer ? answer.status() : 0;
+    if (status >= 400 || status === 0) failed += 1;
+    await page.evaluate(async () => {
+      for (let y = 0; y < document.documentElement.scrollHeight; y += window.innerHeight) {
+        window.scrollTo({ top: y, behavior: 'instant' });
+        await new Promise((done) => setTimeout(done, 150));
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    });
+    await page.waitForLoadState('networkidle');
+    await page.screenshot({ path: `${out}/${name}-${size}.png`, fullPage: true });
+    console.log(`${name}-${size}.png\t${status}\t${url}`);
+    await page.close();
+  }
+}
+await browser.close();
+process.exit(failed ? 1 : 0);
+JS
+for pair in "$@"; do
+  case "${pair%%=*}" in ''|*[!a-z0-9-]*) echo "pr-shots: name in $pair must be lowercase letters, digits and -" >&2; exit 2 ;; esac
+done
+shoot() {
+  if docker info >/dev/null 2>&1; then
+    docker image inspect "$image" >/dev/null 2>&1 || docker pull -q "$image" >/dev/null
+    docker run --rm --network host -e SHOT_SESSION -e PW_MODULES=/shots/node_modules -v "$work:/shots" \
+      -v "$modules:/shots/node_modules:ro" "$image" node /shots/shot.mjs /shots/out "$@"
+  else
+    PW_MODULES=$modules node "$work/shot.mjs" "$work/out" "$@"
+  fi
+}
+code=0
+shoot "$@" > "$work/index.tsv" || code=$?
+cat "$work/index.tsv"
+
+if [ "${SHOT_DRY:-}" = 1 ]; then
+  dest=${SHOT_OUT:-/tmp/pr-shots-out}
+  rm -rf "$dest" && cp -r "$work/out" "$dest"
+  echo "pr-shots: pictures in $dest, nothing pushed"
+  exit "$code"
+fi
+[ "$code" -eq 0 ] || { echo "pr-shots: a page failed to load; nothing pushed" >&2; exit "$code"; }
+
+repo=$(git remote get-url origin | sed -E 's#(\.git)?/?$##; s#^.*github\.com[:/]##')
+head=$(git rev-parse --short HEAD)
+tree="$work/evidence"
+origin=$(git remote get-url origin)
+if git ls-remote --exit-code --heads origin evidence >/dev/null 2>&1; then
+  git clone -q --depth 1 --single-branch --branch evidence "$origin" "$tree"
+else
+  git init -q "$tree"
+  git -C "$tree" checkout -q --orphan evidence
+  git -C "$tree" remote add origin "$origin"
+fi
+mkdir -p "$tree/pr-$pr/$head"
+cp "$work"/out/*.png "$tree/pr-$pr/$head/"
+git -C "$tree" add "pr-$pr/$head"
+if ! git -C "$tree" diff --cached --quiet; then
+  git -C "$tree" -c user.name="pr-shots" -c user.email="pr-shots@example.com" commit -q -m "evidence: PR $pr at $head"
+  git -C "$tree" push -q origin HEAD:refs/heads/evidence
+fi
+
+body="$work/comment.md"
+{
+  echo "Screenshots at \`$head\`, taken by \`scripts/pr-shots\` in headless Chromium (phone 390 wide, desktop 1280 wide)."
+  echo
+  while IFS=$'\t' read -r file status _; do
+    width=640
+    case "$file" in *-phone.png) width=360 ;; esac
+    echo "**${file%.png}** (HTTP $status)"
+    echo
+    echo "<img src=\"https://github.com/$repo/blob/evidence/pr-$pr/$head/$file?raw=true\" width=\"$width\">"
+    echo
+  done < "$work/index.tsv"
+  if [ -n "${SHOT_FOOTER:-}" ]; then
+    echo
+    echo "---"
+    printf '%s\n' "$SHOT_FOOTER"
+  fi
+} > "$body"
+gh api "repos/$repo/issues/$pr/comments" -F body=@"$body" --jq .html_url
