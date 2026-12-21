@@ -14,6 +14,9 @@ from referencing import Registry, Resource
 API = Path(__file__).resolve().parents[1] / "api"
 SPEC = json.loads((API / "openapi.json").read_text())
 AUDIT_SCHEMA = json.loads((API / "schemas" / "audit-event.v1.schema.json").read_text())
+PORTFOLIO_CHANGELOG = json.loads(
+    (Path(__file__).parent / "fixtures" / "portfolio-changelog-24f0cb6.json").read_text()
+)
 GROUPS = ("bot", "build", "atlas")
 STATUSES = {"implemented", "cli-only", "planned", "later"}
 SECRET_FIELDS = {
@@ -48,7 +51,8 @@ IDENTITY_HEADERS = {"x-user", "x-user-id", "x-identity", "x-tenant", "x-forwarde
 def operations():
     for path, item in SPEC["paths"].items():
         for method, operation in item.items():
-            yield path, method, operation
+            if "x-static" not in operation:
+                yield path, method, operation
 
 
 def property_names(node):
@@ -568,6 +572,7 @@ def test_every_route_scope_is_in_the_catalogue():
 def test_build_scopes_are_group_action():
     build = {name for name in SPEC["x-scopes"] if name.startswith("build:")}
     assert build == {
+        "build:read",
         "build:doctor",
         "build:discover",
         "build:sandbox",
@@ -595,3 +600,48 @@ def test_build_rejections_have_one_event_and_bodies_have_400_and_422():
     assert names.count("build.request.rejected") == 1
     for path in ("/v1/build/sandboxes", "/v1/build/sandboxes/{id}/exec"):
         assert {"400", "422"} <= set(SPEC["paths"][path]["post"]["responses"])
+
+
+def test_every_portfolio_changelog_entry_fits_the_contract():
+    component_validator("Changelog").validate(PORTFOLIO_CHANGELOG)
+    kinds = {entry.get("picture", {}).get("kind") for entry in PORTFOLIO_CHANGELOG["entries"]}
+    assert kinds == {None, "shot", "terminal", "card"}
+
+
+def test_changelog_entry_rejects_what_the_portfolio_never_writes():
+    entry = component_validator("ChangelogEntry")
+    base = {"date": "2026-12-12", "product": "build", "title": "t", "summary": "s"}
+    card = {"kind": "card", "alt": "a", "title": "t", "rows": [["k", "v"]]}
+    entry.validate({**base, "tags": ["Deploys"], "picture": card})
+    shot = {"kind": "shot", "src": "/changelog/a.webp", "alt": "a", "width": 1, "height": 1}
+    entry.validate({**base, "picture": {**shot, "phone": True}})
+    for bad in (
+        {key: value for key, value in base.items() if key != "title"},
+        {**base, "date": "12 Dec 2026"},
+        {**base, "product": "portfolio"},
+        {**base, "tags": "Deploys"},
+        {**base, "author": "sy"},
+        {**base, "picture": {**card, "rows": [["k", "v", "extra"]]}},
+        {**base, "picture": {**card, "actions": ["Approve"]}},
+        {**base, "picture": {**card, "kind": "video"}},
+        {**base, "picture": {**shot, "src": "/img/a.webp"}},
+        {**base, "picture": {"kind": "terminal", "alt": "a"}},
+    ):
+        assert not entry.is_valid(bad), bad
+
+
+def test_changelog_is_one_public_static_file():
+    static = [
+        (path, method, operation)
+        for path, item in SPEC["paths"].items()
+        for method, operation in item.items()
+        if "x-static" in operation
+    ]
+    assert [(path, method) for path, method, _ in static] == [("/v1/changelog", "get")]
+    operation = static[0][2]
+    assert operation["x-static"] == "/v1/changelog.json"
+    assert operation["security"] == []
+    assert operation["tags"] == ["site"]
+    assert set(operation["responses"]) == {"200"}
+    schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema == {"$ref": "#/components/schemas/Changelog"}

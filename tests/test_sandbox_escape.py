@@ -140,15 +140,14 @@ def test_rootfs_not_writable(sandbox_id: str) -> None:
 
 
 def test_no_capabilities(sandbox_id: str) -> None:
-    caps = _run(["sandbox", "exec", sandbox_id, "--", "capsh", "--print"])
-    assert caps.returncode == 0, caps.stderr
-    assert "Current:" in caps.stdout
-    current = ""
-    for line in caps.stdout.splitlines():
-        if line.startswith("Current:"):
-            current = line.split(":", 1)[1].strip()
-            break
-    assert "cap_" not in current.lower()
+    status = _run(["sandbox", "exec", sandbox_id, "--", "cat", "/proc/self/status"])
+    assert status.returncode == 0, status.stderr
+    sets = {
+        key: int(value.strip(), 16)
+        for key, _, value in (line.partition(":") for line in status.stdout.splitlines())
+        if key in ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")
+    }
+    assert sets == {"CapInh": 0, "CapPrm": 0, "CapEff": 0, "CapBnd": 0, "CapAmb": 0}
     raw = _run(["sandbox", "exec", sandbox_id, "--", "/usr/local/bin/raw-sock"])
     assert raw.returncode != 0
 

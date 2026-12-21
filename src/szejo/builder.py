@@ -17,6 +17,8 @@ from szejo.schemautil import atomic_write_text, dumps_json
 
 COMPOSE_NAMES = ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml")
 BUILD_TIMEOUT = 1800
+MESSAGE_CHARS = 200
+AUTHOR_CHARS = 100
 
 
 class BuildError(Exception):
@@ -39,6 +41,22 @@ def builds_dir(paths: SzejoPaths, app: str) -> Path:
 
 def log_path(paths: SzejoPaths, app: str, commit: str) -> Path:
     return builds_dir(paths, app) / f"{commit}.log"
+
+
+def about_path(paths: SzejoPaths, app: str, commit: str) -> Path:
+    return builds_dir(paths, app) / f"{commit}.about.json"
+
+
+def about(paths: SzejoPaths, app: str, commit: str) -> dict[str, str | None]:
+    path = about_path(paths, app, commit)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"message": None, "author": None}
+    return {
+        key: data[key] if isinstance(data.get(key), str) and data[key] else None
+        for key in ("message", "author")
+    }
 
 
 def image_ref(app: str, commit: str) -> str:
@@ -72,7 +90,7 @@ def _base_env() -> dict[str, str]:
     return {key: os.environ[key] for key in keep if key in os.environ}
 
 
-def checkout(app: App, branch: str, commit: str, dest: Path, log: list[str]) -> None:
+def checkout(app: App, branch: str, commit: str, dest: Path, log: list[str]) -> dict[str, str]:
     if dest.exists():
         shutil.rmtree(dest)
     dest.mkdir(parents=True)
@@ -86,7 +104,10 @@ def checkout(app: App, branch: str, commit: str, dest: Path, log: list[str]) -> 
     if fetched != commit:
         raise BuildError(f"{branch} moved to {fetched[:7]} while building {commit[:7]}")
     _run(["git", "checkout", "-q", "FETCH_HEAD"], cwd=dest, log=log)
+    shown = _run(["git", "log", "-1", "--format=%s%x00%an", "FETCH_HEAD"], cwd=dest, log=log)
     shutil.rmtree(dest / ".git")
+    message, _, author = shown.strip("\n").partition("\0")
+    return {"message": message[:MESSAGE_CHARS], "author": author[:AUTHOR_CHARS]}
 
 
 def compose_file(source: Path) -> Path:
@@ -189,7 +210,8 @@ def build_commit(paths: SzejoPaths, app: App, branch: str, commit: str) -> dict[
     source = paths.szejo_dir / "state" / app.name / "src" / commit
     result: dict[str, Any] = {"commit": commit, "status": "failed"}
     try:
-        checkout(app, branch, commit, source, log)
+        found = checkout(app, branch, commit, source, log)
+        atomic_write_text(about_path(paths, app.name, commit), dumps_json(found))
         findings = deploy.gitleaks_scan(source, [source])
         if findings:
             result["status"] = "blocked"

@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 
-PY_ROOTS = ("src/", "tests/", "scripts/", "api/conformance/")
+PY_ROOTS = ("src/", "tests/", "scripts/", "api/conformance/", "examples/", ".claude/skills/")
 SKIP_DIRS = {
     ".git",
     ".venv",
@@ -42,10 +42,11 @@ PLATFORM_FIX = (
 WORDING_FIX = 'say "the host". Do not name a person\'s machine or home directory'
 PYTHON_FIX = (
     "Python lives under src/. Move this module under src/. "
-    "api/conformance/ is the only allowlisted generator "
-    "(tests/ and scripts/ are the existing suite and gate entry points)"
+    "tests/, scripts/, api/conformance/, examples/ and the drivers of .claude/skills/ "
+    "are the only other homes"
 )
 PRAGMAS = (
+    re.compile(r"#\s*ruff:\s*noqa(?::\s*[A-Z][A-Z0-9]*(?:\s*,\s*[A-Z][A-Z0-9]*)*)?\s*\Z"),
     re.compile(r"#\s*noqa(?::\s*[A-Z][A-Z0-9]*(?:\s*,\s*[A-Z][A-Z0-9]*)*)?\s*\Z"),
     re.compile(r"#\s*type:\s*ignore(?:\[[A-Za-z0-9_,\s-]+\])?\s*\Z"),
     re.compile(r"#\s*pyright:\s*ignore(?:\s*\[[A-Za-z0-9_,\s-]+\])?\s*\Z"),
@@ -73,6 +74,7 @@ ALLOWED_HOST_SUFFIXES = (
     "pythonhosted.org",
     "docker.com",
     "apache.org",
+    "sil.org",
 )
 BARE_HOST = re.compile(
     r"(?<![A-Za-z0-9@./])((?:[a-z0-9-]+\.)+"

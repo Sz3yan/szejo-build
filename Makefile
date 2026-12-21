@@ -1,7 +1,8 @@
-.PHONY: types verify-pr environment check-environment check gate gate-checks gate-status hooks merge ship verify-smoke
+.PHONY: types verify-pr environment check-environment check gate gate-checks gate-status hooks merge ship verify-smoke ui-sync check-ui
 
 SZEJO_ENV := .szejo/environment.json
 CURSOR_ENV := .cursor/environment.json
+SZEJO_UI_REF := v0.2.0
 
 environment:
 	python3 -c 'import json, pathlib; src=json.loads(pathlib.Path("$(SZEJO_ENV)").read_text()); pathlib.Path("$(CURSOR_ENV)").write_text(json.dumps(src, indent=2) + "\n")'
@@ -34,6 +35,12 @@ gate-checks:
 
 verify-smoke:
 	scripts/verify-smoke
+
+ui-sync:
+	scripts/ui-sync $(SZEJO_UI_REF)
+
+check-ui:
+	scripts/ui-sync $(SZEJO_UI_REF) --check
 
 gate:
 	scripts/gate run

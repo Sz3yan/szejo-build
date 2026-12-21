@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ca=${CLOUD_CA_BUNDLE:-$HOME/.ccr/ca-bundle.crt}
+if [ -z "${HTTPS_PROXY:-}" ] || [ ! -s "$ca" ]; then
+  exec docker buildx build --load "$@"
+fi
+
+args=("$@")
+ctx=${args[${#args[@]}-1]}
+file="$ctx/Dockerfile"
+for ((i = 0; i < ${#args[@]}; i++)); do
+  case "${args[i]}" in
+    -f | --file) file=${args[i + 1]} ;;
+    --file=*) file=${args[i]#--file=} ;;
+  esac
+done
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cp "$ca" "$work/ca.crt"
+cat > "$work/Dockerfile" <<'DF'
+ARG BASE
+FROM ${BASE}
+COPY ca.crt /etc/ssl/certs/ca-certificates.crt
+RUN for f in /etc/apt/sources.list /etc/apt/sources.list.d/*; do [ -f "$f" ] && sed -i 's#http://#https://#g' "$f"; done; true
+DF
+
+stages=$(awk 'toupper($1)=="FROM" { for (i=2;i<=NF;i++) if (toupper($i)=="AS") print $(i+1) }' "$file")
+contexts=()
+while read -r base; do
+  [ -n "$base" ] && [ "$base" != scratch ] || continue
+  grep -qxF "$base" <<<"$stages" && continue
+  tag="cloud-ca/$(printf '%s' "$base" | sha256sum | cut -c1-16)"
+  docker image inspect "$tag" >/dev/null 2>&1 || docker build -q --build-arg BASE="$base" -t "$tag" "$work" >/dev/null
+  contexts+=(--build-context "$base=docker-image://$tag")
+done < <(awk 'toupper($1)=="FROM" { for (i=2;i<=NF;i++) if ($i !~ /^--/) { print $i; break } }' "$file" | sort -u)
+
+exec docker buildx build --load --network host \
+  --build-arg HTTPS_PROXY="$HTTPS_PROXY" --build-arg https_proxy="$HTTPS_PROXY" \
+  --build-arg NO_PROXY="${NO_PROXY:-}" --build-arg no_proxy="${NO_PROXY:-}" \
+  "${contexts[@]}" "$@"

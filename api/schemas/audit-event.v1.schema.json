@@ -147,6 +147,7 @@
         "bot.vault.secret.written",
         "bot.webhook.denied",
         "bot.webhook.received",
+        "build.apps.listed",
         "build.auth.denied",
         "build.deploy.applied",
         "build.deploy.approved",

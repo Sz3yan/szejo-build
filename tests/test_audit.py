@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import multiprocessing
+import re
 import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
@@ -245,16 +246,8 @@ def fake_runner(repo: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
 @pytest.mark.parametrize(
     ("argv", "action"),
     [
-        (["sandbox", "create"], audit.SANDBOX_CREATED),
-        (["sandbox", "create", "--id", "sb-fake01"], audit.SANDBOX_CREATED),
-        (["sandbox", "ls"], audit.SANDBOX_LISTED),
-        (["sandbox", "exec", "sb-fake01", "--", "id"], audit.SANDBOX_EXECUTED),
         (["sandbox", "attach", "sb-fake01"], audit.SANDBOX_ATTACHED),
         (["sandbox", "interrupt", "sb-fake01"], audit.SANDBOX_INTERRUPTED),
-        (["sandbox", "reap", "--idle-minutes", "0"], audit.SANDBOX_REAPED),
-        (["sandbox", "down", "sb-fake01"], audit.SANDBOX_REMOVED),
-        (["sandbox", "down", "sb-gone99"], audit.SANDBOX_REMOVED),
-        (["sandbox", "pool", "fill"], audit.SANDBOX_POOL_FILLED),
         (["doctor"], audit.DOCTOR_RAN),
         (["discover"], audit.SERVICES_DISCOVERED),
         (["register", "example-api"], audit.SERVICE_REGISTERED),
@@ -267,25 +260,69 @@ def test_every_cli_path_emits_exactly_one_named_event(
     action: str,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    if argv[:2] == ["sandbox", "create"] and len(argv) == 2:
-        fake_runner["records"] = []
     assert main(argv) == 0, capsys.readouterr().err
     assert audit_actions(repo) == [action]
     assert audit.verify(repo / ".szejo" / "audit.json").ok
     log_validator().validate(document(repo / ".szejo" / "audit.json"))
 
 
-def test_exec_event_never_carries_a_secret_value(
-    repo: Path, fake_runner: dict[str, Any], capsys: pytest.CaptureFixture[str]
+def _docker_ready() -> bool:
+    if shutil.which("docker") is None:
+        return False
+    return subprocess.run(["docker", "info"], capture_output=True, check=False).returncode == 0
+
+
+@pytest.fixture
+def real_sandboxes(repo: Path) -> Any:
+    if not _docker_ready():
+        pytest.fail("needs a running Docker; run scripts/cloud-setup first")
+    spec = json.loads((repo / ".szejo" / "sandbox.example.json").read_text(encoding="utf-8"))
+    spec["pool"] = {"size": 1}
+    spec["audit_log"] = ".szejo/audit.json"
+    (repo / ".szejo" / "sandbox.json").write_text(json.dumps(spec), encoding="utf-8")
+    try:
+        yield repo
+    finally:
+        main(["sandbox", "down"])
+
+
+def test_real_sandbox_commands_each_write_one_event_and_no_secret(
+    real_sandboxes: Path, capfd: pytest.CaptureFixture[str]
 ) -> None:
-    argv = ["sandbox", "exec", "sb-fake01", "--", "env", f"DB_PASSWORD={PLANTED[1]}", PLANTED[0]]
-    assert main(argv) == 0
+    repo = real_sandboxes
+    seen: list[str] = []
+
+    def step(argv: list[str], action: str, times: int = 1) -> str:
+        assert main(argv) == 0, capfd.readouterr().err
+        seen.extend([action] * times)
+        assert audit_actions(repo) == seen
+        return capfd.readouterr().out
+
+    created = step(["sandbox", "create"], audit.SANDBOX_CREATED).strip()
+    assert re.fullmatch(r"sb-[0-9a-f]{12}", created), created
+    assert created in step(["sandbox", "ls"], audit.SANDBOX_LISTED)
+    secret_env = f"DB_PASSWORD={PLANTED[1]}"
+    printed = step(
+        ["sandbox", "exec", created, "--", "env", secret_env, "echo", PLANTED[0]],
+        audit.SANDBOX_EXECUTED,
+    )
+    assert PLANTED[0] in printed
+    step(["sandbox", "pool", "fill"], audit.SANDBOX_POOL_FILLED)
+    step(["sandbox", "down", created], audit.SANDBOX_REMOVED)
+    step(["sandbox", "down", "sb-gone99"], audit.SANDBOX_REMOVED)
+    step(["sandbox", "reap", "--idle-minutes", "0"], audit.SANDBOX_REAPED)
     raw = (repo / ".szejo" / "audit.json").read_text(encoding="utf-8")
-    captured = capsys.readouterr()
-    for value in PLANTED:
+    for value in PLANTED[:2]:
         assert value not in raw
-        assert value not in captured.out
-        assert value not in captured.err
+    assert audit.verify(repo / ".szejo" / "audit.json").ok
+    log_validator().validate(document(repo / ".szejo" / "audit.json"))
+    left = subprocess.run(
+        ["docker", "ps", "-q", "--filter", f"name={sandbox_mod.container_name(created)}"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    assert left == ""
 
 
 def test_doctor_failure_is_audited_too(repo: Path) -> None:

@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage="usage: scripts/ui-sync <szejo-ui commit or tag> [--check]"
+ref="${1:?$usage}"
+mode="${2:-sync}"
+source="${SZEJO_UI_SOURCE:-https://github.com/Sz3yan/szejo-ui}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+dest="$root/ui/szejo-ui"
+pieces=(tokens.css szejo.css fonts)
+
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+git -C "$work" init -q
+git -C "$work" fetch -q --depth 1 "$source" "$ref"
+commit="$(git -C "$work" rev-parse FETCH_HEAD)"
+{
+  printf 'szejo-ui %s %s\n' "$ref" "$commit"
+  git -C "$work" ls-tree -r FETCH_HEAD -- "${pieces[@]}" | awk '{print $3, $4}'
+} > "$work/MANIFEST"
+
+case "$mode" in
+  --check)
+    if diff -u "$dest/MANIFEST" "$work/MANIFEST"; then
+      echo "ui-sync: ui/szejo-ui/MANIFEST matches szejo-ui $ref ($commit)"
+    else
+      echo "ui-sync: ui/szejo-ui/MANIFEST does not match szejo-ui $ref; run make ui-sync" >&2
+      exit 1
+    fi
+    ;;
+  sync)
+    rm -rf "$dest"
+    mkdir -p "$dest"
+    git -C "$work" archive FETCH_HEAD -- "${pieces[@]}" | tar -x -C "$dest"
+    cp "$work/MANIFEST" "$dest/MANIFEST"
+    echo "ui-sync: ui/szejo-ui is szejo-ui $ref ($commit)"
+    ;;
+  *)
+    echo "$usage" >&2
+    exit 2
+    ;;
+esac

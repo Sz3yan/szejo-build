@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+skill=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+repo=$(cd "${SZB_REPO:-$skill}" && git rev-parse --show-toplevel)
+shim=${SZB_SHIM:-/tmp/szb-shim}
+runs=${SZB_RUNS:-/tmp/verify-szejo-build}
+issuer=https://mainframe.example.com
+
+usage() {
+  echo "usage: szb env | check [base-ref] | up <name> | seed <name> | doctor <name> | token [--person] [--step-up] <scope>... | down <name>" >&2
+  exit 2
+}
+
+pyenv() {
+  if ! python3 -m ruff --version >/dev/null 2>&1; then
+    mkdir -p "$shim/ruff"
+    printf 'import os, shutil, sys\nos.execv(shutil.which("ruff"), ["ruff", *sys.argv[1:]])\n' > "$shim/ruff/__main__.py"
+  fi
+  printf 'export PYTHONPATH=%s:%s/src\nexport PATH=%s/bin:%s\n' "$shim" "$1" "$1" "$PATH"
+}
+
+stubs_present() {
+  python3 -m pip show -q types-jsonschema >/dev/null 2>&1
+}
+
+failing_tests() {
+  local tree=$1 log=$2
+  (cd "$tree" && eval "$(pyenv "$tree")" && COLUMNS=300 python3 -m pytest -q -p no:cacheprovider -rfEs) > "$log" 2>&1 || true
+  { grep -E '^(FAILED|ERROR) ' "$log" || true; } | sed -E 's/^(FAILED|ERROR) ([^ ]+).*/\2/' | sort -u
+}
+
+check() {
+  local base=${1:-origin/main} out verdict=VERIFIED sha stamp
+  sha=$(git -C "$repo" rev-parse --short HEAD)
+  stamp=$(date -u +%Y%m%dT%H%M%SZ)
+  out=$runs/check-$sha-$stamp
+  mkdir -p "$out"
+  cd "$repo"
+  eval "$(pyenv "$repo")"
+  echo "szb check: $repo at $sha against $base, logs in $out"
+
+  record() {
+    printf '%-13s %s\n' "$1" "$2" | tee -a "$out/summary.txt"
+    case "$1" in
+      FAIL) verdict=FAILED ;;
+      PARTIAL|INCONCLUSIVE) if [ "$verdict" = VERIFIED ]; then verdict=VERIFIED-HERE-PARTIAL; fi ;;
+    esac
+  }
+  plain() {
+    local name=$1; shift
+    if "$@" > "$out/$name.log" 2>&1; then record PASS "$name"; else record FAIL "$name: $out/$name.log"; fi
+  }
+
+  plain ruff-check ruff check src tests
+  plain ruff-format ruff format --check src tests
+  if stubs_present; then
+    plain mypy python3 -m mypy
+    plain mypy-ratchet scripts/mypy-ratchet
+  else
+    if python3 -m mypy --disable-error-code import-untyped > "$out/mypy.log" 2>&1; then
+      record PARTIAL "mypy: types-jsonschema is not installed, import-untyped not checked"
+    else
+      record FAIL "mypy: $out/mypy.log"
+    fi
+    if scripts/mypy-ratchet > "$out/mypy-ratchet.log" 2>&1; then
+      record PASS mypy-ratchet
+    elif ! grep -E '^mypy-ratchet: [^ ]+ [a-z-]+: ' "$out/mypy-ratchet.log" | grep -vq ' import-untyped: ' \
+      && ! grep -q 'fewer strict errors' "$out/mypy-ratchet.log"; then
+      record PARTIAL "mypy-ratchet: only import-untyped rose (types-jsonschema missing)"
+    else
+      record FAIL "mypy-ratchet: $out/mypy-ratchet.log"
+    fi
+  fi
+  plain hygiene scripts/hygiene
+  plain check-environment make -s check-environment
+  plain verify-smoke scripts/verify-smoke
+
+  local bot=${SZB_BOT_CHECKOUT:-$repo/../szejo-bot} bot_up=no
+  if [ -x "$repo/scripts/live-bot" ] && [ -d "$bot/.claude/skills/verify-szejo-bot" ]; then
+    if "$repo/scripts/live-bot" up "$bot" > "$out/live-bot.log" 2>&1; then
+      set -a; . "${SZEJO_LIVE_BOT_ROOT:-/tmp/szejo-live-bot}/bot.env"; set +a
+      bot_up=yes
+      record PASS "live-bot: a throwaway szejo-bot from $bot is up for -m bot"
+    else
+      record FAIL "live-bot: could not start szejo-bot from $bot: $out/live-bot.log"
+    fi
+  else
+    record PARTIAL "live-bot: no szejo-bot checkout at $bot (set SZB_BOT_CHECKOUT); -m bot tests skip"
+  fi
+  failing_tests "$repo" "$out/pytest-head.log" > "$out/failing-head.txt"
+  local merge tree
+  merge=$(git merge-base "$base" HEAD)
+  tree=$(mktemp -d /tmp/szb-base.XXXXXX)
+  git worktree add -q --detach "$tree" "$merge"
+  failing_tests "$tree" "$out/pytest-base.log" > "$out/failing-base.txt"
+  git worktree remove --force "$tree"
+  if [ "$bot_up" = yes ]; then
+    "$repo/scripts/live-bot" down >> "$out/live-bot.log" 2>&1 || true
+    unset SZEJO_BOT_URL SZEJO_BOT_ISSUER SZEJO_BOT_TOKEN
+  fi
+  comm -23 "$out/failing-head.txt" "$out/failing-base.txt" > "$out/failing-new.txt"
+  local summary head_n base_n new_n
+  summary=$(grep -E '[0-9]+ (passed|failed)' "$out/pytest-head.log" | tail -1)
+  head_n=$(wc -l < "$out/failing-head.txt")
+  base_n=$(wc -l < "$out/failing-base.txt")
+  new_n=$(wc -l < "$out/failing-new.txt")
+  if [ "$new_n" -gt 0 ]; then
+    record FAIL "pytest: $new_n fail here and not on ${merge:0:7}: $out/failing-new.txt"
+  elif [ "$head_n" -gt 0 ]; then
+    record PARTIAL "pytest: $summary; all $head_n failures also fail on ${merge:0:7} ($base_n there)"
+  elif grep -qE '[0-9]+ skipped' <<<"$summary"; then
+    record PARTIAL "pytest: $summary; skipped tests ran nothing: $(grep -E '^SKIPPED' "$out/pytest-head.log" | cut -c1-120 | tr '\n' ';')"
+  else
+    record PASS "pytest: $summary"
+  fi
+
+  python3 scripts/gate-protected "$merge" HEAD > "$out/protected.log" 2>&1 || true
+  git diff --name-status --no-renames "$merge" HEAD | awk -F'\t' '
+    $2 ~ /^api\/(openapi\.json|schemas\/)/ { print "contract: " $2 }
+    $2 ~ /^src\/szejo\/(auth|audit|gate|promote|release_key|secrets|hostconfig)\.py$/ { print "security code: " $2 }
+    $1 != "A" && $2 ~ /^tests\// { print "test changed: " $2 }
+    $2 ~ /^\.claude\/skills\/verify-szejo-build\// { print "verify skill changed" }
+  ' | sort -u >> "$out/protected.log"
+  if [ -s "$out/protected.log" ]; then
+    record WAITS-FOR-SY "protected: $(sort -u "$out/protected.log" | tr '\n' ';')"
+  else
+    record PASS "protected: nothing that always waits for sy"
+  fi
+  if command -v gitleaks >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    plain gate scripts/gate run
+  else
+    record INCONCLUSIVE "make gate: needs gitleaks on PATH and a Docker daemon"
+  fi
+  if grep -q '^WAITS-FOR-SY' "$out/summary.txt" && [ "$verdict" != FAILED ]; then
+    verdict="$verdict, WAITS-FOR-SY"
+  fi
+  echo "verdict: $verdict" | tee -a "$out/summary.txt"
+  [ "$verdict" != FAILED ]
+}
+
+free_port() {
+  python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'
+}
+
+up() {
+  local dir=$runs/${1:?name} mport dport
+  if [ -e "$dir/run.env" ]; then echo "szb up: $dir/run.env exists; run szb down $1 first" >&2; exit 1; fi
+  mkdir -p "$dir/host/.szejo" "$dir/mf/v1/bot/mainframe" "$dir/evidence"
+  cp -r "$repo/.szejo/schemas" "$dir/host/.szejo/"
+  PYTHONPATH="$repo/tests:$repo/src" python3 -c 'import json, mainframe_fixture as m; print(json.dumps(m.jwks()))' \
+    > "$dir/mf/v1/bot/mainframe/jwks"
+  printf '{"generated_at": "%s", "revoked": []}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$dir/mf/v1/bot/mainframe/revocations"
+  mport=$(free_port)
+  dport=$(free_port)
+  printf '{"version": 1, "url": "http://127.0.0.1:%s", "issuer": "%s", "audience": "build", "jwks_cache_seconds": 0, "revocations_cache_seconds": 0}\n' \
+    "$mport" "$issuer" > "$dir/host/.szejo/bot.json"
+  python3 -m http.server --bind 127.0.0.1 "$mport" --directory "$dir/mf" > "$dir/mainframe.log" 2>&1 &
+  echo $! > "$dir/mainframe.pid"
+  (cd "$dir/host" && PYTHONPATH="$repo/src" exec python3 -m szejo.daemon --port "$dport") > "$dir/szejod.out" 2> "$dir/szejod.err" &
+  echo $! > "$dir/szejod.pid"
+  printf 'SZB_URL=http://127.0.0.1:%s\nSZB_HOST=%s/host\nSZB_EVIDENCE=%s/evidence\nSZB_REPO=%s\nSZB_SHA=%s\n' \
+    "$dport" "$dir" "$dir" "$repo" "$(git -C "$repo" rev-parse HEAD)" > "$dir/run.env"
+  for _ in $(seq 50); do
+    if curl -fsS "http://127.0.0.1:$dport/v1/build/health" >/dev/null 2>&1; then
+      echo "szejod ready at http://127.0.0.1:$dport (stub Mainframe on $mport); source $dir/run.env"
+      return 0
+    fi
+    sleep 0.2
+  done
+  echo "szb up: szejod did not answer; see $dir/szejod.err" >&2
+  exit 1
+}
+
+seed() {
+  local dir=$runs/${1:?name}
+  [ -f "$dir/run.env" ] || { echo "seed: no run at $dir; run szb up $1 first" >&2; exit 1; }
+  printf 'ok\n' > "$dir/mf/health"
+  PYTHONPATH="$repo/src" python3 - "$dir" <<'PY'
+import json
+import sys
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+from szejo import apps, builder, hostconfig, metrics, production
+from szejo.discovery import find_szejo_paths
+from szejo.hostconfig import HostConfig
+from szejo.schemautil import atomic_write_text, dumps_json
+
+run = Path(sys.argv[1])
+paths = find_szejo_paths(run / "host")
+port = int(json.loads((run / "host/.szejo/bot.json").read_text())["url"].rsplit(":", 1)[1])
+hostconfig.save(paths, HostConfig(suffix="build.example.internal", listen="127.0.0.1", port=port))
+app = apps.App(name="shop", repo="octo/shop", production_branch="main")
+atomic_write_text(apps.apps_dir(paths) / "shop.json", dumps_json(app.document()))
+now = datetime.now(UTC)
+
+
+def stamp(minutes):
+    return (now - timedelta(minutes=minutes)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+live, kept, ready, waiting, refused = (
+    "a1b2c3d" + "0" * 33,
+    "9f8e7d6" + "0" * 33,
+    "4c5d6e7" + "0" * 33,
+    "e7f6a55" + "0" * 33,
+    "d41c0b2" + "0" * 33,
+)
+branches = {
+    "main": {"commit": live, "seen_at": stamp(130), "label": "main",
+             "build": {"commit": live, "status": "built", "seconds": 74}},
+    "new-login": {"commit": ready, "seen_at": stamp(48), "label": "new-login",
+                  "build": {"commit": ready, "status": "built", "seconds": 52},
+                  "preview": {"commit": ready, "status": "healthy"}},
+    "fix-cart": {"commit": waiting, "seen_at": stamp(3), "label": "fix-cart"},
+    "local-config": {"commit": refused, "seen_at": stamp(3 * 24 * 60), "label": "local-config",
+                     "build": {"commit": refused, "status": "blocked", "seconds": 2}},
+}
+atomic_write_text(apps.state_path(paths, "shop"),
+                  dumps_json({"version": 1, "checked_at": stamp(1), "branches": branches}))
+logs = {
+    live: ["build shop main " + live, "secret scan: nothing found", "compose check: 1 service, port 3000",
+           "image szejo-shop:a1b2c3d built"],
+    ready: ["build shop new-login " + ready, "secret scan: nothing found", "compose check: 1 service, port 3000",
+            "image szejo-shop:4c5d6e7 built"],
+    refused: ["build shop local-config " + refused, "secret scan found possible secrets, values hidden:",
+              "  .env:3  generic-api-key"],
+}
+for commit, lines in logs.items():
+    atomic_write_text(builder.log_path(paths, "shop", commit), "\n".join(lines) + "\n")
+
+
+def release(commit, minutes):
+    return {"commit": commit, "branch": "main", "project": production.project_name("shop", commit),
+            "promoted_at": stamp(minutes)}
+
+
+production.save(paths, "shop", {"current": release(live, 125), "previous": [release(kept, 2 * 24 * 60)]})
+project = production.project_name("shop", live)
+for minutes, total, errors in ((23 * 60, 1000, 4), (1, 2370, 10)):
+    text = "\n".join([
+        f'envoy_cluster_upstream_rq_total{{envoy_cluster_name="{project}"}} {total}',
+        f'envoy_cluster_upstream_rq_xx{{envoy_response_code_class="5",envoy_cluster_name="{project}"}} {errors}',
+        f'envoy_cluster_upstream_rq_time_bucket{{envoy_cluster_name="{project}",le="50"}} {total * 6 // 10}',
+        f'envoy_cluster_upstream_rq_time_bucket{{envoy_cluster_name="{project}",le="250"}} {total}',
+        f'envoy_cluster_upstream_rq_time_bucket{{envoy_cluster_name="{project}",le="+Inf"}} {total}',
+    ])
+    metrics.sample(paths, fetch=lambda t=text: t, stats=dict, now=lambda m=minutes: now - timedelta(minutes=m))
+print("seeded app shop: live a1b2c3d, kept 9f8e7d6, branches new-login (ready), fix-cart (waiting), local-config (refused)")
+PY
+}
+
+alive() {
+  [ -f "$1" ] && kill -0 "$(cat "$1")" 2>/dev/null
+}
+
+doctor() {
+  local dir=$runs/${1:?name} ok=0 url
+  [ -f "$dir/run.env" ] || { echo "doctor: no run at $dir" >&2; exit 1; }
+  url=$(sed -n 's/^SZB_URL=//p' "$dir/run.env")
+  if alive "$dir/szejod.pid"; then echo "ok   szejod pid $(cat "$dir/szejod.pid")"; else echo "FAIL szejod is not running"; ok=1; fi
+  if alive "$dir/mainframe.pid"; then echo "ok   stub Mainframe pid $(cat "$dir/mainframe.pid")"; else echo "FAIL stub Mainframe is not running"; ok=1; fi
+  if grep -q "listening on $url" "$dir/szejod.out"; then echo "ok   $url is the szejod this run started"; else echo "FAIL $url is not ours"; ok=1; fi
+  if curl -fsS -D - -o /dev/null "$url/v1/build/health" 2>/dev/null | grep -qi '^server: szejod'; then echo "ok   health answers"; else echo "FAIL health"; ok=1; fi
+  echo "tree $(sed -n 's/^SZB_REPO=//p' "$dir/run.env") at $(sed -n 's/^SZB_SHA=//p' "$dir/run.env" | cut -c1-7)"
+  if (cd "$dir/host" && PYTHONPATH="$repo/src" python3 -m szejo audit verify); then :; else ok=1; fi
+  return $ok
+}
+
+token() {
+  local kind=machine step=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --person) kind=person; shift ;;
+      --step-up) step=1; shift ;;
+      *) break ;;
+    esac
+  done
+  [ $# -gt 0 ] || usage
+  PYTHONPATH="$repo/tests:$repo/src" python3 - "$kind" "$step" "$@" <<'PY'
+import sys
+import time
+
+import mainframe_fixture as m
+
+kind, step, scopes = sys.argv[1], sys.argv[2] == "1", sys.argv[3:]
+make = m.person_claims if kind == "person" else m.claims
+extra = {"step_up_at": int(time.time())} if step else {}
+print(m.mint(make(scopes=scopes, **extra)))
+PY
+}
+
+stop_pid() {
+  local file=$1 pid
+  [ -f "$file" ] || return 0
+  pid=$(cat "$file")
+  kill "$pid" 2>/dev/null || true
+  for _ in $(seq 50); do
+    kill -0 "$pid" 2>/dev/null || { rm -f "$file"; return 0; }
+    sleep 0.1
+  done
+  kill -KILL "$pid" 2>/dev/null || true
+  rm -f "$file"
+}
+
+down() {
+  local dir=$runs/${1:?name}
+  [ -d "$dir" ] || { echo "down: no run at $dir" >&2; exit 1; }
+  stop_pid "$dir/szejod.pid"
+  stop_pid "$dir/mainframe.pid"
+  mkdir -p "$dir/evidence"
+  cp "$dir/szejod.out" "$dir/szejod.err" "$dir/evidence/" 2>/dev/null || true
+  if [ -f "$dir/host/.szejo/audit.json" ]; then cp "$dir/host/.szejo/audit.json" "$dir/evidence/"; fi
+  rm -rf "$dir/host" "$dir/mf" "$dir/run.env" "$dir/mainframe.log" "$dir/szejod.out" "$dir/szejod.err"
+  echo "stopped; evidence kept in $dir/evidence"
+}
+
+case "${1:-}" in
+  env) pyenv "$repo" ;;
+  check) shift; check "$@" ;;
+  up) shift; up "$@" ;;
+  seed) shift; seed "$@" ;;
+  doctor) shift; doctor "$@" ;;
+  token) shift; token "$@" ;;
+  down) shift; down "$@" ;;
+  *) usage ;;
+esac

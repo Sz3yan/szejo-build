@@ -2,13 +2,13 @@
   "openapi": "3.1.0",
   "info": {
     "title": "szejo API",
-    "version": "1.0.0-draft.6",
+    "version": "1.0.0-draft.10",
     "x-contract": "szejo.api/v1",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "description": "One contract for bot, build and atlas. Home: szejo-build api/. Draft: nothing here is final until sy merges it."
+    "description": "One contract for bot, build and atlas, and the static files the site publishes. Home: szejo-build api/. Draft: nothing here is final until sy merges it."
   },
   "servers": [
     {
@@ -32,6 +32,10 @@
     {
       "name": "atlas",
       "description": "Later. Malware triage"
+    },
+    {
+      "name": "site",
+      "description": "The portfolio site. Static files its build writes; no server, no token, no audit event"
     }
   ],
   "security": [
@@ -51,6 +55,7 @@
     "bot:vault:read:{service}": "Read one service's secrets",
     "bot:vault:write:{service}": "Write one service's secrets",
     "bot:vault:list:{service}": "List one service's secret names",
+    "build:read": "Read apps, releases, branches, previews, build log tails and 24-hour health: the console's Deploys part. Carried by a person's sign-in token",
     "build:doctor": "Validate .szejo config",
     "build:discover": "Discover and register services",
     "build:sandbox": "Create, list, exec in and remove sandboxes",
@@ -204,7 +209,7 @@
         "x-audit-event": "bot.audit.appended",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "cli-only",
+        "x-status": "implemented",
         "security": [
           {
             "mainframe": [
@@ -297,7 +302,7 @@
         "x-audit-event": "bot.audit.verified",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "cli-only",
+        "x-status": "implemented",
         "security": [
           {
             "mainframe": [
@@ -2048,7 +2053,7 @@
         "x-audit-event": "bot.mainframe.token.issued",
         "x-denial-event": "bot.mainframe.token.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-credential-exchange": true,
         "security": [
           {
@@ -2156,7 +2161,7 @@
         "summary": "Public signing keys (JWKS). Verifiers cache it and refetch on an unknown kid.",
         "x-audit-event": "bot.mainframe.jwks.read",
         "x-audit-sink": "log",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-public": true,
         "security": [],
         "responses": {
@@ -2187,7 +2192,7 @@
         "summary": "Revoked token ids that have not yet expired. Verifiers poll it; a jti listed here fails verification.",
         "x-audit-event": "bot.mainframe.revocations.read",
         "x-audit-sink": "log",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-public": true,
         "security": [],
         "responses": {
@@ -2219,7 +2224,7 @@
         "x-audit-event": "bot.mainframe.token.revoked",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -2305,7 +2310,7 @@
         "x-audit-event": "bot.mainframe.machine.created",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -2396,7 +2401,7 @@
         "x-audit-event": "bot.mainframe.machine.listed",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -2464,7 +2469,7 @@
         "x-audit-event": "bot.mainframe.machine.revoked",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -2550,7 +2555,7 @@
         "x-audit-event": "bot.mainframe.key.created",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -2669,7 +2674,7 @@
         "x-audit-event": "bot.mainframe.key.listed",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -2762,7 +2767,7 @@
         "x-audit-event": "bot.mainframe.key.revoked",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -2856,7 +2861,7 @@
         "x-audit-event": "bot.mainframe.person.created",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -2962,7 +2967,7 @@
         "x-audit-event": "bot.mainframe.person.listed",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -3030,7 +3035,7 @@
         "x-audit-event": "bot.mainframe.person.disabled",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -3116,7 +3121,7 @@
         "x-audit-event": "bot.mainframe.org.created",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -3222,7 +3227,7 @@
         "x-audit-event": "bot.mainframe.org.listed",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -3290,7 +3295,7 @@
         "x-audit-event": "bot.mainframe.enrolment.created",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -3386,7 +3391,7 @@
         "x-audit-event": "bot.mainframe.enrolment.redeemed",
         "x-denial-event": "bot.mainframe.enrolment.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-pre-auth": true,
         "security": [],
         "requestBody": {
@@ -3461,7 +3466,7 @@
         "x-audit-event": "bot.mainframe.passkey.registered",
         "x-denial-event": "bot.mainframe.enrolment.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-pre-auth": true,
         "security": [],
         "requestBody": {
@@ -3532,8 +3537,8 @@
         "summary": "Start passkey sign-in: a fresh challenge. Same shape whether or not the person exists.",
         "x-audit-event": "bot.mainframe.signin.started",
         "x-denial-event": "bot.mainframe.signin.denied",
-        "x-audit-sink": "log",
-        "x-status": "planned",
+        "x-audit-sink": "chain",
+        "x-status": "implemented",
         "x-pre-auth": true,
         "security": [],
         "responses": {
@@ -3583,7 +3588,7 @@
         "x-audit-event": "bot.mainframe.signin.completed",
         "x-denial-event": "bot.mainframe.signin.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-pre-auth": true,
         "security": [],
         "requestBody": {
@@ -3672,8 +3677,8 @@
         "summary": "Start step-up: a fresh challenge bound to the caller's session.",
         "x-audit-event": "bot.mainframe.stepup.started",
         "x-denial-event": "bot.mainframe.stepup.denied",
-        "x-audit-sink": "log",
-        "x-status": "planned",
+        "x-audit-sink": "chain",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -3744,7 +3749,7 @@
         "x-audit-event": "bot.mainframe.stepup.completed",
         "x-denial-event": "bot.mainframe.stepup.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -3840,7 +3845,7 @@
         "x-audit-event": "bot.mainframe.session.listed",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -3908,7 +3913,7 @@
         "x-audit-event": "bot.mainframe.session.revoked",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -3994,7 +3999,7 @@
         "x-audit-event": "bot.vault.secret.listed",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -4073,7 +4078,7 @@
         "x-audit-event": "bot.vault.secret.written",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -4186,7 +4191,7 @@
         "x-audit-event": "bot.vault.secret.read",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -4297,7 +4302,7 @@
         "x-audit-event": "bot.job.created",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -4405,7 +4410,7 @@
         "x-audit-event": "bot.job.read",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -4498,7 +4503,7 @@
         "x-audit-event": "bot.job.cancelled",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -4591,7 +4596,7 @@
         "x-audit-event": "bot.finding.listed",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -4674,7 +4679,7 @@
         "x-audit-event": "bot.finding.read",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -4767,7 +4772,7 @@
         "x-audit-event": "bot.approval.listed",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -4851,7 +4856,7 @@
         "x-audit-event": "bot.approval.read",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -4944,7 +4949,7 @@
         "x-audit-event": "bot.approval.granted",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -5077,7 +5082,7 @@
         "x-audit-event": "bot.approval.rejected",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -5195,7 +5200,7 @@
         "x-audit-event": "bot.agent.registered",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -5303,7 +5308,7 @@
         "x-audit-event": "bot.agent.read",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -5396,7 +5401,7 @@
         "x-audit-event": "bot.agent.revoked",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -5489,7 +5494,7 @@
         "x-audit-event": "bot.agent.restored",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -5582,7 +5587,7 @@
         "x-audit-event": "bot.session.quarantined",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -5690,7 +5695,7 @@
         "x-audit-event": "bot.mainframe.token.exchanged",
         "x-denial-event": "bot.mainframe.token.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "machine",
         "security": [
           {
@@ -5801,7 +5806,7 @@
         "x-audit-event": "bot.gate.decision",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "machine",
         "security": [
           {
@@ -5909,7 +5914,7 @@
         "x-audit-event": "bot.gate.decision.read",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "machine",
         "security": [
           {
@@ -6002,7 +6007,7 @@
         "x-audit-event": "bot.webhook.received",
         "x-denial-event": "bot.webhook.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "security": [],
         "requestBody": {
           "required": true,
@@ -6082,7 +6087,7 @@
         "x-audit-event": "bot.triage.notified",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "machine",
         "security": [
           {
@@ -6205,7 +6210,7 @@
         "x-audit-event": "bot.vault.secret.revoked",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "any",
         "security": [
           {
@@ -6314,7 +6319,7 @@
         "x-audit-event": "bot.vault.secret.restored",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
-        "x-status": "planned",
+        "x-status": "implemented",
         "x-token-use": "person",
         "security": [
           {
@@ -7047,6 +7052,127 @@
             }
           }
         }
+      }
+    },
+    "/v1/changelog": {
+      "get": {
+        "tags": [
+          "site"
+        ],
+        "operationId": "siteChangelog",
+        "summary": "Everything that shipped across SZEJO, newest first. A static file, not a server route: the portfolio build writes it to /v1/changelog.json from the same entries as its /changelog page.",
+        "x-static": "/v1/changelog.json",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The changelog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Changelog"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/build/apps": {
+      "get": {
+        "tags": [
+          "build"
+        ],
+        "operationId": "buildAppsList",
+        "summary": "Every app build watches: its live release and whether /health answers, releases kept for roll back, each branch's build, preview and build log tail, and 24-hour request numbers. The console's Deploys part reads this.",
+        "x-audit-event": "build.apps.listed",
+        "x-denial-event": "build.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "implemented",
+        "security": [
+          {
+            "mainframe": [
+              "build:read"
+            ]
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Apps, oldest added first",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsoleApps"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid Mainframe token or scoped key",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Identity is valid but the scope is missing",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "build's host config could not be read and nothing was served. Appends build.request.rejected",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Mainframe keys or revocations could not be fetched, so the token was not verified. Denied, appends build.auth.denied",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "x-token-use": "any"
       }
     }
   },
@@ -9556,6 +9682,445 @@
             "type": "string",
             "maxLength": 500,
             "description": "Why a deploy was rejected, failed or rolled back. Never a value"
+          }
+        }
+      },
+      "ChangelogEntry": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "date",
+          "product",
+          "title",
+          "summary"
+        ],
+        "description": "One shipped change. Only facts from merged work, public-safe: no private code, hosts or secrets",
+        "properties": {
+          "date": {
+            "type": "string",
+            "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+            "description": "The Singapore day the work merged, YYYY-MM-DD"
+          },
+          "product": {
+            "type": "string",
+            "enum": [
+              "atlas",
+              "bot",
+              "build",
+              "site"
+            ]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1
+          },
+          "summary": {
+            "type": "string",
+            "minLength": 1
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "picture": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "src",
+                  "alt",
+                  "width",
+                  "height"
+                ],
+                "description": "A screenshot of SZEJO's own work, served by the site under /changelog/",
+                "properties": {
+                  "kind": {
+                    "const": "shot"
+                  },
+                  "src": {
+                    "type": "string",
+                    "pattern": "^/changelog/[^/]+$"
+                  },
+                  "alt": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "width": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "height": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "phone": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "alt",
+                  "lines"
+                ],
+                "description": "A sketch of a terminal: real commands, drawn from text",
+                "properties": {
+                  "kind": {
+                    "const": "terminal"
+                  },
+                  "alt": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "lines": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "alt",
+                  "title",
+                  "rows"
+                ],
+                "description": "A sketch of a screen: a titled card of label and value rows, with up to two buttons",
+                "properties": {
+                  "kind": {
+                    "const": "card"
+                  },
+                  "alt": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "title": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "rows": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "prefixItems": [
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      ],
+                      "items": false,
+                      "minItems": 2
+                    }
+                  },
+                  "actions": {
+                    "type": "array",
+                    "prefixItems": [
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    ],
+                    "items": false,
+                    "minItems": 2
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "Changelog": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "entries"
+        ],
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChangelogEntry"
+            },
+            "description": "Newest first"
+          }
+        }
+      },
+      "ConsoleApps": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "What the console's Deploys part shows, read from build's own state. Commits, states and build log lines only, never a secret value.",
+        "required": [
+          "apps"
+        ],
+        "properties": {
+          "apps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsoleApp"
+            }
+          }
+        }
+      },
+      "ConsoleApp": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "repo",
+          "production_branch",
+          "address",
+          "live",
+          "up",
+          "kept",
+          "health",
+          "branches"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9]([a-z0-9-]{0,38}[a-z0-9])?$"
+          },
+          "repo": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
+          },
+          "production_branch": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 255
+          },
+          "address": {
+            "type": "string",
+            "pattern": "^http://",
+            "description": "Production's address through build's router"
+          },
+          "live": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ConsoleRelease"
+              }
+            ],
+            "description": "The release serving production; null before the first promote"
+          },
+          "up": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "Whether production's /health answered 2xx through the router for this read; null when nothing is live"
+          },
+          "kept": {
+            "type": "array",
+            "maxItems": 5,
+            "items": {
+              "$ref": "#/components/schemas/ConsoleRelease"
+            },
+            "description": "Earlier releases kept for roll back, newest first"
+          },
+          "health": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ConsoleHealth"
+              }
+            ],
+            "description": "Production's last 24 hours from the router's samples; null when there are none"
+          },
+          "branches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsoleBranch"
+            }
+          }
+        }
+      },
+      "ConsoleRelease": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "commit",
+          "message",
+          "author",
+          "branch",
+          "promoted_at"
+        ],
+        "properties": {
+          "commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200,
+            "description": "The commit's subject line as build fetched it; null until build has checked it out"
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "description": "The commit's author name; null until build has checked it out"
+          },
+          "branch": {
+            "type": "string",
+            "minLength": 1
+          },
+          "promoted_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ConsoleHealth": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "hours",
+          "requests",
+          "error_rate",
+          "p95_ms"
+        ],
+        "properties": {
+          "hours": {
+            "const": 24
+          },
+          "requests": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "error_rate": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percent of requests answered 5xx; null with no requests"
+          },
+          "p95_ms": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "95th percentile response time in milliseconds"
+          }
+        }
+      },
+      "ConsoleBranch": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "branch",
+          "commit",
+          "message",
+          "author",
+          "seen_at",
+          "build",
+          "build_seconds",
+          "preview",
+          "preview_address",
+          "log"
+        ],
+        "properties": {
+          "branch": {
+            "type": "string",
+            "minLength": 1
+          },
+          "commit": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{40}$"
+          },
+          "message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200,
+            "description": "The commit's subject line as build fetched it; null until build has checked it out"
+          },
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100,
+            "description": "The commit's author name; null until build has checked it out"
+          },
+          "seen_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "build": {
+            "enum": [
+              "waiting",
+              "built",
+              "blocked",
+              "failed"
+            ],
+            "description": "This commit's build: waiting until szejo watch builds it, blocked when the secret scan found something"
+          },
+          "build_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "preview": {
+            "enum": [
+              null,
+              "starting",
+              "healthy",
+              "unhealthy",
+              "queued",
+              "failed"
+            ],
+            "description": "This commit's preview; null when none was started"
+          },
+          "preview_address": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^http://"
+          },
+          "log": {
+            "type": "array",
+            "maxItems": 40,
+            "items": {
+              "type": "string"
+            },
+            "description": "The last lines of this commit's build log, which names secret-scan hits by file and rule only"
           }
         }
       }

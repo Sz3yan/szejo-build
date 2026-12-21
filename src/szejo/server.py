@@ -16,13 +16,15 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from szejo import audit, clients, doctor, gate, release, release_key, sandbox
+from szejo import audit, clients, console, doctor, gate, previews, release, release_key, sandbox
 from szejo.auth import AuthError, Identity, Verifier, bearer_token, require_scope
 from szejo.discovery import SzejoDiscoveryError, SzejoPaths
+from szejo.hostconfig import HostConfigError
 from szejo.schemautil import ContractError
 
 SERVED = (
     "buildHealth",
+    "buildAppsList",
     "buildDoctor",
     "buildServicesList",
     "buildServiceRegister",
@@ -42,6 +44,19 @@ MAX_BODY = 64 * 1024
 EXEC_OUTPUT_LIMIT = 1024 * 1024
 OPENAPI_REF = "urn:szejo:openapi"
 PARAM = re.compile(r"\{([a-z_]+)\}")
+CONSOLE_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".woff2": "font/woff2",
+    ".txt": "text/plain; charset=utf-8",
+}
+PREFLIGHT_SECONDS = 600
+CONSOLE_POLICY = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; "
+    "connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; "
+    "frame-ancestors 'none'"
+)
 
 
 class Rejected(Exception):
@@ -69,6 +84,7 @@ class Settings:
     host: str = DEFAULT_HOST
     port: int = DEFAULT_PORT
     exec_timeout: int = DEFAULT_EXEC_TIMEOUT
+    console_origin: str | None = None
 
 
 @dataclass
@@ -77,6 +93,19 @@ class Request:
     params: dict[str, str]
     body: Any
     identity: Identity
+
+
+def console_files(root: Path) -> dict[str, Path]:
+    if not root.is_dir():
+        return {}
+    files = {
+        "/" + path.relative_to(root).as_posix(): path
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and path.suffix in CONSOLE_TYPES
+    }
+    if "/index.html" in files:
+        files["/"] = files.pop("/index.html")
+    return files
 
 
 def api_dir() -> Path:
@@ -180,6 +209,7 @@ def load_settings(paths: SzejoPaths) -> Settings:
         host=raw["host"],
         port=raw["port"],
         exec_timeout=raw.get("exec_timeout_seconds", DEFAULT_EXEC_TIMEOUT),
+        console_origin=raw.get("console_origin"),
     )
 
 
@@ -220,7 +250,10 @@ class Service:
         self.verifier = verifier
         self.settings = settings
         self.routes = load_routes(load_contract())
+        self.console = console_files(Path(__file__).resolve().parents[2] / "ui")
+        self.probe: console.Probe = previews.probe
         self.handlers: dict[str, Callable[[Request], tuple[int, Any]]] = {
+            "buildAppsList": self.apps_list,
             "buildDoctor": self.doctor,
             "buildServicesList": self.services,
             "buildServiceRegister": self.register,
@@ -248,6 +281,11 @@ class Service:
             if route.method == method:
                 return route, found.groupdict(), True
         return None, {}, known_path
+
+    def apps_list(self, _: Request) -> tuple[int, Any]:
+        result = console.app_list(self.paths, self.probe)
+        audit.append(self.audit_path, audit.APPS_LISTED, {"apps": len(result["apps"])})
+        return 200, result
 
     def doctor(self, _: Request) -> tuple[int, Any]:
         return 200, doctor.doctor_report(self.paths)
@@ -382,6 +420,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Szejo-Audit-Event", event_id)
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if self.command == "GET" and self._console_origin():
+            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+            self.send_header("Vary", "Origin")
         if status == 401:
             self.send_header("WWW-Authenticate", 'Bearer realm="szejo"')
         if payload is not None:
@@ -389,6 +430,19 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         if body and self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _send_file(self, path: Path) -> None:
+        body = path.read_bytes()
+        self.send_response(200)
+        self.send_header("Content-Type", CONSOLE_TYPES[path.suffix])
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Content-Security-Policy", CONSOLE_POLICY)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.end_headers()
+        if self.command != "HEAD":
             self.wfile.write(body)
 
     def _append(self, action: str, data: dict[str, Any]) -> str:
@@ -432,8 +486,37 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 self.send_error(500)
 
+    def _console_origin(self) -> bool:
+        origin = self.service.settings.console_origin
+        return origin is not None and self.headers.get("Origin") == origin
+
+    def _preflight(self, path: str) -> bool:
+        if self.command != "OPTIONS" or not self._console_origin():
+            return False
+        if self.headers.get("Access-Control-Request-Method") != "GET":
+            return False
+        route, _, _ = self.service.match("GET", path)
+        if route is None:
+            return False
+        self.send_response(204)
+        self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
+        self.send_header("Access-Control-Allow-Methods", "GET")
+        self.send_header("Access-Control-Allow-Headers", "Authorization")
+        self.send_header("Access-Control-Max-Age", str(PREFLIGHT_SECONDS))
+        if self.headers.get("Access-Control-Request-Private-Network") == "true":
+            self.send_header("Access-Control-Allow-Private-Network", "true")
+        self.send_header("Vary", "Origin")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+        return True
+
     def _serve(self) -> None:
         path = urlsplit(self.path).path
+        if self._preflight(path):
+            return
+        if self.command in ("GET", "HEAD") and path in self.service.console:
+            self._send_file(self.service.console[path])
+            return
         route, params, known_path = self.service.match(self.command, path)
         if route is None:
             status, code = (405, "method_not_allowed") if known_path else (404, "not_found")
@@ -474,6 +557,7 @@ class Handler(BaseHTTPRequestHandler):
                 SzejoDiscoveryError,
                 clients.ClientsError,
                 ContractError,
+                HostConfigError,
                 release_key.ReleaseKeyError,
             ) as exc:
                 print(f"szejod: {route.operation_id} failed: {exc}", file=sys.stderr, flush=True)
