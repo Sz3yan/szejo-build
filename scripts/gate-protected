@@ -12,9 +12,12 @@ PROTECTED_FILES = {
     "scripts/mypy-ratchet",
     "scripts/edit-check",
     "scripts/hygiene",
+    "scripts/kit-sync",
+    "scripts/kit.manifest",
     "Makefile",
     ".gitleaksignore",
     ".claude/settings.json",
+    ".claude/agents/verifier.md",
 }
 PROTECTED_PREFIXES = (".githooks/",)
 PROTECTED_TOML_SECTIONS = (("tool", "ruff"), ("tool", "mypy"), ("tool", "pytest"))
