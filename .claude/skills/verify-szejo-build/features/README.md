@@ -20,7 +20,7 @@ The maintained source for proving szejo-build's user-facing behaviour. Read this
 
 - HTTP proof: command, status, body, the `X-Szejo-Audit-Event` id and the matching audit line.
 - CLI proof: command, stdout, stderr, exit code.
-- A journey that needs Docker, gitleaks, sops or a live szejo-bot is reported as not run here, with the missing tool. Never as passed through another path.
+- A journey that needs Docker, gitleaks, sops or a live szejo-bot runs here once `scripts/cloud-setup` is ready and a szejo-bot checkout is present. If one cannot run, report it as not run, naming the missing tool. Never report it as passed through another path.
 
 ## Feature entry contract
 
@@ -32,4 +32,6 @@ Each file has an H1, one paragraph, then `Sub-features`, `How to get to it (user
 - [szejod over HTTP](./szejod-http.md): health, auth, scopes, denials and the audit chain.
 - [CLI story](./cli-story.md): `szejo` help, init, status, deploys, logs, metrics, promote, rollback.
 - [API contract](./api-contract.md): `api/openapi.json`, its schemas and the contract tests.
+- [Sandbox](./sandbox.md): `szejo sandbox` create, exec, limits, egress and down.
+- [Secrets](./secrets.md): `szejo secrets` init, check, decrypt and the plaintext refusal, with a throwaway key.
 - [Console](./console.md): the page szejod serves from `ui/`, `GET /v1/build/apps`, the Security part's bot reads, and the synced szejo-ui look.
