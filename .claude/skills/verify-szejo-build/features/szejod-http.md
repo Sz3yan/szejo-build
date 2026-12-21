@@ -26,7 +26,7 @@ Preconditions:
 - **No token.** `curl -s -w '%{http_code}' "$SZB_URL/v1/build/doctor"`. 401, `missing_token`, one `build.auth.denied` event.
 - **Wrong scope.** Same with `-H "Authorization: Bearer $(szb token build:sandbox)"`. 403 `insufficient_scope`.
 - **Doctor.** Same with `$(szb token build:doctor)`. 200, `{"ok": true, "checks": [{"name": "bot.json", "ok": true}]}`, one `build.doctor.ran` event whose `actor.jti` is the token's.
-- **Revoked.** Add the token's `jti` to `/tmp/verify-szejo-build/<name>/mf/v1/bot/mainframe/revocations` (the stub caches nothing). Repeat the doctor call. 401 `revoked_token`.
+- **Revoked.** Append `{"jti": "<the token's jti>"}` to the `revoked` list in `/tmp/verify-szejo-build/<name>/mf/v1/bot/mainframe/revocations` (the stub caches nothing). A bare string is ignored, so the call still answers 200. Repeat the doctor call. 401 `revoked_token`.
 - **Approve needs step-up.** `curl -s -X POST -H "Authorization: Bearer $(szb token --person build:approve)" "$SZB_URL/v1/build/deploys/x/approve"`. 401 `invalid_token`, "needs a person token from a passkey step-up".
 - **Bad method and path.** `curl -X POST "$SZB_URL/v1/build/health"` gives 405; `curl "$SZB_URL/v1/build/nope"` gives 404. Each appends one `build.request.rejected`.
 - **Chain.** `szb doctor <name>` ends with `audit: ok, N events, chain intact`, N equal to the calls you made other than health.
