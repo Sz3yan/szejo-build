@@ -45,8 +45,9 @@ Put proof in `$SZB_EVIDENCE` (or the `check-*` folder `szb check` prints): the e
 ## What a cloud session can run
 
 - Run `scripts/cloud-setup` first. It is safe to rerun. It installs sops and age (pinned, checksummed), builds `.venv` from `requirements.lock`, starts Docker, pulls the images the tests use and prebuilds the two sandbox test images. `make gate` fetches gitleaks itself. The script exits non-zero and names each part that is not ready.
-- The two sandbox test images need Alpine's package host. Until the environment's network allows it, their 20 tests error, and `szb check` reports them against the base, never as passed.
-- No browser. Console pages are proven by served HTML, curl and node running the page's own `view()`, not screenshots.
+- The two sandbox test images build from Docker Hub images only (gcc:14, alpine:3.20.3, curlimages/curl), so the sandbox tests run here once Docker is up.
+- `-m bot` (test_bot_live) runs with a throwaway szejo-bot: attach szejo-bot, then `scripts/live-bot up <its checkout>`, `. /tmp/szejo-live-bot/bot.env`, and `scripts/live-bot down` after. Without it those 2 tests skip.
+- Screenshots: `scripts/pr-shots <pr> name=url ...` takes phone and desktop pictures in Playwright's Docker image and posts them on the PR. `SHOT_DRY=1` saves them to `/tmp/pr-shots-out` and posts nothing. For the console, run `szb up`, `szb seed`, then pass a token as `SHOT_SESSION='{"szejo.token":"'"$(szb token --person build:read)"'"}'`; without it the page shows the sign-in line.
 
 ## Verified, and when a PR may auto-merge
 
