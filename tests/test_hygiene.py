@@ -47,6 +47,13 @@ def test_a_comment_fails_and_a_tool_pragma_passes(tmp_path: Path):
     assert HYGIENE.scan(tmp_path) == []
 
 
+def test_a_file_wide_ruff_pragma_passes(tmp_path: Path):
+    source = tmp_path / "tests"
+    source.mkdir()
+    (source / "test_a.py").write_text("# ruff: noqa: F811, F401\nx = 1\n")
+    assert HYGIENE.scan(tmp_path) == []
+
+
 def test_a_pragma_with_an_explanation_fails(tmp_path: Path):
     source = tmp_path / "src"
     source.mkdir()
@@ -82,6 +89,8 @@ def test_python_outside_src_fails_and_the_generator_is_allowlisted(tmp_path: Pat
         "tests/test_a.py",
         "scripts/tool.py",
         "api/conformance/generate.py",
+        "examples/hook.py",
+        ".claude/skills/verify-x/drive.py",
     )
     for relative in allowed:
         path = tmp_path / relative

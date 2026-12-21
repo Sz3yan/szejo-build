@@ -27,11 +27,12 @@ Preconditions:
 - **Init refuses every interface.** `szejo init --listen 0.0.0.0 --suffix build.example.internal`. Exit 1, "listening on every interface would expose apps beyond your network", `build.json` unchanged.
 - **Empty status.** Before any add: `szejo status` prints `no apps yet: run szejo add owner/repo`, exit 0.
 - **Add.** `szejo add Sz3yan/szejo-build` (public, reached through the proxy). Exit 0, prints production, previews and `watching every branch`. Then `szejo status` shows the app with `nothing promoted yet`.
+- **The whole story, scripted.** Run `pytest tests/test_story.py`, which takes about 3 minutes. Through the real CLI with Docker, Envoy and gitleaks, it covers init, add, a preview per branch, promote typed at a terminal, a broken release refused, a wrong approval refused, a pushed token refused by the secret scan, rollback, metrics from real traffic, deploys and logs. It moves only the router's name and ports. Read the test for each step's exact output.
 - **Deploys and metrics with no releases.** `szejo deploys <app>` prints `has no releases yet` and `history is intact ✓ (0 events in the audit log)`, exit 0. `szejo metrics <app>` prints `has nothing running`, exit 0.
 
 ## Gotchas
 
 - Without `.szejo/` in or above the cwd every command exits 1 with `no .szejo/ directory found`. Without `.szejo/schemas` init cannot validate.
-- `szejo watch`, `promote`, `rollback`, `logs -f` and any journey after a build need Docker and gitleaks; here a build records `failed: gitleaks not found`. Report those as not run here.
+- `szejo watch`, `promote`, `rollback`, `logs` and any journey after a build need Docker and gitleaks, which `scripts/cloud-setup` provides. Without them a build records `failed: gitleaks not found`.
 - `bin/szejo` runs `python3 -m szejo`, so `szb env`'s `PYTHONPATH` must be set or it fails with `No module named szejo`.
 - Never run the story in the repo's own root: init would rewrite the repo's `.szejo/build.json`.
