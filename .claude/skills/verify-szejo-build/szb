@@ -76,6 +76,18 @@ check() {
   plain check-environment make -s check-environment
   plain verify-smoke scripts/verify-smoke
 
+  local bot=${SZB_BOT_CHECKOUT:-$repo/../szejo-bot} bot_up=no
+  if [ -x "$repo/scripts/live-bot" ] && [ -d "$bot/.claude/skills/verify-szejo-bot" ]; then
+    if "$repo/scripts/live-bot" up "$bot" > "$out/live-bot.log" 2>&1; then
+      set -a; . "${SZEJO_LIVE_BOT_ROOT:-/tmp/szejo-live-bot}/bot.env"; set +a
+      bot_up=yes
+      record PASS "live-bot: a throwaway szejo-bot from $bot is up for -m bot"
+    else
+      record FAIL "live-bot: could not start szejo-bot from $bot: $out/live-bot.log"
+    fi
+  else
+    record PARTIAL "live-bot: no szejo-bot checkout at $bot (set SZB_BOT_CHECKOUT); -m bot tests skip"
+  fi
   failing_tests "$repo" "$out/pytest-head.log" > "$out/failing-head.txt"
   local merge tree
   merge=$(git merge-base "$base" HEAD)
@@ -83,6 +95,10 @@ check() {
   git worktree add -q --detach "$tree" "$merge"
   failing_tests "$tree" "$out/pytest-base.log" > "$out/failing-base.txt"
   git worktree remove --force "$tree"
+  if [ "$bot_up" = yes ]; then
+    "$repo/scripts/live-bot" down >> "$out/live-bot.log" 2>&1 || true
+    unset SZEJO_BOT_URL SZEJO_BOT_ISSUER SZEJO_BOT_TOKEN
+  fi
   comm -23 "$out/failing-head.txt" "$out/failing-base.txt" > "$out/failing-new.txt"
   local summary head_n base_n new_n
   summary=$(grep -E '[0-9]+ (passed|failed)' "$out/pytest-head.log" | tail -1)
@@ -93,6 +109,8 @@ check() {
     record FAIL "pytest: $new_n fail here and not on ${merge:0:7}: $out/failing-new.txt"
   elif [ "$head_n" -gt 0 ]; then
     record PARTIAL "pytest: $summary; all $head_n failures also fail on ${merge:0:7} ($base_n there)"
+  elif grep -qE '[0-9]+ skipped' <<<"$summary"; then
+    record PARTIAL "pytest: $summary; skipped tests ran nothing: $(grep -E '^SKIPPED' "$out/pytest-head.log" | cut -c1-120 | tr '\n' ';')"
   else
     record PASS "pytest: $summary"
   fi
