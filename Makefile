@@ -24,11 +24,12 @@ check:
 	$(MAKE) check-environment
 
 gate-checks:
+	@docker info >/dev/null 2>&1 || { echo "error: Docker is unavailable; make gate-checks needs it to run the whole suite, including tests/test_sandbox_egress.py" >&2; exit 1; }
 	ruff check src tests
 	python3 -m mypy
 	scripts/mypy-ratchet
 	ruff format --check src tests
-	@if docker info >/dev/null 2>&1; then pytest; else echo "docker unavailable: tests/test_sandbox_egress.py not run (inconclusive)"; pytest --ignore=tests/test_sandbox_egress.py; fi
+	pytest
 	scripts/hygiene
 	$(MAKE) check-environment
 	scripts/verify-smoke
