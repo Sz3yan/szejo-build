@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+DEFAULT_CONFIG = ".szejo/merge-class.json"
+SELF_PATTERNS = ("scripts/merge-class", DEFAULT_CONFIG)
+SELF_CATEGORY = "gate machinery"
+SAFE, ERROR, WAITS = 0, 2, 3
+
+
+class ConfigError(Exception):
+    pass
+
+
+def compile_pattern(pattern: str) -> re.Pattern[str]:
+    parts = re.split(r"(\*\*/|\*\*|\*|\?)", pattern)
+    wildcards = {"**/": "(?:.*/)?", "**": ".*", "*": "[^/]*", "?": "[^/]"}
+    body = "".join(wildcards.get(part, re.escape(part)) for part in parts)
+    return re.compile(body, re.IGNORECASE | re.DOTALL)
+
+
+def matches(pattern: str, path: str) -> bool:
+    regex = compile_pattern(pattern)
+    candidates = [path] if "/" in pattern else path.split("/")
+    return any(regex.fullmatch(candidate) for candidate in candidates)
+
+
+def load_categories(config: Path) -> dict[str, list[str]]:
+    try:
+        document = json.loads(config.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"cannot read {config}: {exc}") from exc
+    categories = document.get("sy_only") if isinstance(document, dict) else None
+    if not isinstance(categories, dict) or not categories:
+        raise ConfigError(f"{config}: sy_only must map each category to a list of patterns")
+    for name, patterns in categories.items():
+        if (
+            not isinstance(patterns, list)
+            or not patterns
+            or not all(isinstance(pattern, str) and pattern for pattern in patterns)
+        ):
+            raise ConfigError(f"{config}: sy_only.{name} must be a non-empty list of patterns")
+    return categories
+
+
+def changed_paths(base: str, head: str) -> list[str]:
+    result = subprocess.run(
+        [
+            "git",
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--no-relative",
+            "--ignore-submodules=none",
+            "-z",
+            "--end-of-options",
+            f"{base}...{head}",
+            "--",
+        ],
+        capture_output=True,
+        check=True,
+    )
+    return [name.decode("utf-8", "surrogateescape") for name in result.stdout.split(b"\0") if name]
+
+
+def classify(paths: list[str], categories: dict[str, list[str]]) -> list[tuple[str, str, str]]:
+    rules = [(SELF_CATEGORY, pattern) for pattern in SELF_PATTERNS]
+    rules += [(name, pattern) for name, patterns in categories.items() for pattern in patterns]
+    found = []
+    for path in paths:
+        hits: dict[str, str] = {}
+        for category, pattern in rules:
+            if matches(pattern, path):
+                hits.setdefault(category, pattern)
+        found += [(category, path, pattern) for category, pattern in hits.items()]
+    return found
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) not in (2, 3):
+        print("usage: merge-class <base-ref> <head-ref> [config-path]", file=sys.stderr)
+        return ERROR
+    base, head = argv[0], argv[1]
+    config = Path(argv[2] if len(argv) == 3 else DEFAULT_CONFIG)
+    try:
+        categories = load_categories(config)
+        paths = changed_paths(base, head)
+    except ConfigError as exc:
+        print(f"merge-class: {exc}", file=sys.stderr)
+        return ERROR
+    except subprocess.CalledProcessError as exc:
+        detail = exc.stderr.decode("utf-8", "replace").strip()
+        print(f"merge-class: git diff {base}...{head} failed: {detail}", file=sys.stderr)
+        return ERROR
+    found = classify(paths, categories)
+    if not found:
+        print(f"AUTO-MERGE: none of the {len(paths)} changed paths is sy-only")
+        return SAFE
+    waiting = len({path for _, path, _ in found})
+    print(f"WAITS-FOR-SY: {waiting} of {len(paths)} changed paths are sy-only")
+    for category, path, pattern in sorted(found):
+        print(f"  {category}: {ascii(path)[1:-1]} (matches {pattern})")
+    return WAITS
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
