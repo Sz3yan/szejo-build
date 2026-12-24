@@ -11,6 +11,15 @@ if [ -d "$root/.venv/bin" ]; then
   export PATH="$root/.venv/bin:$PATH"
 fi
 
+no_stray_makefile() {
+  local stray
+  stray=$(cd "$root" && find . -maxdepth 1 \( -iname makefile -o -iname gnumakefile \) ! -name Makefile) || return 1
+  if [ -n "$stray" ]; then
+    printf 'szejo: remove these, make would read them instead of Makefile:\n%s\n' "$stray" >&2
+    return 1
+  fi
+}
+
 usage() {
   cat <<'USAGE'
 usage: .szejo/bin/szejo <command> [args...]
@@ -54,16 +63,18 @@ case "$command" in
     ;;
   gate)
     [ $# -eq 0 ] || { echo "szejo: gate: takes no arguments" >&2; exit 2; }
+    no_stray_makefile
     env_check
     cd "$root"
-    exec make gate
+    exec make -f Makefile gate
     ;;
   check) env_check; cd "$root"; exec .claude/skills/verify-szejo-build/szb check "$@" ;;
   shots) cd "$root"; exec scripts/pr-shots "$@" ;;
   merge)
     [[ $# -eq 1 && $1 =~ ^PR=[0-9]+$ ]] || { echo "szejo: merge: usage: merge PR=<n>" >&2; exit 2; }
+    no_stray_makefile
     cd "$root"
-    exec make merge "$1"
+    exec make -f Makefile merge "$1"
     ;;
   cli) exec python3 -m szejo "$@" ;;
   help | -h | --help) usage ;;

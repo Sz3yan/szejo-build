@@ -19,6 +19,10 @@ PROTECTED_FILES = {
     "tests/test_gate.py",
     "tests/test_gate_kit.py",
     "tests/test_gate_probes.py",
+    "tests/test_hygiene.py",
+    "tests/test_verify_pr.py",
+    "tests/test_kit.py",
+    "tests/test_locks.py",
     ".hygiene-allow",
     ".hygiene-roots",
     "scripts/kit-sync",
@@ -42,6 +46,7 @@ PROTECTED_NAMES = {
     "mypy.ini",
     ".mypy.ini",
 }
+MAKEFILE_NAMES = {"makefile", "gnumakefile"}
 PROTECTED_PREFIXES = (".githooks/", ".claude/skills/", ".szejo/", ".cursor/", ".github/")
 PROTECTED_TOML_SECTIONS = (("tool", "ruff"), ("tool", "mypy"), ("tool", "pytest"))
 
@@ -74,6 +79,7 @@ def findings(base: str, head: str) -> list[str]:
         if (
             path in PROTECTED_FILES
             or name in PROTECTED_NAMES
+            or name.lower() in MAKEFILE_NAMES
             or path.startswith(PROTECTED_PREFIXES)
         ):
             found.append(f"gate machinery changed: {path}")

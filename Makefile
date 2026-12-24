@@ -6,7 +6,14 @@ endif
 
 override SHELL := /bin/sh
 override .SHELLFLAGS := -c
-override MAKE := make
+override MAKE := make -f Makefile
+
+ifneq ($(firstword $(MAKEFILE_LIST)),Makefile)
+$(error run the recipes from Makefile: another makefile was read first)
+endif
+ifneq ($(strip $(shell find . -maxdepth 1 \( -iname makefile -o -iname gnumakefile \) ! -name Makefile)),)
+$(error remove the GNUmakefile or makefile at the repo root: make would read it instead)
+endif
 
 override SZEJO_ENV := .szejo/environment.json
 override CURSOR_ENV := .cursor/environment.json

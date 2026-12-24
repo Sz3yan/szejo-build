@@ -62,11 +62,25 @@ scan_secrets() {
 }
 
 stamp_value() {
-  printf '%s %s\n' "$(git rev-parse HEAD)" "$(cat scripts/gate Makefile | sha256sum | cut -d' ' -f1)"
+  local hash
+  hash=$({
+    cat scripts/gate Makefile
+    find . -maxdepth 1 \( -iname makefile -o -iname gnumakefile \) ! -name Makefile -print -exec cat {} \;
+  } | sha256sum | cut -d' ' -f1)
+  printf '%s %s\n' "$(git rev-parse HEAD)" "$hash"
 }
 
 passed_here() {
   [ "$(cat "$stamp" 2>/dev/null || true)" = "$(stamp_value)" ]
+}
+
+no_stray_makefile() {
+  local stray
+  stray=$(find . -maxdepth 1 \( -iname makefile -o -iname gnumakefile \) ! -name Makefile) || return 1
+  if [ -n "$stray" ]; then
+    printf 'gate: remove these, make would read them instead of Makefile:\n%s\n' "$stray" >&2
+    return 1
+  fi
 }
 
 require_clean() {
@@ -89,8 +103,9 @@ require_clean() {
 }
 
 run_gate() {
+  no_stray_makefile || exit 1
   require_clean
-  make gate-checks
+  make -f Makefile gate-checks
   scan_secrets
   stamp_value > "$stamp"
   echo "gate: passed at $(git rev-parse --short HEAD)"
@@ -131,6 +146,7 @@ verify_in_clone() {
     echo "verify: fetched head is not the PR head ${sha:0:7}" >&2
     return 1
   fi
+  no_stray_makefile || return 3
   base="origin/${default_branch}"
   git merge-base "$base" HEAD >/dev/null || { echo "verify: branch is too far behind ${default_branch}; rebase it" >&2; return 1; }
   if git cat-file -e "${base}:scripts/gate-protected" 2>/dev/null; then
@@ -143,7 +159,7 @@ verify_in_clone() {
   else
     echo "verify: ${default_branch} has no gate-protected yet; this PR introduces the verifier" >&2
   fi
-  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/live-bot scripts/merge-class .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile .githooks; do
+  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/live-bot scripts/merge-class .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile GNUmakefile makefile .githooks; do
     if git cat-file -e "${base}:${path}" 2>/dev/null; then
       git checkout --quiet "$base" -- "$path" || return 1
     fi

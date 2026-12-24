@@ -387,3 +387,137 @@ def test_verify_refuses_test_configuration_the_base_branch_does_not_have(tmp_pat
     result = run(merge.work, ["scripts/gate", "verify", "7"], env)
     assert result.returncode != 0, result.stdout + result.stderr
     assert "test configuration that main lacks: conftest.py" in result.stderr
+
+
+MAKEFILE_NAMES = ["GNUmakefile", "makefile", "GNUMakefile", "MakeFile"]
+REPLACING = "gate gate-checks check merge:\n\t@true\n"
+WRAPPING = "include Makefile\ngate-checks check:\n\t@true\n"
+REFUSE_STRAY = "remove these, make would read them instead of Makefile"
+
+
+def plant_makefile(repo: Path, name: str, body: str, state: str) -> None:
+    if state == "ignored":
+        with (repo / ".gitignore").open("a") as ignore:
+            ignore.write(f"/{name}\n")
+        commit(repo)
+    (repo / name).write_text(body)
+    if state == "tracked":
+        commit(repo)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        [SZEJO, "gate"],
+        [SZEJO, "merge", "PR=1"],
+        ["scripts/gate", "run"],
+        ["scripts/gate", "prepush"],
+    ],
+)
+@pytest.mark.parametrize("name", MAKEFILE_NAMES)
+@pytest.mark.parametrize("state", ["tracked", "untracked", "ignored"])
+def test_the_gate_scripts_refuse_a_stray_makefile(planted, command, name, state):
+    plant_makefile(planted, name, REPLACING, state)
+    output = refused(planted, command, {})
+    assert REFUSE_STRAY in output
+    assert name in output
+
+
+@pytest.mark.parametrize("command", [["make", "gate"], ["make", "check"]])
+@pytest.mark.parametrize("name", MAKEFILE_NAMES)
+def test_make_refuses_a_stray_makefile_that_wraps_the_real_one(planted, command, name):
+    plant_makefile(planted, name, WRAPPING, "tracked")
+    output = refused(planted, command, {})
+    assert "another makefile was read first" in output or "at the repo root" in output
+
+
+@pytest.mark.parametrize("name", MAKEFILE_NAMES)
+def test_the_makefile_itself_refuses_a_stray_neighbour(planted, name):
+    plant_makefile(planted, name, REPLACING, "untracked")
+    command = ["make", "-f", "Makefile", "gate"]
+    assert "at the repo root" in refused(planted, command, {})
+
+
+def test_another_makefile_cannot_be_read_first(planted, tmp_path):
+    other = tmp_path / "other.mk"
+    other.write_text("")
+    command = ["make", "-f", str(other), "-f", "Makefile", "gate"]
+    assert "another makefile was read first" in refused(planted, command, {})
+    env = {"MAKEFILES": str(other)}
+    assert "another makefile was read first" in refused(planted, ["make", "gate"], env)
+
+
+@pytest.mark.parametrize("name", ["GNUmakefile", "makefile"])
+def test_a_replacing_makefile_earns_no_pass_stamp(planted, name):
+    plant_makefile(planted, name, REPLACING, "tracked")
+    run(planted, ["make", "gate"], {})
+    assert not (planted / ".git" / "local-gate-pass").exists()
+    assert REFUSE_STRAY in refused(planted, ["scripts/gate", "prepush"], {})
+
+
+@pytest.mark.parametrize("name", ["GNUmakefile", "makefile"])
+def test_a_pass_stamp_does_not_survive_a_new_makefile(planted, name):
+    (planted / "tests" / "test_planted.py").write_text(PASSING)
+    commit(planted)
+    result = run(planted, ["make", "gate"], {})
+    assert result.returncode == 0, result.stdout + result.stderr
+    plant_makefile(planted, name, REPLACING, "untracked")
+    result = run(planted, ["scripts/gate", "prepush"], {})
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert REFUSE_STRAY in result.stderr
+
+
+@pytest.mark.parametrize("name", MAKEFILE_NAMES)
+def test_verify_refuses_a_head_that_adds_a_makefile(tmp_path, name):
+    merge = MergeRun(tmp_path, name)
+    git(merge.work, "checkout", "-q", "main")
+    write(merge.work, "scripts/gate-protected", "raise SystemExit(0)\n")
+    commit(merge.work)
+    git(merge.work, "push", "-q", "origin", "main")
+    world = f'{{"sha": "{merge.sha}", "sha_at_merge": "{merge.sha}", "checks": []}}'
+    (merge.state / "world.json").write_text(world)
+    env = {
+        "PATH": f"{merge.bin}{os.pathsep}{os.environ['PATH']}",
+        "GH_STUB_STATE": str(merge.state),
+    }
+    result = run(merge.work, ["scripts/gate", "verify", "7"], env)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert REFUSE_STRAY in result.stderr
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        *MAKEFILE_NAMES,
+        "Makefile",
+        "src/makefile",
+        "tests/test_gate.py",
+        "tests/test_gate_kit.py",
+        "tests/test_gate_probes.py",
+        "tests/test_hygiene.py",
+        "tests/test_verify_pr.py",
+        "tests/test_kit.py",
+        "tests/test_locks.py",
+    ],
+)
+def test_editing_the_gate_or_its_tests_waits_for_sy(tmp_path, path):
+    git(tmp_path, "init", "-q", "-b", "main")
+    (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / path).write_text("a\n")
+    commit(tmp_path)
+    git(tmp_path, "checkout", "-q", "-b", "pr")
+    (tmp_path / path).write_text("b\n")
+    commit(tmp_path)
+    for script, extra in (
+        ("gate-protected", []),
+        ("merge-class", [str(ROOT / ".szejo" / "merge-class.json")]),
+    ):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / script), "main", "pr", *extra],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 3, script + result.stdout + result.stderr
+        assert path in result.stdout

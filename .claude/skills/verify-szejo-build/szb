@@ -74,7 +74,7 @@ check() {
     fi
   fi
   plain hygiene scripts/hygiene
-  plain check-environment make -s check-environment
+  plain check-environment make -f Makefile -s check-environment
   plain verify-smoke scripts/verify-smoke
 
   local bot=${SZB_BOT_CHECKOUT:-${SZEJO_BOT_CHECKOUT:-$repo/../szejo-bot}} bot_up=no
