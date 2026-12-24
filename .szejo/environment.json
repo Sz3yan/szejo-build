@@ -5,6 +5,9 @@
     "context": ".."
   },
   "user": "ubuntu",
-  "install": "[ ! -d '/agent/repos/szejo-build' ] || cd '/agent/repos/szejo-build' || exit $?\nbash .cursor/install.sh",
-  "start": "[ ! -d '/agent/repos/szejo-build' ] || cd '/agent/repos/szejo-build' || exit $?\nbash .cursor/start.sh"
+  "repositoryDependencies": [
+    "github.com/Sz3yan/szejo-bot"
+  ],
+  "install": "[ ! -d '/agent/repos/szejo-build' ] || cd '/agent/repos/szejo-build' || exit $?\nbash .szejo/install.sh",
+  "start": "[ ! -d '/agent/repos/szejo-build' ] || cd '/agent/repos/szejo-build' || exit $?\nbash .szejo/start.sh"
 }

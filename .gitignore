@@ -15,6 +15,7 @@ build/
 .szejo/*.json
 !.szejo/*.example.json
 !.szejo/*.example.sops.json
+!.szejo/config.json
 !.szejo/environment.json
 !.szejo/merge-class.json
 .szejo/*.sops.yaml

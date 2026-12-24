@@ -123,6 +123,7 @@ def test_check_fails_when_secrets_json_tracked(tmp_path: Path) -> None:
     szejo = tmp_path / ".szejo"
     szejo.mkdir()
     (szejo / "environment.json").write_text("{}", encoding="utf-8")
+    (szejo / "config.json").write_text("{}", encoding="utf-8")
     sops_src = EXAMPLE_SOPS.read_text(encoding="utf-8")
     (szejo / "secrets.example.sops.json").write_text(sops_src, encoding="utf-8")
     (szejo / "secrets.json").write_text(
@@ -130,7 +131,14 @@ def test_check_fails_when_secrets_json_tracked(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     subprocess.run(
-        ["git", "add", "-f", ".szejo/environment.json", ".szejo/secrets.example.sops.json"],
+        [
+            "git",
+            "add",
+            "-f",
+            ".szejo/config.json",
+            ".szejo/environment.json",
+            ".szejo/secrets.example.sops.json",
+        ],
         cwd=tmp_path,
         check=True,
         capture_output=True,
@@ -150,6 +158,8 @@ def test_check_fails_when_secrets_json_tracked(tmp_path: Path) -> None:
     result = _run(["secrets", "check"], cwd=tmp_path, env=_fixture_env())
     assert result.returncode == 1
     assert "plaintext secret file is tracked" in result.stderr
+    assert ".szejo/config.json" not in result.stderr
+    assert ".szejo/environment.json" not in result.stderr
 
 
 def test_check_fails_when_decrypt_impossible(tmp_path: Path) -> None:

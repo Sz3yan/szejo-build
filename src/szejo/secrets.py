@@ -257,7 +257,7 @@ def _is_allowlisted_szejo_json(rel: str) -> bool:
     name = path.name
     if name == "environment.json":
         return True
-    if rel == ".szejo/merge-class.json":
+    if rel in (".szejo/config.json", ".szejo/merge-class.json"):
         return True
     if name.endswith(".example.json"):
         return True

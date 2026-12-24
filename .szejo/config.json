@@ -1,0 +1,15 @@
+{
+  "name": "szejo-build",
+  "repo": "Sz3yan/szejo-build",
+  "visibility": "public",
+  "default_branch": "main",
+  "kind": "platform-cli",
+  "commands": {
+    "install": "bash .szejo/install.sh",
+    "start": "bash .szejo/start.sh",
+    "env_sync": ".szejo/bin/szejo env sync",
+    "env_check": ".szejo/bin/szejo env check",
+    "check": ".szejo/bin/szejo check",
+    "gate": ".szejo/bin/szejo gate"
+  }
+}
