@@ -11,7 +11,7 @@ pytestmark = [
     pytest.mark.bot,
     pytest.mark.skipif(
         not os.environ.get("SZEJO_BOT_URL"),
-        reason="no running szejo-bot (set SZEJO_BOT_URL, SZEJO_BOT_ISSUER, SZEJO_BOT_TOKEN)",
+        reason="no running szejo-bot (run make check, or scripts/live-bot run pytest)",
     ),
 ]
 

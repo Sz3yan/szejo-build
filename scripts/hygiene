@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import fnmatch
 import ipaddress
 import os
 import re
@@ -33,6 +34,65 @@ COMMENT_FIX = (
     "remove the comment. A shebang or a tool pragma "
     "(# noqa, # type: ignore, and the same kind of directive) is the only # comment allowed"
 )
+MARKUP_FIX = (
+    "remove the comment. Only a shebang, a tool directive (@ts-..., eslint-disable, "
+    "stylelint-disable, prettier-ignore, yaml-language-server, and the same kind) or a JSDoc "
+    "block holding only types is allowed. A third-party file goes in .hygiene-allow"
+)
+LEX_FIX = "fix the syntax so comments can be checked, or list a third-party file in .hygiene-allow"
+ALLOW_FILE = ".hygiene-allow"
+JS_SUFFIXES = {".js", ".mjs", ".cjs", ".jsx", ".tsx"}
+TS_SUFFIXES = {".ts", ".mts", ".cts", ".jsonc"}
+RULES = r"[@A-Za-z0-9_/-]+(?:\s*,\s*[@A-Za-z0-9_/-]+)*"
+DIRECTIVES = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"@ts-(?:check|nocheck|ignore|expect-error)",
+        rf"eslint-(?:disable|enable)(?:-next-line|-line)?(?:\s+{RULES})?",
+        r"eslint-env\s+[A-Za-z0-9_,\s-]+",
+        r"global\s+[A-Za-z_$][A-Za-z0-9_$]*(?::(?:readonly|writable))?"
+        r"(?:\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*(?::(?:readonly|writable))?)*",
+        r"biome-ignore(?:-all|-start|-end)?\s+[A-Za-z0-9_/]+(?:\([^)]*\))?:.+",
+        rf"stylelint-(?:disable|enable)(?:-next-line|-line)?(?:\s+{RULES})?",
+        r"prettier-ignore(?:-start|-end)?",
+        r"(?:c8|v8|istanbul)\s+ignore\s+(?:next(?:\s+\d+)?|start|stop|if|else|file)",
+        r"[@#]__(?:PURE|NO_SIDE_EFFECTS)__",
+        r"@vite-ignore",
+        r"@jsx(?:ImportSource|Runtime|Frag)?\s+[A-Za-z0-9_@./-]+",
+        r"@(?:vitest|jest)-environment\s+[A-Za-z0-9_-]+",
+        r"webpack[A-Za-z]+:\s*(?:\"[^\"]*\"|true|false|\d+)",
+        r"# source(?:Mapping)?URL=\S+",
+    )
+)
+REFERENCE = re.compile(r'///\s*<reference\s+(?:types|path|lib|no-default-lib)="[^"]*"\s*/>\s*')
+YAML_PRAGMAS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"#\s*yaml-language-server:\s*\$schema=\S+\s*",
+        rf"#\s*yamllint\s+(?:disable|enable)(?:-line|-file)?(?:\s+rule:{RULES})*\s*",
+        r"#\s*prettier-ignore(?:-start|-end)?\s*",
+    )
+)
+JSDOC_TAGS = tuple(
+    re.compile(pattern)
+    for pattern in (
+        r"@(?:type|satisfies|this|extends|augments|implements|enum)\s*\0",
+        r"@(?:param|arg|argument|property|prop)\s*\0?\s*(?:\[[^\]]*\]|[A-Za-z0-9_$.\[\]]+)",
+        r"@(?:typedef|callback)\s*\0?\s*[A-Za-z0-9_$.]*",
+        r"@(?:returns?|throws)\s*\0?",
+        r"@template\s*\0?\s*[A-Za-z0-9_$]+(?:\s*,\s*[A-Za-z0-9_$]+)*",
+        r"@(?:private|protected|public|readonly|override|abstract|internal)",
+        r"@import\s*(?:\0|\*\s*as\s+\w+|\w+)\s*from\s*['\"][^'\"]+['\"]",
+    )
+)
+VOID_TAGS = frozenset("area base br col embed hr img input link meta source track wbr".split())
+REGEX_KEYWORDS = frozenset(
+    "return typeof instanceof in of new delete void throw case do else yield await default".split()
+)
+HEAD_KEYWORDS = frozenset({"if", "while", "for", "with"})
+WORD = re.compile(r"(?:[A-Za-z0-9_$]|[^\x00-\x7f\s])+")
+TAG_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$.:-]*")
+ATTRIBUTE = re.compile(r"[^\s\"'<>/={}]+")
 DOCSTRING_FIX = "remove the docstring. CLI help belongs in argparse help= or description="
 HOST_FIX = "use example.com or a name under example.ts.net"
 PLATFORM_FIX = (
@@ -216,12 +276,459 @@ def text_files(root: Path) -> Iterator[Path]:
                 yield path
 
 
+class LexError(Exception):
+    def __init__(self, message: str, at: int) -> None:
+        super().__init__(message)
+        self.at = at
+
+
+class Script:
+    def __init__(
+        self,
+        text: str,
+        comments: list[tuple[int, str]],
+        pos: int = 0,
+        jsx: bool = False,
+        astro: bool = False,
+    ) -> None:
+        self.text = text
+        self.comments = comments
+        self.pos = pos
+        self.jsx = jsx
+        self.astro = astro
+
+    def take(self, token: str) -> bool:
+        if self.text.startswith(token, self.pos):
+            self.pos += len(token)
+            return True
+        return False
+
+    def space(self) -> None:
+        while self.pos < len(self.text) and self.text[self.pos].isspace():
+            self.pos += 1
+
+    def comment(self) -> bool:
+        start = self.pos
+        if self.take("//"):
+            end = self.text.find("\n", start)
+            self.pos = len(self.text) if end < 0 else end
+        elif self.take("/*"):
+            self.through("*/", start)
+        elif self.astro and self.take("<!--"):
+            self.through("-->", start)
+        else:
+            return False
+        self.comments.append((start, self.text[start : self.pos].rstrip()))
+        return True
+
+    def through(self, closer: str, start: int) -> None:
+        end = self.text.find(closer, self.pos)
+        if end < 0:
+            raise LexError("unterminated comment", start)
+        self.pos = end + len(closer)
+
+    def string(self) -> None:
+        start = self.pos
+        quote = self.text[start]
+        self.pos += 1
+        while self.pos < len(self.text):
+            char = self.text[self.pos]
+            if char == "\\":
+                self.pos += 3 if self.text.startswith("\r\n", self.pos + 1) else 2
+                continue
+            if char == "\n":
+                break
+            self.pos += 1
+            if char == quote:
+                return
+        raise LexError("unterminated string", start)
+
+    def template(self) -> None:
+        start = self.pos
+        self.pos += 1
+        while self.pos < len(self.text):
+            if self.take("`"):
+                return
+            if self.take("${"):
+                self.code(nested=True)
+            else:
+                self.pos += 2 if self.text[self.pos] == "\\" else 1
+        raise LexError("unterminated template literal", start)
+
+    def regex(self) -> bool:
+        at = self.pos + 1
+        in_class = False
+        while at < len(self.text) and self.text[at] != "\n":
+            char = self.text[at]
+            if char == "\\":
+                at += 2
+                continue
+            if char == "/" and not in_class:
+                self.pos = at + 1
+                return True
+            in_class = char != "]" if in_class or char == "[" else False
+            at += 1
+        return False
+
+    def code(self, nested: bool = False) -> None:
+        start = self.pos
+        operand_next = True
+        word = ""
+        braces = 0
+        parens: list[bool] = []
+        while self.pos < len(self.text):
+            char = self.text[self.pos]
+            if char.isspace():
+                self.pos += 1
+                continue
+            if self.comment():
+                continue
+            found = WORD.match(self.text, self.pos)
+            if found:
+                member = self.text[self.pos - 1 : self.pos] == "."
+                word = found.group()
+                operand_next = word in REGEX_KEYWORDS and not member
+                self.pos = found.end()
+                continue
+            previous, word = word, ""
+            if char in "\"'":
+                self.string()
+                operand_next = False
+            elif char == "`":
+                self.template()
+                operand_next = False
+            elif char == "/" and operand_next and self.regex():
+                operand_next = False
+            elif char == "<" and self.jsx and operand_next and self.element():
+                operand_next = False
+            elif self.take("++") or self.take("--"):
+                continue
+            elif char == "!" and not operand_next and not self.text.startswith("!=", self.pos):
+                self.pos += 1
+            else:
+                self.pos += 1
+                operand_next = True
+                if char == "{":
+                    braces += 1
+                elif char == "}":
+                    if nested and braces == 0:
+                        return
+                    braces -= 1
+                elif char == "(":
+                    parens.append(previous in HEAD_KEYWORDS)
+                elif char == ")":
+                    operand_next = parens.pop() if parens else False
+                elif char == "]":
+                    operand_next = False
+        if nested:
+            raise LexError("unterminated block", start)
+
+    def element(self) -> bool:
+        start, seen = self.pos, len(self.comments)
+        try:
+            name, closed = self.tag()
+            if not closed:
+                self.children(name)
+        except LexError:
+            self.pos = start
+            del self.comments[seen:]
+            return False
+        return True
+
+    def tag(self) -> tuple[str, bool]:
+        start = self.pos
+        self.pos += 1
+        if self.take(">"):
+            return "", False
+        found = TAG_NAME.match(self.text, self.pos)
+        if not found:
+            raise LexError("not a tag", start)
+        name = found.group()
+        self.pos = found.end()
+        self.space()
+        if re.compile(r"[,=&|]|extends\b").match(self.text, self.pos):
+            raise LexError("a type parameter, not a tag", start)
+        while self.pos < len(self.text):
+            self.space()
+            if self.comment():
+                continue
+            if self.take("/>"):
+                return name, True
+            if self.take(">"):
+                if self.astro and name in ("script", "style"):
+                    self.raw(name)
+                    return name, True
+                return name, self.astro and name.lower() in VOID_TAGS
+            if self.take("{"):
+                self.code(nested=True)
+            elif self.take("="):
+                self.space()
+                quote = self.text[self.pos : self.pos + 1]
+                if quote in ('"', "'", "`"):
+                    end = self.text.find(quote, self.pos + 1)
+                    if end < 0:
+                        raise LexError("unterminated attribute", self.pos)
+                    self.pos = end + 1
+            else:
+                attribute = ATTRIBUTE.match(self.text, self.pos)
+                if not attribute:
+                    break
+                self.pos = attribute.end()
+        raise LexError("unterminated tag", start)
+
+    def raw(self, name: str) -> None:
+        opening = self.text[: self.pos].rpartition("<" + name)[2]
+        closer = re.compile(rf"</{name}\s*>").search(self.text, self.pos)
+        if not closer:
+            raise LexError(f"unterminated <{name}>", self.pos)
+        inner = self.text[: closer.start()]
+        if name == "style":
+            nested = bool(re.search(r"lang=[\"'](?:scss|less)", opening))
+            css(inner, self.comments, self.pos, line_comments=nested)
+        else:
+            Script(inner, self.comments, self.pos).code()
+        self.pos = closer.end()
+
+    def children(self, name: str) -> None:
+        start = self.pos
+        closer = re.compile(rf"</\s*{re.escape(name)}\s*>")
+        while self.pos < len(self.text):
+            found = closer.match(self.text, self.pos)
+            if found:
+                self.pos = found.end()
+                return
+            if self.text.startswith("</", self.pos):
+                break
+            if self.astro and self.comment_in_markup():
+                continue
+            if self.take("{"):
+                self.code(nested=True)
+            elif re.compile(r"<[A-Za-z_$>]").match(self.text, self.pos):
+                inner, closed = self.tag()
+                if not closed:
+                    self.children(inner)
+            else:
+                self.pos += 1
+        raise LexError(f"<{name}> is not closed", start)
+
+    def comment_in_markup(self) -> bool:
+        return self.text.startswith("<!--", self.pos) and self.comment()
+
+    def markup(self) -> None:
+        front = re.compile(r"\ufeff?\s*---[ \t]*\r?$", re.MULTILINE).match(self.text)
+        if front:
+            end = re.compile(r"^---[ \t]*\r?$", re.MULTILINE).search(self.text, front.end())
+            if not end:
+                raise LexError("unterminated frontmatter", 0)
+            Script(self.text[: end.start()], self.comments, front.end()).code()
+            self.pos = end.end()
+        while self.pos < len(self.text):
+            if self.comment_in_markup():
+                continue
+            if self.take("{"):
+                self.code(nested=True)
+            elif re.compile(r"<[A-Za-z]").match(self.text, self.pos):
+                self.tag()
+            else:
+                self.pos += 1
+
+
+def css(
+    text: str,
+    comments: list[tuple[int, str]],
+    pos: int = 0,
+    line_comments: bool = False,
+) -> None:
+    script = Script(text, comments, pos)
+    while script.pos < len(text):
+        char = text[script.pos]
+        if text.startswith("/*", script.pos) or (
+            line_comments and text.startswith("//", script.pos)
+        ):
+            script.comment()
+        elif char in "\"'":
+            script.string()
+        elif char == "\\":
+            script.pos += 2
+        elif text[script.pos : script.pos + 4].lower() == "url(":
+            script.pos += 4
+            script.space()
+            if text[script.pos : script.pos + 1] not in ('"', "'"):
+                end = text.find(")", script.pos)
+                script.pos = len(text) if end < 0 else end + 1
+        else:
+            script.pos += 1
+
+
+def yaml_comments(text: str, comments: list[tuple[int, str]]) -> None:
+    offset = 0
+    quote = ""
+    opened = 0
+    flow = 0
+    block: int | None = None
+    for raw in text.split("\n"):
+        start, offset = offset, offset + len(raw) + 1
+        line = raw.rstrip("\r")
+        indent = len(line) - len(line.lstrip(" "))
+        if block is not None:
+            if not line.strip() or indent > block:
+                continue
+            block = None
+        at = 0
+        value_next = True
+        while at < len(line):
+            char = line[at]
+            after = line[at + 1 : at + 2]
+            if quote:
+                if char == "\\" and quote == '"':
+                    at += 1
+                elif char == quote == "'" and after == "'":
+                    at += 1
+                elif char == quote:
+                    quote = ""
+                    value_next = False
+                at += 1
+                continue
+            if char in " \t":
+                at += 1
+                continue
+            if char == "#" and (at == 0 or line[at - 1] in " \t"):
+                comments.append((start + at, line[at:].rstrip()))
+                break
+            if value_next and char in "\"'":
+                quote, opened = char, start + at
+            elif value_next and re.match(r"[|>][0-9+-]*(?:\s+#.*)?\s*\Z", line[at:]):
+                prefix = re.match(r" *(?:- +)*", line)
+                column = prefix.end() if prefix else 0
+                if at == column:
+                    dash = line[:column].rfind("-")
+                    column = dash if dash >= 0 else column - 1
+                block = column
+                trailing = line.find("#", at)
+                if trailing >= 0:
+                    comments.append((start + trailing, line[trailing:].rstrip()))
+                break
+            elif value_next and char in "&!":
+                word = re.compile(r"\S+").match(line, at)
+                at = word.end() if word else at + 1
+                continue
+            elif char in "[{" and (value_next or flow):
+                flow += 1
+                value_next = True
+            elif char in "]}" and flow:
+                flow -= 1
+                value_next = False
+            elif char == "," and flow:
+                value_next = True
+            elif char == ":" and (after in ("", " ", "\t") or flow):
+                value_next = True
+            elif not (char in "-?" and value_next and after in ("", " ", "\t")):
+                value_next = False
+            at += 1
+    if quote:
+        raise LexError("unterminated quoted scalar", opened)
+
+
+def types_only(comment: str) -> bool:
+    if not comment.startswith("/**"):
+        return False
+    body = "\n".join(re.sub(r"^\s*\*(?!\*)", "", line) for line in comment[3:-2].split("\n"))
+    outside: list[str] = []
+    depth = 0
+    for char in body:
+        if char == "{":
+            depth += 1
+        elif char == "}" and depth:
+            depth -= 1
+            if not depth:
+                outside.append("\0")
+        elif not depth:
+            outside.append(char)
+    lines = [line.strip() for line in "".join(outside).split("\n") if line.strip()]
+    return (
+        not depth
+        and bool(lines)
+        and all(any(tag.fullmatch(line) for tag in JSDOC_TAGS) for line in lines)
+    )
+
+
+def allowed_markup_comment(comment: str) -> bool:
+    if REFERENCE.fullmatch(comment) or types_only(comment):
+        return True
+    for opening, closing in (("<!--", "-->"), ("/*", "*/"), ("//", "")):
+        if comment.startswith(opening):
+            body = comment[len(opening) : len(comment) - len(closing)].strip()
+            return any(pattern.fullmatch(body) for pattern in DIRECTIVES)
+    return False
+
+
+def allowed_yaml_comment(comment: str, line: int) -> bool:
+    if line == 1 and (comment.startswith("#!") or comment == "#cloud-config"):
+        return True
+    return any(pattern.fullmatch(comment) for pattern in YAML_PRAGMAS)
+
+
+def markup_findings(path: str, text: str, mode: str) -> list[str]:
+    comments: list[tuple[int, str]] = []
+    broken: list[str] = []
+    skipped = 0
+    if text.startswith("#!") and mode != "yaml":
+        skipped = len(text.split("\n", 1)[0])
+    try:
+        if mode == "yaml":
+            yaml_comments(text, comments)
+        elif mode == "css":
+            css(text, comments)
+        elif mode == "astro":
+            Script(text, comments, jsx=True, astro=True).markup()
+        else:
+            Script(text, comments, skipped, jsx=mode == "javascript").code()
+    except (LexError, RecursionError) as exc:
+        where = line_number(text, exc.at) if isinstance(exc, LexError) else 1
+        broken.append(f"{path}:{where}: {exc}. {LEX_FIX}")
+    found: list[str] = []
+    for at, comment in comments:
+        line = line_number(text, at)
+        if mode == "yaml":
+            allowed = allowed_yaml_comment(comment, line)
+        else:
+            allowed = allowed_markup_comment(comment)
+        if not allowed:
+            found.append(f"{path}:{line}: {MARKUP_FIX}")
+    return found + broken
+
+
+def allow_patterns(root: Path) -> list[str]:
+    source = root / ALLOW_FILE
+    if not source.is_file():
+        return []
+    return [line.strip() for line in source.read_text("utf-8").splitlines() if line.strip()]
+
+
+def third_party(path: str, patterns: list[str]) -> bool:
+    return any(
+        fnmatch.fnmatchcase(path, pattern) or (pattern.endswith("/") and path.startswith(pattern))
+        for pattern in patterns
+    )
+
+
 def kind_of(path: Path, text: str) -> str:
     first = text.splitlines()[0] if text else ""
     if path.suffix == ".py" or (first.startswith("#!") and "python" in first):
         return "python"
     if first.startswith("#!") and re.search(r"\b(?:bash|sh|dash)\b", first):
         return "shell"
+    suffix = path.suffix.lower()
+    if suffix in JS_SUFFIXES or (
+        first.startswith("#!") and re.search(r"\b(?:node|deno|bun)\b", first)
+    ):
+        return "javascript"
+    if suffix in TS_SUFFIXES:
+        return "typescript"
+    if suffix in (".css", ".astro"):
+        return suffix[1:]
+    if suffix in (".yaml", ".yml"):
+        return "yaml"
     return "text"
 
 
@@ -369,6 +876,7 @@ def scan(root: Path) -> list[str]:
     phrases = machine_phrases()
     suffix = property_list_suffix()
     python, texts = scanned_files(root)
+    patterns = allow_patterns(root)
     for path in python:
         rel = relative(root, path)
         location = python_location(rel)
@@ -381,12 +889,14 @@ def scan(root: Path) -> list[str]:
         rel = relative(root, path)
         if path.name.endswith(suffix):
             found.append(f"{rel}: {suffix!r}. {PLATFORM_FIX}")
-        mode = kind_of(path, text)
+        mode = "text" if third_party(rel, patterns) else kind_of(path, text)
         if mode == "python":
             found.extend(comment_findings(rel, text))
             found.extend(docstring_findings(rel, text))
         elif mode == "shell":
             found.extend(shell_comment_findings(rel, text))
+        elif mode != "text":
+            found.extend(markup_findings(rel, text, mode))
         found.extend(marker_findings(rel, text, markers, PLATFORM_FIX))
         found.extend(marker_findings(rel, text, phrases, WORDING_FIX))
         found.extend(host_findings(rel, text))

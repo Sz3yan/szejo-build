@@ -1,8 +1,3 @@
-// The console page as a Cloudflare Worker at console.example.com. It serves ui/ and nothing else: the
-// browser reads build and bot straight from the API origin in SZEJO_API, over Tailscale, so no data
-// passes through Cloudflare. Deploying, the console.example.com custom domain and SZEJO_API are sy's.
-// Preview links (<branch>-szejo-console.<subdomain>.workers.dev) are on so a PR's page can be seen
-// from a phone; Cloudflare Access must cover them before this is deployed, as it does for sy's.
 {
   "name": "szejo-console",
   "main": "worker.js",

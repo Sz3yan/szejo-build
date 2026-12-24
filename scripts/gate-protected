@@ -8,10 +8,15 @@ import tomllib
 PROTECTED_FILES = {
     "scripts/gate",
     "scripts/gate-protected",
+    "scripts/merge-class",
+    ".szejo/merge-class.json",
     "scripts/verify-bootstrap",
     "scripts/mypy-ratchet",
     "scripts/edit-check",
     "scripts/hygiene",
+    "scripts/live-bot",
+    ".hygiene-allow",
+    "tests/conftest.py",
     "scripts/kit-sync",
     "scripts/kit.manifest",
     "Makefile",
@@ -19,7 +24,7 @@ PROTECTED_FILES = {
     ".claude/settings.json",
     ".claude/agents/verifier.md",
 }
-PROTECTED_PREFIXES = (".githooks/",)
+PROTECTED_PREFIXES = (".githooks/", ".claude/skills/")
 PROTECTED_TOML_SECTIONS = (("tool", "ruff"), ("tool", "mypy"), ("tool", "pytest"))
 
 
@@ -45,9 +50,8 @@ def show(ref: str, path: str) -> str | None:
 
 def findings(base: str, head: str) -> list[str]:
     found: list[str] = []
-    changes = git("diff", "--name-status", "--no-renames", f"{base}...{head}").splitlines()
-    for line in changes:
-        status, _, path = line.partition("\t")
+    fields = git("diff", "--name-status", "--no-renames", "-z", f"{base}...{head}").split("\0")
+    for status, path in zip(fields[::2], fields[1::2]):
         if path in PROTECTED_FILES or path.startswith(PROTECTED_PREFIXES):
             found.append(f"gate machinery changed: {path}")
         if status == "D" and path.startswith("tests/"):

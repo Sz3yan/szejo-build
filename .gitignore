@@ -16,6 +16,7 @@ build/
 !.szejo/*.example.json
 !.szejo/*.example.sops.json
 !.szejo/environment.json
+!.szejo/merge-class.json
 .szejo/*.sops.yaml
 !.szejo/*.example.sops.yaml
 .szejo/envoy/

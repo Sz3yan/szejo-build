@@ -1,11 +1,5 @@
 // @ts-check
-// The console: Deploys reads GET /v1/build/apps, Security reads bot's approvals, findings and audit
-// check, all with the signed-in person's Mainframe token. Read-only. view() and security() decide
-// every word; paint() and paintSecurity() only fill templates.
-
 const TOKEN_KEY = 'szejo.token';
-// Where build's API is. Empty when szejod serves this page itself; the Worker at console.example.com
-// fills in the tailnet address, or 'none' when it has none set.
 const API = document.querySelector('meta[name="szejo-api"]')?.getAttribute('content') ?? '';
 const TINT = { good: 'tint-moss', busy: 'tint-ocean', bad: 'tint-coral', idle: 'tint-faint' };
 const ORDER = { good: 0, busy: 1, bad: 2, idle: 3 };
@@ -108,7 +102,6 @@ function appTone(app) {
 }
 
 /**
- * A row's second line: what it is, its branch when the title is the commit message, and who wrote it.
  * @param {string | null} label
  * @param {{branch: string, message: string | null, author: string | null}} entry
  */
@@ -118,7 +111,6 @@ function byline(label, entry) {
 }
 
 /**
- * Everything the page says about one app.
  * @param {App} app
  * @param {number} now
  */
@@ -215,7 +207,6 @@ export function view(app, now) {
 }
 
 /**
- * Why a bot read gave no data, in a few words.
  * @param {keyof Answers} name
  * @param {Answer} answer
  */
@@ -228,7 +219,6 @@ function trouble(name, answer) {
 const words = (action) => `${action.charAt(0).toUpperCase()}${action.slice(1).replaceAll('_', ' ')}`;
 
 /**
- * Everything the Security part says, from bot's three answers.
  * @param {Answers} answers
  * @param {number} now
  */

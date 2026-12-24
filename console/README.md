@@ -13,7 +13,9 @@ at home is opened to the internet. Off the tailnet the page loads but says build
 2. Let the console's origin read szejod: add `"console_origin": "https://console.example.com"` to
    `.szejo/daemon.json` and restart szejod. Bot needs the same for `/v1/bot/*`, or the Security part
    says bot can't be reached.
-3. Deploy: `cd console && npx wrangler deploy`. It is off `workers.dev` and has no preview URLs.
+3. Deploy: `cd console && npx wrangler deploy`. The production page is off `workers.dev`, but preview
+   links (`<branch>-szejo-console.<subdomain>.workers.dev`) are on so a PR's page can be seen from a
+   phone. Cloudflare Access must cover them before this is deployed.
 4. In the Cloudflare dashboard, on the `szejo-console` Worker: add the custom domain, and set the
    variable `SZEJO_API` to the tailnet address from step 1. Without it the page says it has no build
    address.

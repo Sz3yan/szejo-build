@@ -3,9 +3,11 @@ set -euo pipefail
 
 GITLEAKS_VERSION=8.30.0
 CONTEXT=local-gate
+CHECK_SETTLE_POLLS=4
 
 root=$(git rev-parse --show-toplevel)
 cd "$root"
+export SZEJO_BOT_CHECKOUT=${SZEJO_BOT_CHECKOUT:-$root/../szejo-bot}
 stamp=$(git rev-parse --git-path local-gate-pass)
 repo=$(git remote get-url origin | sed -E 's#(\.git)?/?$##; s#^.*github\.com[:/]##')
 default_branch=$(gh api "repos/${repo}" --jq .default_branch 2>/dev/null || true)
@@ -127,7 +129,7 @@ verify_in_clone() {
   else
     echo "verify: ${default_branch} has no gate-protected yet; this PR introduces the verifier" >&2
   fi
-  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene Makefile .githooks; do
+  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/live-bot scripts/merge-class .szejo/merge-class.json .hygiene-allow Makefile .githooks; do
     if git cat-file -e "${base}:${path}" 2>/dev/null; then
       git checkout --quiet "$base" -- "$path" || return 1
     fi
@@ -138,12 +140,92 @@ verify_in_clone() {
   scripts/gate run || return $?
 }
 
+check_runs() {
+  gh api --paginate "repos/${repo}/commits/$1/check-runs?per_page=100" \
+    --jq '.check_runs[] | [.name, (.app.slug // "-"), .status, (.conclusion // "none"), (.output.title // "")] | @tsv'
+}
+
+report_checks() {
+  local sha=$1 runs=$2 name app status conclusion title bugbot=no
+  while IFS=$'\t' read -r name app status conclusion title; do
+    [ -n "$name" ] || continue
+    case "${name,,} ${app,,}" in
+      *bugbot*|*cursor*)
+        bugbot=yes
+        if [ "$conclusion" != success ]; then
+          echo "gate: Bugbot not run (${name}: ${conclusion}${title:+, ${title}})"
+        fi
+        ;;
+      *)
+        if [ "$conclusion" != success ]; then
+          echo "gate: check run ${name} is ${conclusion}, not counted as passed${title:+ (${title})}"
+        fi
+        ;;
+    esac
+  done <<<"$runs"
+  if [ "$bugbot" = no ]; then
+    echo "gate: Bugbot not run (no Bugbot check run on ${sha:0:7})"
+  fi
+}
+
+wait_for_checks() {
+  local sha=$1 interval=${GATE_CHECK_POLL_INTERVAL:-15} timeout=${GATE_CHECK_TIMEOUT:-1800}
+  if ! [[ $interval =~ ^[0-9]+$ && $timeout =~ ^[0-9]+$ ]]; then
+    echo "gate: GATE_CHECK_POLL_INTERVAL and GATE_CHECK_TIMEOUT must be whole seconds" >&2
+    return 1
+  fi
+  local polls=0 started=$SECONDS runs pending name app status conclusion title
+  while :; do
+    runs=$(check_runs "$sha") || { echo "gate: could not read the check runs on ${sha:0:7}" >&2; return 1; }
+    polls=$((polls + 1))
+    pending=""
+    while IFS=$'\t' read -r name app status conclusion title; do
+      [ -n "$name" ] || continue
+      if [ "$status" != "completed" ]; then
+        pending+="${pending:+, }${name}"
+        continue
+      fi
+      case "$conclusion" in
+        success|neutral|skipped) ;;
+        *) echo "gate: check run ${name} ended ${conclusion} on ${sha:0:7}; not merging" >&2; return 1 ;;
+      esac
+    done <<<"$runs"
+    if [ -z "$pending" ] && [ "$polls" -ge "$CHECK_SETTLE_POLLS" ]; then
+      break
+    fi
+    if [ $((SECONDS - started)) -ge $((10#$timeout)) ]; then
+      echo "gate: timed out after ${timeout}s waiting for check runs on ${sha:0:7} (pending: ${pending:-none, list not settled}); not merging" >&2
+      return 1
+    fi
+    sleep "$interval"
+  done
+  report_checks "$sha" "$runs"
+}
+
+classify_pr() {
+  local number=$1 sha=$2 base_ref=$3 work code=0
+  git fetch --quiet origin \
+    "+refs/heads/${default_branch}:refs/remotes/origin/${default_branch}" \
+    "+refs/heads/${base_ref}:refs/remotes/origin/${base_ref}" \
+    "pull/${number}/head" || return 1
+  work=$(mktemp -d)
+  if git show "origin/${default_branch}:scripts/merge-class" > "$work/merge-class" 2>/dev/null \
+    && git show "origin/${default_branch}:.szejo/merge-class.json" > "$work/merge-class.json" 2>/dev/null; then
+    python3 -I "$work/merge-class" "origin/${base_ref}" "$sha" "$work/merge-class.json" || code=$?
+  else
+    echo "WAITS-FOR-SY: ${default_branch} has no merge-class yet, so sy merges this PR on GitHub"
+    code=3
+  fi
+  rm -rf "$work"
+  return "$code"
+}
+
 merge_pr() {
-  local number=$1 sha draft state
+  local number=$1 sha draft state base_ref
   local here_sha tries=0
   here_sha=$(git rev-parse HEAD)
   while :; do
-    read -r sha draft state < <(gh api "repos/${repo}/pulls/${number}" --jq '[.head.sha, .draft, .state] | @tsv')
+    read -r sha draft state base_ref < <(gh api "repos/${repo}/pulls/${number}" --jq '[.head.sha, .draft, .state, .base.ref] | @tsv')
     if [ "$sha" = "$here_sha" ] || [ "$tries" -ge 15 ]; then
       break
     fi
@@ -169,6 +251,14 @@ merge_pr() {
     if ! gh api -X POST "repos/${repo}/pulls/${number}/ccr/ready_for_review" >/dev/null 2>&1; then
       gh pr ready "$number" --repo "$repo" >/dev/null
     fi
+  fi
+  wait_for_checks "$sha" || exit 1
+  classify_pr "$number" "$sha" "$base_ref" || exit $?
+  local now_sha now_base
+  read -r now_sha now_base < <(gh api "repos/${repo}/pulls/${number}" --jq '[.head.sha, .base.ref] | @tsv')
+  if [ "$now_sha" != "$sha" ] || [ "$now_base" != "$base_ref" ]; then
+    echo "gate: PR ${number} moved after verification (head ${sha:0:7} on ${base_ref}, now ${now_sha:0:7} on ${now_base}); not merging" >&2
+    exit 1
   fi
   gh api -X PUT "repos/${repo}/pulls/${number}/merge" -f merge_method=squash -f sha="$sha" --jq '"merged: " + (.merged | tostring)'
 }
