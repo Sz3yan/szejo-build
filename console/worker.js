@@ -1,9 +1,3 @@
-// Serves the console page from ui/ with the same files and headers szejod gives it, and tells the
-// page where build's API is. The API origin comes from the SZEJO_API variable (an https tailnet
-// address such as https://box.example.ts.net); the page reads build and bot there with the
-// signed-in person's token, so this Worker never sees a token or any data.
-
-/** File types the page may be served, as szejod's CONSOLE_TYPES. */
 export const SUFFIXES = ['.html', '.css', '.js', '.woff2', '.txt'];
 const ORIGIN = /^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 

@@ -76,7 +76,8 @@ check() {
   plain check-environment make -s check-environment
   plain verify-smoke scripts/verify-smoke
 
-  local bot=${SZB_BOT_CHECKOUT:-$repo/../szejo-bot} bot_up=no
+  local bot=${SZB_BOT_CHECKOUT:-${SZEJO_BOT_CHECKOUT:-$repo/../szejo-bot}} bot_up=no
+  export SZEJO_BOT_CHECKOUT=$bot
   if [ -x "$repo/scripts/live-bot" ] && [ -d "$bot/.claude/skills/verify-szejo-bot" ]; then
     if "$repo/scripts/live-bot" up "$bot" > "$out/live-bot.log" 2>&1; then
       set -a; . "${SZEJO_LIVE_BOT_ROOT:-/tmp/szejo-live-bot}/bot.env"; set +a
@@ -86,7 +87,7 @@ check() {
       record FAIL "live-bot: could not start szejo-bot from $bot: $out/live-bot.log"
     fi
   else
-    record PARTIAL "live-bot: no szejo-bot checkout at $bot (set SZB_BOT_CHECKOUT); -m bot tests skip"
+    record FAIL "live-bot: no szejo-bot checkout at $bot (set SZB_BOT_CHECKOUT); -m bot tests cannot run"
   fi
   failing_tests "$repo" "$out/pytest-head.log" > "$out/failing-head.txt"
   local merge tree

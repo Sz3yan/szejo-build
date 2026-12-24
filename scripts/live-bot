@@ -13,6 +13,8 @@ from types import ModuleType
 
 ROOT = Path(os.environ.get("SZEJO_LIVE_BOT_ROOT", Path(tempfile.gettempdir()) / "szejo-live-bot"))
 ENV_FILE = ROOT / "bot.env"
+VENV = Path(os.environ.get("SZEJO_LIVE_BOT_VENV", ROOT / "venv"))
+SIBLING = Path(__file__).resolve().parents[1].parent / "szejo-bot"
 SERVICE, NAME = "example", "live-check"
 SCOPES = ("build:doctor", f"bot:vault:read:{SERVICE}")
 
@@ -23,12 +25,11 @@ def fail(message: str) -> int:
 
 
 def bot_python(checkout: Path) -> Path:
-    venv = ROOT / "venv"
-    if not (venv / "bin" / "python3").exists():
+    if not (VENV / "bin" / "python3").exists():
         subprocess.run(
-            [str(checkout / "scripts" / "verify-bootstrap"), str(venv)], cwd=checkout, check=True
+            [str(checkout / "scripts" / "verify-bootstrap"), str(VENV)], cwd=checkout, check=True
         )
-    return venv / "bin" / "python3"
+    return VENV / "bin" / "python3"
 
 
 def load_drive(checkout: Path) -> ModuleType:
@@ -83,14 +84,31 @@ def up(checkout: Path) -> int:
     machine = str(run.state["requester"]).split(":", 1)[1]
     scope_args = [part for scope in SCOPES for part in ("--scope", scope)]
     key = bot_cli(
-        run, env, "mainframe", "scoped-keys", "create", "--org", "verify", "--machine", machine,
+        run,
+        env,
+        "mainframe",
+        "scoped-keys",
+        "create",
+        "--org",
+        "verify",
+        "--machine",
+        machine,
         *scope_args,
     )
-    put = bot_cli(run, {**env, "SZEJO_VAULT_VALUE": "live-check-value"}, "vault", "put", SERVICE, NAME)
+    put = bot_cli(
+        run, {**env, "SZEJO_VAULT_VALUE": "live-check-value"}, "vault", "put", SERVICE, NAME
+    )
     saved = run.scratch / "token.json"
     bot_cli(
-        run, {**env, "SZEJO_SCOPED_KEY": str(key["key"])},
-        "mainframe", "token", "--url", run.base, *scope_args, "--save", str(saved),
+        run,
+        {**env, "SZEJO_SCOPED_KEY": str(key["key"])},
+        "mainframe",
+        "token",
+        "--url",
+        run.base,
+        *scope_args,
+        "--save",
+        str(saved),
     )
     issued = saved.read_text().strip()
     saved.unlink()
@@ -127,6 +145,28 @@ def down() -> int:
     return done.returncode
 
 
+def run(command: list[str]) -> int:
+    checkout = Path(os.environ.get("SZEJO_BOT_CHECKOUT") or SIBLING).resolve()
+    if not (checkout / "src" / "szejo_bot").is_dir():
+        return fail(
+            f"no szejo-bot checkout at {checkout}, so the -m bot tests cannot run; "
+            "clone szejo-bot next to this repo or set SZEJO_BOT_CHECKOUT"
+        )
+    with tempfile.TemporaryDirectory(prefix="szejo-live-bot-") as folder:
+        env = {**os.environ, "SZEJO_LIVE_BOT_ROOT": folder, "SZEJO_LIVE_BOT_VENV": str(VENV)}
+        own = [sys.executable, str(Path(__file__).resolve())]
+        try:
+            started = subprocess.run([*own, "up", str(checkout)], env=env)
+            if started.returncode != 0:
+                return fail("could not start a throwaway szejo-bot, so nothing was run")
+            for line in (Path(folder) / "bot.env").read_text().splitlines():
+                name, _, value = line.removeprefix("export ").partition("=")
+                env[name] = value
+            return subprocess.run(command, env=env).returncode
+        finally:
+            subprocess.run([*own, "down"], env=env)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
@@ -138,7 +178,20 @@ def main() -> int:
     start = actions.add_parser("up")
     start.add_argument("checkout", type=Path, help="a szejo-bot checkout")
     actions.add_parser("down")
+    wrapped = actions.add_parser(
+        "run",
+        help="run a command against a private throwaway bot, then stop it",
+        description=(
+            "Start a private bot from SZEJO_BOT_CHECKOUT (default ../szejo-bot), run the command "
+            "with its SZEJO_BOT_ variables, and stop it. A bot already up is left alone."
+        ),
+    )
+    wrapped.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
+    if args.action == "run":
+        if not args.command:
+            parser.error("run needs a command")
+        return run(args.command)
     if args.action == "down":
         return down()
     checkout = args.checkout.resolve()

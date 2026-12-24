@@ -46,12 +46,12 @@ Put proof in `$SZB_EVIDENCE` (or the `check-*` folder `szb check` prints): the e
 
 - Run `scripts/cloud-setup` first. It is safe to rerun. It installs sops and age (pinned, checksummed), builds `.venv` from `requirements.lock`, starts Docker, pulls the images the tests use and prebuilds the two sandbox test images. `make gate` fetches gitleaks itself. The script exits non-zero and names each part that is not ready.
 - The two sandbox test images build from Docker Hub images only (gcc:14, alpine:3.20.3, curlimages/curl), so the sandbox tests run here once Docker is up.
-- `-m bot` (test_bot_live) runs against a throwaway szejo-bot. `szb check` starts one itself with `scripts/live-bot` when it finds a szejo-bot checkout (`SZB_BOT_CHECKOUT`, or `../szejo-bot` next to this repo) and stops it after. In a cloud session, attach szejo-bot and clone it first. By hand: `scripts/live-bot up <its checkout>`, `. /tmp/szejo-live-bot/bot.env`, then `scripts/live-bot down`.
+- `-m bot` (test_bot_live) runs against a throwaway szejo-bot. `szb check` starts one itself with `scripts/live-bot` from a szejo-bot checkout (`SZB_BOT_CHECKOUT`, or `../szejo-bot` next to this repo) and stops it after; without one it reports `FAIL`. `make check` and `make gate` start their own private bot the same way (`scripts/live-bot run`, `SZEJO_BOT_CHECKOUT`). In a cloud session, attach szejo-bot and clone it first. By hand: `scripts/live-bot up <its checkout>`, `. /tmp/szejo-live-bot/bot.env`, then `scripts/live-bot down`.
 - Screenshots: `scripts/pr-shots <pr> name=url ...` takes phone and desktop pictures in Playwright's Docker image and posts them on the PR. `SHOT_DRY=1` saves them to `/tmp/pr-shots-out` and posts nothing. For the console, run `szb up`, `szb seed`, then pass a token as `SHOT_SESSION='{"szejo.token":"'"$(szb token --person build:read)"'"}'`; without it the page shows the sign-in line.
 
 ## Verified, and when a PR may auto-merge
 
-`szb check` ends with one verdict: `VERIFIED` (every step passed and no test skipped), `VERIFIED-HERE-PARTIAL` (no failure, but a step could only partly run here or a test skipped, such as `-m bot` with no szejo-bot checkout), or `FAILED`, plus `WAITS-FOR-SY` when `scripts/gate-protected` flags the diff.
+`szb check` ends with one verdict: `VERIFIED` (every step passed and no test skipped), `VERIFIED-HERE-PARTIAL` (no failure, but a step could only partly run here or a test skipped), or `FAILED`, plus `WAITS-FOR-SY` when `scripts/gate-protected` flags the diff.
 
 A szejo-build PR may auto-merge only when all of these hold:
 

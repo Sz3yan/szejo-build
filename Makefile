@@ -19,7 +19,7 @@ check:
 	python3 -m mypy
 	scripts/mypy-ratchet
 	ruff format --check src tests
-	pytest
+	SZEJO_ALLOW_SKIPS= PYTEST_ADDOPTS= scripts/live-bot run pytest
 	scripts/hygiene
 	$(MAKE) check-environment
 
@@ -29,7 +29,7 @@ gate-checks:
 	python3 -m mypy
 	scripts/mypy-ratchet
 	ruff format --check src tests
-	pytest
+	SZEJO_ALLOW_SKIPS= PYTEST_ADDOPTS= scripts/live-bot run pytest
 	scripts/hygiene
 	$(MAKE) check-environment
 	scripts/verify-smoke

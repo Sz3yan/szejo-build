@@ -8,6 +8,6 @@ Run `make check` before pushing and `make gate` before merge.
 
 The API contract is `api/openapi.json`.
 
-With szejo-bot attached, `scripts/live-bot up <its checkout>` and `. /tmp/szejo-live-bot/bot.env` let `pytest -m bot` run; `scripts/live-bot down` cleans up.
+Both need a szejo-bot checkout at `../szejo-bot` or `SZEJO_BOT_CHECKOUT` for `pytest -m bot`.
 
 `scripts/pr-shots <pr> name=url ...` posts phone and desktop screenshots of running pages on a PR.
