@@ -394,6 +394,12 @@ SY_ONLY_PATHS = (
     ".claude/skills/verify-szejo-build/SKILL.md",
     ".claude/skills/verify-szejo-build/szb",
     ".claude/skills/n\u00e9w/SKILL.md",
+    ".hygiene-roots",
+    ".szejo/toolchain.sh",
+    ".szejo/build.example.json",
+    ".szejo/schemas/build.schema.json",
+    ".cursor/install.sh",
+    ".cursor/rules/new.mdc",
 )
 
 ORDINARY_PATHS = (
@@ -474,6 +480,24 @@ def test_merge_class_lets_ordinary_code_auto_merge(history: Path, name: str) -> 
     result = merge_class(history)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.startswith("AUTO-MERGE")
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        ".szejo/toolchain.sh",
+        ".szejo/bin/szejo",
+        ".cursor/install.sh",
+        ".cursor/rules/new.mdc",
+        ".hygiene-roots",
+    ],
+)
+def test_gate_protected_flags_environment_and_hygiene_root_paths(history: Path, name: str) -> None:
+    write(history, name, "changed\n")
+    commit(history, "change")
+    result = run_on_pr(history, GATE_PROTECTED)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert f"gate machinery changed: {name}" in result.stdout.splitlines()
 
 
 def test_the_path_list_is_tracked_by_git() -> None:

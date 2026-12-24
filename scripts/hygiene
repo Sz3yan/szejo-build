@@ -41,6 +41,7 @@ MARKUP_FIX = (
 )
 LEX_FIX = "fix the syntax so comments can be checked, or list a third-party file in .hygiene-allow"
 ALLOW_FILE = ".hygiene-allow"
+ROOTS_FILE = ".hygiene-roots"
 JS_SUFFIXES = {".js", ".mjs", ".cjs", ".jsx", ".tsx"}
 TS_SUFFIXES = {".ts", ".mts", ".cts", ".jsonc"}
 RULES = r"[@A-Za-z0-9_/-]+(?:\s*,\s*[@A-Za-z0-9_/-]+)*"
@@ -783,10 +784,21 @@ def docstring_findings(path: str, text: str) -> list[str]:
     return found
 
 
-def python_location(path: str) -> str | None:
-    if any(path == root.rstrip("/") or path.startswith(root) for root in PY_ROOTS):
+def python_roots(root: Path) -> tuple[str, ...]:
+    source = root / ROOTS_FILE
+    if not source.is_file():
+        return PY_ROOTS
+    lines = (line.strip() for line in source.read_text("utf-8").splitlines())
+    return tuple(line.rstrip("/") + "/" for line in lines if line)
+
+
+def python_location(path: str, roots: tuple[str, ...]) -> str | None:
+    if any(path == root.rstrip("/") or path.startswith(root) for root in roots):
         return None
-    return f"{path}: {PYTHON_FIX}"
+    if roots == PY_ROOTS:
+        return f"{path}: {PYTHON_FIX}"
+    declared = ", ".join(roots) or "none"
+    return f"{path}: Python lives under the roots in {ROOTS_FILE}: {declared}"
 
 
 def line_number(text: str, index: int) -> int:
@@ -877,9 +889,10 @@ def scan(root: Path) -> list[str]:
     suffix = property_list_suffix()
     python, texts = scanned_files(root)
     patterns = allow_patterns(root)
+    roots = python_roots(root)
     for path in python:
         rel = relative(root, path)
-        location = python_location(rel)
+        location = python_location(rel, roots)
         if location:
             found.append(location)
     for path in texts:

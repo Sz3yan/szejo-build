@@ -16,6 +16,7 @@ PROTECTED_FILES = {
     "scripts/hygiene",
     "scripts/live-bot",
     ".hygiene-allow",
+    ".hygiene-roots",
     "tests/conftest.py",
     "scripts/kit-sync",
     "scripts/kit.manifest",
@@ -24,7 +25,7 @@ PROTECTED_FILES = {
     ".claude/settings.json",
     ".claude/agents/verifier.md",
 }
-PROTECTED_PREFIXES = (".githooks/", ".claude/skills/")
+PROTECTED_PREFIXES = (".githooks/", ".claude/skills/", ".szejo/", ".cursor/")
 PROTECTED_TOML_SECTIONS = (("tool", "ruff"), ("tool", "mypy"), ("tool", "pytest"))
 
 

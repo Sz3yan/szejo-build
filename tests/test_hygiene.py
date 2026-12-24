@@ -99,6 +99,30 @@ def test_python_outside_src_fails_and_the_generator_is_allowlisted(tmp_path: Pat
     assert HYGIENE.scan(tmp_path) == []
 
 
+def test_declared_python_roots_replace_the_default(tmp_path: Path):
+    for relative in ("atlas/a.py", "validation/b.py", "atlasx/c.py", "src/d.py"):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x = 1\n")
+    (tmp_path / ".hygiene-roots").write_text("atlas/\n\nvalidation\n")
+    found = HYGIENE.scan(tmp_path)
+    assert sorted(item.split(":")[0] for item in found) == ["atlasx/c.py", "src/d.py"]
+    assert all(".hygiene-roots: atlas/, validation/" in item for item in found)
+
+
+def test_an_empty_roots_file_allows_no_python(tmp_path: Path):
+    source = tmp_path / "src"
+    source.mkdir()
+    (source / "a.py").write_text("x = 1\n")
+    (tmp_path / ".hygiene-roots").write_text("")
+    assert [item.split(":")[0] for item in HYGIENE.scan(tmp_path)] == ["src/a.py"]
+
+
+def test_this_repo_uses_the_default_python_roots():
+    assert not (ROOT / ".hygiene-roots").exists()
+    assert HYGIENE.python_roots(ROOT) == HYGIENE.PY_ROOTS
+
+
 def test_a_tailnet_name_fails_and_the_example_name_passes(tmp_path: Path):
     bad = "box.tailnet." + "ts" + ".net"
     (tmp_path / "bad.json").write_text('{"address": "' + bad + '"}\n')
