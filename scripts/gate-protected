@@ -18,7 +18,6 @@ PROTECTED_FILES = {
     "scripts/verify-smoke",
     ".hygiene-allow",
     ".hygiene-roots",
-    "tests/conftest.py",
     "scripts/kit-sync",
     "scripts/kit.manifest",
     "Makefile",
@@ -26,6 +25,19 @@ PROTECTED_FILES = {
     ".gitleaks.toml",
     ".claude/settings.json",
     ".claude/agents/verifier.md",
+}
+PROTECTED_NAMES = {
+    "conftest.py",
+    "pytest.ini",
+    ".pytest.ini",
+    "pytest.toml",
+    ".pytest.toml",
+    "tox.ini",
+    "setup.cfg",
+    "ruff.toml",
+    ".ruff.toml",
+    "mypy.ini",
+    ".mypy.ini",
 }
 PROTECTED_PREFIXES = (".githooks/", ".claude/skills/", ".szejo/", ".cursor/", ".github/")
 PROTECTED_TOML_SECTIONS = (("tool", "ruff"), ("tool", "mypy"), ("tool", "pytest"))
@@ -55,7 +67,12 @@ def findings(base: str, head: str) -> list[str]:
     found: list[str] = []
     fields = git("diff", "--name-status", "--no-renames", "-z", f"{base}...{head}").split("\0")
     for status, path in zip(fields[::2], fields[1::2]):
-        if path in PROTECTED_FILES or path.startswith(PROTECTED_PREFIXES):
+        name = path.rsplit("/", 1)[-1]
+        if (
+            path in PROTECTED_FILES
+            or name in PROTECTED_NAMES
+            or path.startswith(PROTECTED_PREFIXES)
+        ):
             found.append(f"gate machinery changed: {path}")
         if status == "D" and path.startswith("tests/"):
             found.append(f"test deleted: {path}")

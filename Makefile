@@ -10,6 +10,12 @@ override MAKE := make
 
 override SZEJO_ENV := .szejo/environment.json
 override CURSOR_ENV := .cursor/environment.json
+
+override define NO_STRAY_CONFTEST
+@found=$$(find . \( -name .git -o -name .venv -o -name venv -o -name .venv-nightly -o -name node_modules \) -prune -o -name conftest.py ! -path './tests/*' -print) || exit 1; \
+test -z "$$found" || { echo "error: conftest.py outside tests/ can drop tests from the run:" $$found >&2; exit 1; }
+endef
+
 SZEJO_UI_REF := v0.2.0
 
 environment:
@@ -23,21 +29,23 @@ types:
 	scripts/mypy-ratchet
 
 check:
+	$(NO_STRAY_CONFTEST)
 	ruff check src tests
 	python3 -m mypy
 	scripts/mypy-ratchet
 	ruff format --check src tests
-	env -u PYTEST_ADDOPTS -u PYTEST_PLUGINS scripts/live-bot run pytest
+	env -u PYTEST_ADDOPTS -u PYTEST_PLUGINS scripts/live-bot run pytest -c pyproject.toml
 	scripts/hygiene
 	$(MAKE) check-environment
 
 gate-checks:
 	@docker info >/dev/null 2>&1 || { echo "error: Docker is unavailable; make gate-checks needs it to run the whole suite, including tests/test_sandbox_egress.py" >&2; exit 1; }
+	$(NO_STRAY_CONFTEST)
 	ruff check src tests
 	python3 -m mypy
 	scripts/mypy-ratchet
 	ruff format --check src tests
-	env -u PYTEST_ADDOPTS -u PYTEST_PLUGINS scripts/live-bot run pytest
+	env -u PYTEST_ADDOPTS -u PYTEST_PLUGINS scripts/live-bot run pytest -c pyproject.toml
 	scripts/hygiene
 	$(MAKE) check-environment
 	scripts/verify-smoke

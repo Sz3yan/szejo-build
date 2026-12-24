@@ -26,7 +26,7 @@ stubs_present() {
 
 failing_tests() {
   local tree=$1 log=$2
-  (cd "$tree" && eval "$(pyenv "$tree")" && COLUMNS=300 python3 -m pytest -q -p no:cacheprovider -rfEs) > "$log" 2>&1 || true
+  (cd "$tree" && eval "$(pyenv "$tree")" && COLUMNS=300 python3 -m pytest -c pyproject.toml -q -p no:cacheprovider -rfEs) > "$log" 2>&1 || true
   { grep -E '^(FAILED|ERROR) ' "$log" || true; } | sed -E 's/^(FAILED|ERROR) ([^ ]+).*/\2/' | sort -u
 }
 

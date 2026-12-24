@@ -130,7 +130,7 @@ def test_gate_checks_runs_the_whole_suite_when_docker_answers(tmp_path):
     result, calls = gate_checks(tmp_path)
     assert result.returncode == 0, result.stderr
     assert [call for call in calls if call.startswith("live-bot")] == [
-        "live-bot run pytest addopts=unset plugins=unset"
+        "live-bot run pytest -c pyproject.toml addopts=unset plugins=unset"
     ]
 
 
@@ -141,7 +141,7 @@ def test_gate_checks_drops_inherited_pytest_options(tmp_path):
     docker.chmod(0o755)
     result, calls = gate_checks(tmp_path, PYTEST_ADDOPTS="-k nothing", PYTEST_PLUGINS="x")
     assert result.returncode == 0, result.stderr
-    assert "live-bot run pytest addopts=unset plugins=unset" in calls
+    assert "live-bot run pytest -c pyproject.toml addopts=unset plugins=unset" in calls
 
 
 PLANTED_COMMENTS = {

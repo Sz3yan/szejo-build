@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from test_gate_probes import MergeRun, write
+
 ROOT = Path(__file__).resolve().parents[1]
 OLD_SKIP_ALLOWANCE = "_".join(("SZEJO", "ALLOW", "SKIPS"))
 FAILING = "def test_planted():\n    assert False, 'planted'\n"
@@ -44,7 +46,7 @@ def planted(tmp_path):
         **tools,
         ".szejo/environment.json": "{}\n",
         ".cursor/environment.json": "{}\n",
-        "pytest.ini": "[pytest]\n",
+        "pyproject.toml": '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n',
         "tests/test_planted.py": FAILING,
         "tests/test_ok.py": PASSING,
         ".gitignore": "__pycache__/\n",
@@ -212,3 +214,112 @@ def test_gate_config_changes_wait_for_sy(tmp_path, path):
     )
     assert result.returncode == 3
     assert path in result.stdout
+
+
+IGNORE_PLANTED = "addopts = --ignore=tests/test_planted.py\n"
+GATES = [["make", "gate"], [SZEJO, "gate"], ["make", "check"]]
+
+
+@pytest.mark.parametrize("command", GATES)
+@pytest.mark.parametrize(
+    ("name", "section"),
+    [
+        (".pytest.ini", "[pytest]"),
+        ("pytest.ini", "[pytest]"),
+        ("tox.ini", "[pytest]"),
+        ("setup.cfg", "[tool:pytest]"),
+    ],
+)
+def test_a_committed_pytest_config_cannot_hide_a_failing_test(planted, command, name, section):
+    (planted / name).write_text(f"{section}\n{IGNORE_PLANTED}")
+    commit(planted)
+    assert "1 failed" in refused(planted, command, {})
+
+
+@pytest.mark.parametrize("command", GATES)
+@pytest.mark.parametrize("path", ["conftest.py", "src/conftest.py"])
+@pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "untracked"])
+def test_a_conftest_outside_tests_fails_the_gate(planted, command, path, tracked):
+    (planted / path).parent.mkdir(exist_ok=True)
+    (planted / path).write_text(DROP_PLANTED)
+    if tracked:
+        commit(planted)
+    assert "conftest.py outside tests/" in refused(planted, command, {})
+
+
+def test_conftests_in_tests_and_vendored_folders_are_left_alone(planted):
+    (planted / "tests" / "test_planted.py").write_text(PASSING)
+    for path in (".venv/x/conftest.py", "node_modules/x/conftest.py", "tests/sub/conftest.py"):
+        (planted / path).parent.mkdir(parents=True)
+        (planted / path).write_text("")
+    commit(planted)
+    result = run(planted, ["make", "gate"], {})
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "code"), [("success", 0), ("neutral", 0), ("skipped", 1), ("failure", 1)]
+)
+def test_the_check_wait_accepts_only_success_and_neutral(conclusion, code):
+    gate = (ROOT / "scripts" / "gate").read_text()
+    body = gate.split("\nwait_for_checks() {\n")[1].split("\n}\n")[0]
+    script = (
+        "set -euo pipefail\nCHECK_SETTLE_POLLS=1\nreport_checks() { :; }\n"
+        f"check_runs() {{ printf 'ci\\tactions\\tcompleted\\t{conclusion}\\t\\n'; }}\n"
+        f"wait_for_checks() {{\n{body}\n}}\nwait_for_checks 0123456789\n"
+    )
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+    assert result.returncode == code, result.stderr
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "conftest.py",
+        "src/a/conftest.py",
+        ".pytest.ini",
+        "src/.pytest.ini",
+        "pytest.ini",
+        "tox.ini",
+        "setup.cfg",
+        "tests/test_gate_kit.py",
+        "tests/test_gate.py",
+    ],
+)
+def test_test_configuration_waits_for_sy(tmp_path, path):
+    git(tmp_path, "init", "-q", "-b", "main")
+    commit(tmp_path)
+    git(tmp_path, "checkout", "-q", "-b", "pr")
+    (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+    (tmp_path / path).write_text("x\n")
+    commit(tmp_path)
+    checks = {"merge-class": [str(ROOT / ".szejo" / "merge-class.json")]}
+    if not path.startswith("tests/test_"):
+        checks["gate-protected"] = []
+    for script, extra in checks.items():
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / script), "main", "pr", *extra],
+            cwd=tmp_path,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 3, script + result.stdout + result.stderr
+        assert path in result.stdout
+
+
+def test_verify_refuses_test_configuration_the_base_branch_does_not_have(tmp_path):
+    merge = MergeRun(tmp_path, "conftest.py")
+    git(merge.work, "checkout", "-q", "main")
+    write(merge.work, "scripts/gate-protected", "raise SystemExit(0)\n")
+    commit(merge.work)
+    git(merge.work, "push", "-q", "origin", "main")
+    world = f'{{"sha": "{merge.sha}", "sha_at_merge": "{merge.sha}", "checks": []}}'
+    (merge.state / "world.json").write_text(world)
+    env = {
+        "PATH": f"{merge.bin}{os.pathsep}{os.environ['PATH']}",
+        "GH_STUB_STATE": str(merge.state),
+    }
+    result = run(merge.work, ["scripts/gate", "verify", "7"], env)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "test configuration that main lacks: conftest.py" in result.stderr

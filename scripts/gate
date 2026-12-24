@@ -136,6 +136,15 @@ verify_in_clone() {
       git checkout --quiet "$base" -- "$path" || return 1
     fi
   done
+  local configs='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|\.?ruff\.toml|\.?mypy\.ini)$' added
+  added=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD | { grep -E "$configs" || true; })
+  if [ -n "$added" ]; then
+    echo "verify: the PR head has test configuration that ${default_branch} lacks: $(echo $added)" >&2
+    return 3
+  fi
+  while IFS= read -r path; do
+    git checkout --quiet "$base" -- "$path" || return 1
+  done < <(git ls-tree -r --name-only "$base" | { grep -E "$configs" || true; })
   git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am "verify: trusted gate from ${default_branch}" || return 1
   scripts/verify-bootstrap "$work/venv" || return 1
   export PATH="$work/venv/bin:$PATH" PYTHON="$work/venv/bin/python" UV_PROJECT_ENVIRONMENT="$work/venv"
@@ -184,7 +193,7 @@ wait_for_checks() {
         continue
       fi
       case "$conclusion" in
-        success|neutral|skipped) ;;
+        success|neutral) ;;
         *) echo "gate: check run ${name} ended ${conclusion} on ${sha:0:7}; not merging" >&2; return 1 ;;
       esac
     done <<<"$runs"
