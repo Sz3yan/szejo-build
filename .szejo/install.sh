@@ -7,24 +7,9 @@ cd "$root"
 NODE_MAJOR=22
 NVM_VERSION=v0.40.3
 PLAYWRIGHT_VERSION=1.63.0
-RATE_LIMITED='toomanyrequests|429 Too Many Requests'
 
 sudo_cmd=()
 [ "$(id -u)" = 0 ] || sudo_cmd=(sudo -n)
-
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-
-rate_limited() {
-  local logs=("$work/cloud-setup.log") path
-  grep -q '^cloud-setup: not ready:' "$work/cloud-setup.log" || return 1
-  while read -r path; do
-    if [ -f "$path" ]; then
-      logs+=("$path")
-    fi
-  done < <(sed -n 's/^cloud-setup: not ready: .*(log: \(.*\))$/\1/p' "$work/cloud-setup.log")
-  grep -qiE "$RATE_LIMITED" "${logs[@]}"
-}
 
 ensure_fetch_tools() {
   if command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
@@ -108,16 +93,8 @@ ensure_bot() {
   fi
 }
 
-code=0
 ensure_fetch_tools
-bash scripts/cloud-setup 2>&1 | tee "$work/cloud-setup.log" || code=$?
-if [ "$code" -ne 0 ]; then
-  if [ "${SZEJO_ALLOW_DOCKER_429:-}" = 1 ] && rate_limited; then
-    echo "install: warning: Docker Hub rate limit (429); continuing without every test image" >&2
-  else
-    exit "$code"
-  fi
-fi
+bash scripts/cloud-setup
 
 ensure_node
 ensure_playwright

@@ -51,7 +51,7 @@ Put proof in `$SZB_EVIDENCE` (or the `check-*` folder `szb check` prints): the e
 
 ## Verified, and when a PR may auto-merge
 
-`szb check` ends with one verdict: `VERIFIED` (every step passed and no test skipped), `VERIFIED-HERE-PARTIAL` (no failure, but a step could only partly run here or a test skipped), or `FAILED`, plus `WAITS-FOR-SY` when `scripts/gate-protected` flags the diff.
+`szb check` ends with one verdict: `VERIFIED` (every step passed), `VERIFIED-HERE-PARTIAL` (no failure, but a step could only partly run here), or `FAILED` (which includes any skipped test), plus `WAITS-FOR-SY` when `scripts/gate-protected` flags the diff.
 
 A szejo-build PR may auto-merge only when all of these hold:
 

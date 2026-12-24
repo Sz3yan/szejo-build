@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 
 GITLEAKS_VERSION=8.30.0
 CONTEXT=local-gate
@@ -41,6 +42,7 @@ ensure_gitleaks() {
 
 scan_secrets() {
   ensure_gitleaks
+  unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
   test ! -e .gitleaks.toml
   local ignore args
   ignore=$(mktemp)
@@ -169,11 +171,7 @@ report_checks() {
 }
 
 wait_for_checks() {
-  local sha=$1 interval=${GATE_CHECK_POLL_INTERVAL:-15} timeout=${GATE_CHECK_TIMEOUT:-1800}
-  if ! [[ $interval =~ ^[0-9]+$ && $timeout =~ ^[0-9]+$ ]]; then
-    echo "gate: GATE_CHECK_POLL_INTERVAL and GATE_CHECK_TIMEOUT must be whole seconds" >&2
-    return 1
-  fi
+  local sha=$1 interval=15 timeout=1800
   local polls=0 started=$SECONDS runs pending name app status conclusion title
   while :; do
     runs=$(check_runs "$sha") || { echo "gate: could not read the check runs on ${sha:0:7}" >&2; return 1; }
@@ -193,7 +191,7 @@ wait_for_checks() {
     if [ -z "$pending" ] && [ "$polls" -ge "$CHECK_SETTLE_POLLS" ]; then
       break
     fi
-    if [ $((SECONDS - started)) -ge $((10#$timeout)) ]; then
+    if [ $((SECONDS - started)) -ge $timeout ]; then
       echo "gate: timed out after ${timeout}s waiting for check runs on ${sha:0:7} (pending: ${pending:-none, list not settled}); not merging" >&2
       return 1
     fi

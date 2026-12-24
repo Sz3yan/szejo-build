@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
+unset PYTEST_ADDOPTS PYTEST_PLUGINS
 
 root=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)
 source_env=$root/.szejo/environment.json
@@ -50,10 +52,19 @@ case "$command" in
       *) usage >&2; exit 2 ;;
     esac
     ;;
-  gate) env_check; cd "$root"; exec make gate "$@" ;;
+  gate)
+    [ $# -eq 0 ] || { echo "szejo: gate: takes no arguments" >&2; exit 2; }
+    env_check
+    cd "$root"
+    exec make gate
+    ;;
   check) env_check; cd "$root"; exec .claude/skills/verify-szejo-build/szb check "$@" ;;
   shots) cd "$root"; exec scripts/pr-shots "$@" ;;
-  merge) cd "$root"; exec make merge "$@" ;;
+  merge)
+    [[ $# -eq 1 && $1 =~ ^PR=[0-9]+$ ]] || { echo "szejo: merge: usage: merge PR=<n>" >&2; exit 2; }
+    cd "$root"
+    exec make merge "$1"
+    ;;
   cli) exec python3 -m szejo "$@" ;;
   help | -h | --help) usage ;;
   *) usage >&2; exit 2 ;;

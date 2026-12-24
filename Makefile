@@ -1,7 +1,15 @@
 .PHONY: types verify-pr environment check-environment check gate gate-checks gate-status hooks merge ship verify-smoke ui-sync check-ui
 
-SZEJO_ENV := .szejo/environment.json
-CURSOR_ENV := .cursor/environment.json
+ifneq ($(strip $(foreach flag,i n q t,$(findstring $(flag),$(filter-out --% -I%,$(firstword -$(MAKEFLAGS)))))),)
+$(error make -i, -n, -q and -t skip or ignore the checks, so this Makefile refuses them)
+endif
+
+override SHELL := /bin/sh
+override .SHELLFLAGS := -c
+override MAKE := make
+
+override SZEJO_ENV := .szejo/environment.json
+override CURSOR_ENV := .cursor/environment.json
 SZEJO_UI_REF := v0.2.0
 
 environment:
@@ -19,7 +27,7 @@ check:
 	python3 -m mypy
 	scripts/mypy-ratchet
 	ruff format --check src tests
-	SZEJO_ALLOW_SKIPS= PYTEST_ADDOPTS= scripts/live-bot run pytest
+	env -u PYTEST_ADDOPTS -u PYTEST_PLUGINS scripts/live-bot run pytest
 	scripts/hygiene
 	$(MAKE) check-environment
 
@@ -29,7 +37,7 @@ gate-checks:
 	python3 -m mypy
 	scripts/mypy-ratchet
 	ruff format --check src tests
-	SZEJO_ALLOW_SKIPS= PYTEST_ADDOPTS= scripts/live-bot run pytest
+	env -u PYTEST_ADDOPTS -u PYTEST_PLUGINS scripts/live-bot run pytest
 	scripts/hygiene
 	$(MAKE) check-environment
 	scripts/verify-smoke

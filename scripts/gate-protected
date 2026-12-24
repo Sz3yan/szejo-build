@@ -15,6 +15,7 @@ PROTECTED_FILES = {
     "scripts/edit-check",
     "scripts/hygiene",
     "scripts/live-bot",
+    "scripts/verify-smoke",
     ".hygiene-allow",
     ".hygiene-roots",
     "tests/conftest.py",
@@ -22,10 +23,11 @@ PROTECTED_FILES = {
     "scripts/kit.manifest",
     "Makefile",
     ".gitleaksignore",
+    ".gitleaks.toml",
     ".claude/settings.json",
     ".claude/agents/verifier.md",
 }
-PROTECTED_PREFIXES = (".githooks/", ".claude/skills/", ".szejo/", ".cursor/")
+PROTECTED_PREFIXES = (".githooks/", ".claude/skills/", ".szejo/", ".cursor/", ".github/")
 PROTECTED_TOML_SECTIONS = (("tool", "ruff"), ("tool", "mypy"), ("tool", "pytest"))
 
 

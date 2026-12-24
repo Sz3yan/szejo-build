@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -97,7 +98,7 @@ def gate_checks(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess
         stub.parent.mkdir(exist_ok=True)
         record = f"{stub.name} $*"
         if stub.name == "live-bot":
-            record += " allow=${SZEJO_ALLOW_SKIPS-unset} addopts=${PYTEST_ADDOPTS-unset}"
+            record += " addopts=${PYTEST_ADDOPTS-unset} plugins=${PYTEST_PLUGINS-unset}"
         stub.write_text(f'#!/bin/sh\necho "{record}" >> "{log}"\n')
         stub.chmod(0o755)
     shutil.copy(ROOT / "Makefile", tmp_path / "Makefile")
@@ -129,18 +130,18 @@ def test_gate_checks_runs_the_whole_suite_when_docker_answers(tmp_path):
     result, calls = gate_checks(tmp_path)
     assert result.returncode == 0, result.stderr
     assert [call for call in calls if call.startswith("live-bot")] == [
-        "live-bot run pytest allow= addopts="
+        "live-bot run pytest addopts=unset plugins=unset"
     ]
 
 
-def test_gate_checks_drops_an_inherited_permission_to_skip(tmp_path):
+def test_gate_checks_drops_inherited_pytest_options(tmp_path):
     docker = tmp_path / "bin" / "docker"
     docker.parent.mkdir()
     docker.write_text("#!/bin/sh\nexit 0\n")
     docker.chmod(0o755)
-    result, calls = gate_checks(tmp_path, SZEJO_ALLOW_SKIPS="1", PYTEST_ADDOPTS="-k nothing")
+    result, calls = gate_checks(tmp_path, PYTEST_ADDOPTS="-k nothing", PYTEST_PLUGINS="x")
     assert result.returncode == 0, result.stderr
-    assert "live-bot run pytest allow= addopts=" in calls
+    assert "live-bot run pytest addopts=unset plugins=unset" in calls
 
 
 PLANTED_COMMENTS = {
@@ -294,11 +295,10 @@ def pytest_with_the_gate_conftest(
 ) -> subprocess.CompletedProcess[str]:
     shutil.copy(ROOT / "tests" / "conftest.py", scratch / "tests" / "conftest.py")
     (scratch / "tests" / "test_probe.py").write_text(source)
-    inherited = {k: v for k, v in os.environ.items() if k != "SZEJO_ALLOW_SKIPS"}
     return subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],
         cwd=scratch,
-        env=inherited | env,
+        env=os.environ | env,
         capture_output=True,
         text=True,
         check=False,
@@ -310,12 +310,6 @@ def test_a_planted_skip_fails_pytest(scratch, kind):
     result = pytest_with_the_gate_conftest(scratch, PLANTED_SKIPS[kind])
     assert result.returncode != 0
     assert "skipped instead of run" in result.stdout
-
-
-def test_a_skip_passes_only_when_a_partial_run_is_asked_for(scratch):
-    result = pytest_with_the_gate_conftest(scratch, PLANTED_SKIPS["call"], SZEJO_ALLOW_SKIPS="1")
-    assert result.returncode == 0
-    assert "1 skipped" in result.stdout
 
 
 def test_an_expected_failure_that_ran_still_passes(scratch):
@@ -612,6 +606,7 @@ else:
     print("main")
 """
 
+CHECK_WAIT = "interval=15 timeout=1800"
 PASSED = ["build", "github-actions", "completed", "success", ""]
 BUGBOT = ["Cursor Bugbot", "cursor", "completed", "success", ""]
 
@@ -635,6 +630,7 @@ class MergeRun:
         for name in ("scripts/gate", "scripts/gate-protected", "scripts/merge-class"):
             write(self.work, name, (ROOT / name).read_text())
             (self.work / name).chmod(0o755)
+        self.check_wait(0, 60)
         write(self.work, ".szejo/merge-class.json", MERGE_CONFIG.read_text())
         write(self.work, "scripts/verify-bootstrap", '#!/bin/sh\nmkdir -p "$1/bin"\n')
         (self.work / "scripts/verify-bootstrap").chmod(0o755)
@@ -646,11 +642,18 @@ class MergeRun:
         self.sha = commit(self.work, "change")
         git(self.work, "push", "-q", "origin", "HEAD:refs/pull/7/head")
 
+    def check_wait(self, interval: int, timeout: int) -> None:
+        gate = self.work / "scripts" / "gate"
+        text, found = re.subn(
+            r"interval=\d+ timeout=\d+", f"interval={interval} timeout={timeout}", gate.read_text()
+        )
+        assert found == 1 and CHECK_WAIT in (ROOT / "scripts" / "gate").read_text()
+        gate.write_text(text)
+
     def merge(
         self,
         checks: list[list[str]] | None,
         sha_at_merge: str | None = None,
-        **env: str,
     ) -> subprocess.CompletedProcess[str]:
         world = {"sha": self.sha, "sha_at_merge": sha_at_merge or self.sha, "checks": checks}
         (self.state / "world.json").write_text(json.dumps(world))
@@ -664,10 +667,7 @@ class MergeRun:
             | {
                 "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
                 "GH_STUB_STATE": str(self.state),
-                "GATE_CHECK_POLL_INTERVAL": "0",
-                "GATE_CHECK_TIMEOUT": "60",
-            }
-            | env,
+            },
             capture_output=True,
             text=True,
             check=False,
@@ -717,9 +717,8 @@ def test_gate_merge_refuses_a_check_run_that_never_finishes(
     ordinary_pr: MergeRun, status: str
 ) -> None:
     pending = ["slow", "github-actions", status, "none", ""]
-    result = ordinary_pr.merge(
-        [PASSED, pending], GATE_CHECK_POLL_INTERVAL="1", GATE_CHECK_TIMEOUT="1"
-    )
+    ordinary_pr.check_wait(1, 1)
+    result = ordinary_pr.merge([PASSED, pending])
     assert result.returncode == 1
     assert "timed out" in result.stderr
     assert "pending: slow" in result.stderr

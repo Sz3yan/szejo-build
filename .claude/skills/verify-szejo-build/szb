@@ -31,6 +31,7 @@ failing_tests() {
 }
 
 check() {
+  unset PYTEST_ADDOPTS PYTEST_PLUGINS
   local base=${1:-origin/main} out verdict=VERIFIED sha stamp
   sha=$(git -C "$repo" rev-parse --short HEAD)
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -111,7 +112,7 @@ check() {
   elif [ "$head_n" -gt 0 ]; then
     record PARTIAL "pytest: $summary; all $head_n failures also fail on ${merge:0:7} ($base_n there)"
   elif grep -qE '[0-9]+ skipped' <<<"$summary"; then
-    record PARTIAL "pytest: $summary; skipped tests ran nothing: $(grep -E '^SKIPPED' "$out/pytest-head.log" | cut -c1-120 | tr '\n' ';')"
+    record FAIL "pytest: $summary; skipped tests ran nothing: $(grep -E '^SKIPPED' "$out/pytest-head.log" | cut -c1-120 | tr '\n' ';')"
   else
     record PASS "pytest: $summary"
   fi

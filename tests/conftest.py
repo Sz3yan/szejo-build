@@ -1,22 +1,16 @@
 from __future__ import annotations
 
-import os
 from collections.abc import Iterator
 
 import pytest
 
-ALLOW_SKIPS = "SZEJO_ALLOW_SKIPS"
-
 
 def fail_skip(report: pytest.TestReport | pytest.CollectReport) -> None:
-    if not report.skipped or os.environ.get(ALLOW_SKIPS) == "1":
+    if not report.skipped:
         return
     reason = report.longrepr[2] if isinstance(report.longrepr, tuple) else str(report.longrepr)
     report.outcome = "failed"
-    report.longrepr = (
-        f"skipped instead of run: {reason}. Run scripts/cloud-setup so it can run, "
-        f"or set {ALLOW_SKIPS}=1 to see a partial result that cannot merge."
-    )
+    report.longrepr = f"skipped instead of run: {reason}. Run scripts/cloud-setup so it can run."
 
 
 @pytest.hookimpl(wrapper=True)
