@@ -70,8 +70,20 @@ passed_here() {
 }
 
 require_clean() {
-  if ! git diff --quiet || ! git diff --cached --quiet; then
-    echo "gate: commit your changes first" >&2
+  local dirty stray loads leftovers
+  dirty=$(git status --porcelain --untracked-files=all) || exit 1
+  if [ -n "$dirty" ]; then
+    printf 'gate: commit or remove these first:\n%s\n' "$dirty" >&2
+    exit 1
+  fi
+  loads='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml|\.?ruff\.toml|\.?mypy\.ini)$'
+  loads+='|\.(py|pyc|pyi|so|pth)$'
+  leftovers='^(\.venv|venv|\.venv-nightly|node_modules|build|dist|reports|\.eggs|\.mypy_cache|\.pytest_cache|\.ruff_cache)/'
+  leftovers+='|^\.szejo/(apps|deploys|state)/|^(console|ui)/(.*/)?node_modules/|(^|/)__pycache__/[^/]*\.pyc$'
+  stray=$(git ls-files -z --others --ignored --exclude-standard \
+    | { grep -zE "$loads" || true; } | { grep -zvE "$leftovers" || true; } | tr '\0' '\n') || exit 1
+  if [ -n "$stray" ]; then
+    printf 'gate: ignored files that can change the run; remove them first:\n%s\n' "$stray" >&2
     exit 1
   fi
 }

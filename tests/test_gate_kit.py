@@ -236,23 +236,88 @@ def test_a_committed_pytest_config_cannot_hide_a_failing_test(planted, command, 
     assert "1 failed" in refused(planted, command, {})
 
 
+STRAY = "conftest.py other than tests/conftest.py"
+UNTRACKED = "gate: commit or remove these first"
+IGNORED = "gate: ignored files that can change the run"
+
+
 @pytest.mark.parametrize("command", GATES)
-@pytest.mark.parametrize("path", ["conftest.py", "src/conftest.py"])
-@pytest.mark.parametrize("tracked", [True, False], ids=["tracked", "untracked"])
-def test_a_conftest_outside_tests_fails_the_gate(planted, command, path, tracked):
+@pytest.mark.parametrize(
+    "path",
+    ["conftest.py", "src/conftest.py", "tests/sub/conftest.py", "tests/node_modules/conftest.py"],
+)
+@pytest.mark.parametrize("state", ["tracked", "untracked", "ignored"])
+def test_only_the_tests_conftest_is_allowed(planted, command, path, state):
+    if state == "ignored":
+        with (planted / ".gitignore").open("a") as ignore:
+            ignore.write(f"/{path}\n")
+        commit(planted)
     (planted / path).parent.mkdir(exist_ok=True)
     (planted / path).write_text(DROP_PLANTED)
-    if tracked:
+    if state == "tracked":
         commit(planted)
-    assert "conftest.py outside tests/" in refused(planted, command, {})
+    by_the_gate = {"untracked": UNTRACKED, "ignored": IGNORED}
+    expected = STRAY if command == ["make", "check"] else by_the_gate.get(state, STRAY)
+    output = refused(planted, command, {})
+    assert expected in output
+    assert path.split("/")[0] in output
 
 
-def test_conftests_in_tests_and_vendored_folders_are_left_alone(planted):
-    (planted / "tests" / "test_planted.py").write_text(PASSING)
-    for path in (".venv/x/conftest.py", "node_modules/x/conftest.py", "tests/sub/conftest.py"):
-        (planted / path).parent.mkdir(parents=True)
-        (planted / path).write_text("")
+@pytest.mark.parametrize("command", GATES)
+def test_a_symlinked_folder_cannot_bring_in_a_conftest(planted, command):
+    (planted / "node_modules" / "x").mkdir(parents=True)
+    (planted / "node_modules" / "x" / "conftest.py").write_text(DROP_PLANTED)
+    (planted / "tests" / "sub").symlink_to("../node_modules/x")
     commit(planted)
+    assert STRAY in refused(planted, command, {})
+
+
+@pytest.mark.parametrize("command", [["make", "gate"], [SZEJO, "gate"]])
+@pytest.mark.parametrize(
+    "path", [".pytest.ini", "tests/pytest.ini", "tests/test_extra.py", "src/helper.py", "a.pth"]
+)
+def test_an_ignored_file_that_can_change_the_run_is_refused(planted, command, path):
+    (planted / "tests" / "test_planted.py").write_text(PASSING)
+    with (planted / ".gitignore").open("a") as ignore:
+        ignore.write(f"/{path}\n")
+    commit(planted)
+    (planted / path).parent.mkdir(exist_ok=True)
+    (planted / path).write_text("")
+    output = refused(planted, command, {})
+    assert IGNORED in output
+    assert path in output
+
+
+@pytest.mark.parametrize("command", [["make", "gate"], [SZEJO, "gate"]])
+def test_an_untracked_file_is_refused(planted, command):
+    (planted / "tests" / "test_planted.py").write_text(PASSING)
+    commit(planted)
+    (planted / "notes.txt").write_text("")
+    assert UNTRACKED in refused(planted, command, {})
+
+
+def test_ordinary_ignored_leftovers_do_not_fail_the_gate(planted):
+    (planted / "tests" / "test_planted.py").write_text(PASSING)
+    shutil.copy(ROOT / ".gitignore", planted / ".gitignore")
+    with (planted / ".gitignore").open("a") as ignore:
+        ignore.write("node_modules/\n")
+    commit(planted)
+    for path in (
+        ".venv/lib/conftest.py",
+        "node_modules/x/conftest.py",
+        "console/node_modules/x/a.py",
+        "build/lib/szejo/a.py",
+        "src/szejo/__pycache__/a.pyc",
+        "src/szejo.egg-info/PKG-INFO",
+        ".pytest_cache/v/cache",
+        ".szejo/audit.json",
+        ".szejo/audit.json.lock",
+        ".szejo/sandbox.json",
+        ".szejo/envoy/envoy.yaml",
+        ".szejo/state/app/main.py",
+    ):
+        (planted / path).parent.mkdir(parents=True, exist_ok=True)
+        (planted / path).write_text("")
     result = run(planted, ["make", "gate"], {})
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -284,6 +349,7 @@ def test_the_check_wait_accepts_only_success_and_neutral(conclusion, code):
         "setup.cfg",
         "tests/test_gate_kit.py",
         "tests/test_gate.py",
+        "tests/test_gate_probes.py",
     ],
 )
 def test_test_configuration_waits_for_sy(tmp_path, path):
@@ -293,9 +359,7 @@ def test_test_configuration_waits_for_sy(tmp_path, path):
     (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
     (tmp_path / path).write_text("x\n")
     commit(tmp_path)
-    checks = {"merge-class": [str(ROOT / ".szejo" / "merge-class.json")]}
-    if not path.startswith("tests/test_"):
-        checks["gate-protected"] = []
+    checks = {"merge-class": [str(ROOT / ".szejo" / "merge-class.json")], "gate-protected": []}
     for script, extra in checks.items():
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts" / script), "main", "pr", *extra],

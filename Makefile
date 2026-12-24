@@ -12,8 +12,8 @@ override SZEJO_ENV := .szejo/environment.json
 override CURSOR_ENV := .cursor/environment.json
 
 override define NO_STRAY_CONFTEST
-@found=$$(find . \( -name .git -o -name .venv -o -name venv -o -name .venv-nightly -o -name node_modules \) -prune -o -name conftest.py ! -path './tests/*' -print) || exit 1; \
-test -z "$$found" || { echo "error: conftest.py outside tests/ can drop tests from the run:" $$found >&2; exit 1; }
+@found=$$(find . \( \( -name .git -o -name .venv -o -name venv -o -name .venv-nightly -o -name node_modules \) ! -path './tests/*' \) -prune -o -name conftest.py ! -path './tests/conftest.py' -print && { test ! -d tests || find -L ./tests -name conftest.py ! -path './tests/conftest.py' -print; }) || exit 1; \
+test -z "$$found" || { echo "error: conftest.py other than tests/conftest.py can drop tests from the run:" $$found >&2; exit 1; }
 endef
 
 SZEJO_UI_REF := v0.2.0
