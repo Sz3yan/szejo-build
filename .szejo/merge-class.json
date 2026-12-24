@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "sy_only": {
+    "sign-in, passkeys, OIDC, tokens, approvals, keys": [
+      "*auth*",
+      "*oidc*",
+      "*token*",
+      "*passkey*",
+      "*signin*",
+      "*approv*",
+      "*key*",
+      "*vault_ref*",
+      "src/szejo/scopes.py",
+      "src/szejo/server.py",
+      "src/szejo/gate.py",
+      "src/szejo/promote.py",
+      "src/szejo/deploy.py",
+      "src/szejo/audit.py",
+      "src/szejo/release.py",
+      "api/**"
+    ],
+    "DNS, Cloudflare, Access, tunnels": [
+      "*dns*",
+      "*cloudflare*",
+      "*cloudflared*",
+      "*tunnel*",
+      "*wrangler*",
+      "console/**",
+      "network/**",
+      "src/szejo/network.py",
+      "src/szejo/router.py",
+      "src/szejo/hostconfig.py",
+      "src/szejo/egress.py",
+      "src/szejo/clients.py",
+      "src/szejo/daemon.py"
+    ],
+    "env settings, secrets, tags": [
+      ".env*",
+      "*.env",
+      "*secret*",
+      "*envsync*",
+      "*compose*",
+      "*tags*",
+      ".sops.yaml",
+      ".szejo/env*",
+      "src/szejo/sandbox.py"
+    ],
+    "public look": [
+      "ui/**",
+      "console/**",
+      "src/szejo/console*"
+    ],
+    "dependencies and szejo-ui bumps": [
+      "pyproject.toml",
+      "uv.lock",
+      "requirements*.lock",
+      "requirements*.txt",
+      "requirements*.in",
+      "package.json",
+      "package-lock.json",
+      "*Dockerfile*",
+      "ui/szejo-ui/**",
+      "scripts/ui-sync",
+      "scripts/cloud-setup",
+      "scripts/cloud-docker-build"
+    ],
+    "gate machinery": [
+      "scripts/gate",
+      "scripts/gate-protected",
+      "scripts/merge-class",
+      ".szejo/merge-class.json",
+      "scripts/hygiene",
+      "scripts/verify-bootstrap",
+      "scripts/verify-smoke",
+      "scripts/mypy-ratchet",
+      "scripts/edit-check",
+      "scripts/live-bot",
+      "scripts/kit-sync",
+      "scripts/kit.manifest",
+      ".hygiene-allow",
+      ".mypy-strict-baseline",
+      "Makefile",
+      ".githooks/**",
+      ".github/**",
+      "conftest.py",
+      "tests/test_gate_probes.py",
+      "tests/test_verify_pr.py",
+      "tests/test_hygiene.py",
+      "pytest.ini",
+      "ruff.toml",
+      ".ruff.toml",
+      "mypy.ini",
+      ".gitleaks.toml",
+      ".gitleaksignore"
+    ],
+    "verify skills and agent config": [
+      ".claude/**",
+      ".cursor/**",
+      "AGENTS.md",
+      "CLAUDE.md"
+    ]
+  }
+}
