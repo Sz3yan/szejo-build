@@ -765,20 +765,11 @@ def test_gate_merge_refuses_a_neutral_reviewer(ordinary_pr: MergeRun, name: str)
     assert ordinary_pr.merge_calls() == []
 
 
-GRAPHIFY = ["Graphify", "graphify-labs", "completed", "neutral", "quota used up"]
-
-
-def test_gate_merge_reports_a_neutral_graphify_as_not_passed(ordinary_pr: MergeRun) -> None:
-    result = ordinary_pr.merge([PASSED, BUGBOT, GRAPHIFY])
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "check run Graphify is neutral, not counted as passed" in result.stdout
-
-
-def test_gate_merge_does_not_count_a_neutral_graphify_as_a_check(ordinary_pr: MergeRun) -> None:
-    ordinary_pr.check_wait(0, 5)
-    result = ordinary_pr.merge([GRAPHIFY])
+def test_gate_merge_refuses_a_neutral_graphify(ordinary_pr: MergeRun) -> None:
+    graphify = ["Graphify", "graphify-labs", "completed", "neutral", "quota used up"]
+    result = ordinary_pr.merge([PASSED, BUGBOT, graphify])
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "0 check runs" in result.stderr
+    assert "Graphify ended neutral" in result.stderr
     assert ordinary_pr.merge_calls() == []
 
 

@@ -335,11 +335,9 @@ def test_ordinary_ignored_leftovers_do_not_fail_the_gate(planted):
         ("Cursor Bugbot", "neutral", 1),
         ("Cursor Security Agent: Security Reviewer", "success", 0),
         ("Cursor Security Agent: Security Reviewer", "neutral", 1),
-        ("Graphify", "neutral", 0),
-        ("Graphify", "failure", 1),
-        ("Graphify Review", "neutral", 1),
-        ("graphify", "neutral", 1),
-        ("Not Graphify", "neutral", 1),
+        ("Graphify", "success", 0),
+        ("Graphify", "neutral", 1),
+        ("Graphify", "skipped", 1),
     ],
 )
 def test_the_check_wait_accepts_only_success(name, conclusion, code):

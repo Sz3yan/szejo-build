@@ -313,12 +313,12 @@
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_the_check_wait_accepts_only_success"
     },
     {
-      "name": "every neutral check run is exempt",
+      "name": "a neutral Graphify run is exempt",
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "[ \"$name\" = Graphify ] && ",
-          "new": ""
+          "old": "      found=$((found + 1))\n",
+          "new": "      if [ \"$name\" = Graphify ] && [ \"$conclusion\" = neutral ]; then continue; fi\n      found=$((found + 1))\n"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_the_check_wait_accepts_only_success"

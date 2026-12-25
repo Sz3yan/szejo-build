@@ -276,15 +276,12 @@ check_runs() {
 }
 
 report_checks() {
-  local sha=$1 runs=$2 name app status conclusion title bugbot=no
-  while IFS=$'\t' read -r name app status conclusion title; do
+  local sha=$1 runs=$2 name app bugbot=no
+  while IFS=$'\t' read -r name app _; do
     [ -n "$name" ] || continue
     case "${name,,} ${app,,}" in
       *bugbot*|*cursor*) bugbot=yes ;;
     esac
-    if [ "$conclusion" != success ]; then
-      echo "gate: check run ${name} is ${conclusion}, not counted as passed${title:+ (${title})}"
-    fi
   done <<<"$runs"
   if [ "$bugbot" = no ]; then
     echo "gate: Bugbot not run (no Bugbot check run on ${sha:0:7})"
@@ -301,9 +298,6 @@ wait_for_checks() {
     found=0
     while IFS=$'\t' read -r name app status conclusion title; do
       [ -n "$name" ] || continue
-      if [ "$name" = Graphify ] && [ "$conclusion" = neutral ]; then
-        continue
-      fi
       found=$((found + 1))
       if [ "$status" != "completed" ]; then
         pending+="${pending:+, }${name}"
