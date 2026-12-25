@@ -278,6 +278,77 @@
       "covers": [
         "models/release-promote/ReleasePromote.tla"
       ]
+    },
+    {
+      "name": "gate-protected lets a changed test through",
+      "edits": [
+        {
+          "file": "scripts/gate-protected",
+          "old": "if path.lower().startswith(\"tests/\"):",
+          "new": "if status == \"D\" and path.startswith(\"tests/\"):"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_any_change_under_tests_waits_for_sy"
+    },
+    {
+      "name": "merge-class lets a changed test auto-merge",
+      "edits": [
+        {
+          "file": ".szejo/merge-class.json",
+          "old": "      \"tests/**\",\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_any_change_under_tests_waits_for_sy"
+    },
+    {
+      "name": "a neutral check run counts as passed",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "        success) ;;\n",
+          "new": "        success|neutral) ;;\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_the_check_wait_accepts_only_success"
+    },
+    {
+      "name": "every neutral check run is exempt",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "[ \"$name\" = Graphify ] && ",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_the_check_wait_accepts_only_success"
+    },
+    {
+      "name": "ignore file paths are split on newlines",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "-iname .gitleaksignore -print0 > \"$found\"",
+          "new": "-iname .gitleaksignore -print > \"$found\""
+        },
+        {
+          "file": "scripts/gate",
+          "old": "while IFS= read -r -d '' path; do",
+          "new": "while IFS= read -r path; do"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_a_path_that_reads_as_two_allowed_lines_is_refused"
+    },
+    {
+      "name": "ignore files under node_modules are not checked",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "find . -name .git -prune -o",
+          "new": "find . \\( -name .git -o -name node_modules \\) -prune -o"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_an_ignore_file_among_dependencies_is_refused"
     }
   ]
 }

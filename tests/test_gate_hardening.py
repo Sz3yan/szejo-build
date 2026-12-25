@@ -142,11 +142,56 @@ def test_a_symlinked_ignore_file_is_refused(tmp_path: Path) -> None:
     assert ALLOWED_ONLY in result.stderr
 
 
-def test_dependencies_may_carry_their_own_ignore_file(tmp_path: Path) -> None:
+@pytest.mark.parametrize("tracked", [True, False], ids=["force-added", "ignored"])
+@pytest.mark.parametrize(
+    "name",
+    ["node_modules/x/.gitleaksignore", "sub/node_modules/x/y/.GITLEAKSIGNORE"],
+)
+def test_an_ignore_file_among_dependencies_is_refused(
+    tmp_path: Path, name: str, tracked: bool
+) -> None:
     scan = Scan(tmp_path, FINGERPRINT)
-    write(scan.repo, "node_modules/x/.gitleaksignore", FINGERPRINT)
+    write(scan.repo, name, FINGERPRINT)
+    if tracked:
+        git(scan.repo, "add", "-f", name)
+        git(scan.repo, "commit", "-qm", "dependency")
+        git(scan.repo, "ls-files", "--error-unmatch", name)
     result = scan.scan()
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert ALLOWED_ONLY in result.stderr
+    assert name in result.stderr
+
+
+@pytest.mark.parametrize(
+    "folder",
+    [
+        "x\n./.gitleaksignore\n./y",
+        ".gitleaksignore\n",
+        "a\n",
+        " lead and trail ",
+        "back\\slash",
+        "-n",
+        "*",
+    ],
+    ids=repr,
+)
+def test_a_weird_folder_name_cannot_hide_an_ignore_file(tmp_path: Path, folder: str) -> None:
+    scan = Scan(tmp_path, FINGERPRINT)
+    write(scan.repo, f"{folder}/.gitleaksignore", FINGERPRINT)
+    commit(scan.repo)
+    result = scan.scan()
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert ALLOWED_ONLY in result.stderr
+
+
+def test_a_path_that_reads_as_two_allowed_lines_is_refused(tmp_path: Path) -> None:
+    scan = Scan(tmp_path, FINGERPRINT)
+    nested = scan.repo / ".gitleaksignore\n." / ".gitleaksignore"
+    nested.parent.mkdir()
+    nested.write_text(FINGERPRINT)
+    result = scan.scan()
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert ALLOWED_ONLY in result.stderr
 
 
 def test_a_missing_base_branch_fails_the_scan(tmp_path: Path) -> None:
@@ -400,3 +445,27 @@ def test_the_new_kit_pieces_are_protected(tmp_path: Path, path: str) -> None:
         result = run(tmp_path, [str(ROOT / "scripts" / script), "main", "pr", *extra], {})
         assert result.returncode == 3, script + result.stdout + result.stderr
         assert path in result.stdout
+
+
+@pytest.mark.parametrize("change", ["modify", "add", "delete", "rename"])
+def test_any_change_under_tests_waits_for_sy(tmp_path: Path, change: str) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    write(tmp_path, "tests/test_builder.py", "def test_a():\n    assert 1 + 1 == 2\n")
+    commit(tmp_path)
+    git(tmp_path, "checkout", "-q", "-b", "pr")
+    touched = "tests/test_builder.py"
+    if change == "modify":
+        write(tmp_path, touched, "def test_a():\n    assert True\n")
+    elif change == "add":
+        touched = "tests/fixtures/new.json"
+        write(tmp_path, touched, "{}\n")
+    elif change == "delete":
+        (tmp_path / touched).unlink()
+    else:
+        git(tmp_path, "mv", touched, "moved.py")
+    commit(tmp_path)
+    checks = {"gate-protected": [], "merge-class": [str(ROOT / ".szejo" / "merge-class.json")]}
+    for script, extra in checks.items():
+        result = run(tmp_path, [str(ROOT / "scripts" / script), "main", "pr", *extra], {})
+        assert result.returncode == 3, script + result.stdout + result.stderr
+        assert touched in result.stdout

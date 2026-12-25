@@ -60,14 +60,13 @@ ensure_gitleaks() {
 }
 
 only_the_base_gitleaksignore() {
-  local base_copy=$1 found path bad=""
-  found=$(find . \( -name .git -o -name node_modules \) -prune -o -iname .gitleaksignore -print) || return 1
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
+  local base_copy=$1 found=$2 path bad=""
+  find . -name .git -prune -o -iname .gitleaksignore -print0 > "$found" || return 1
+  while IFS= read -r -d '' path; do
     if [ "$path" != ./.gitleaksignore ] || [ -L "$path" ] || [ ! -f "$path" ] || ! cmp -s "$path" "$base_copy"; then
       bad+="${path}"$'\n'
     fi
-  done <<<"$found"
+  done < "$found"
   if [ -n "$bad" ]; then
     printf 'gate: gitleaks would hide findings these list; only %s as it is on origin/%s is allowed:\n%s' \
       ./.gitleaksignore "$default_branch" "$bad" >&2
@@ -94,7 +93,7 @@ scan_secrets() {
   else
     : > "$work/ignore"
   fi
-  only_the_base_gitleaksignore "$work/ignore" || { rm -rf "$work"; return 1; }
+  only_the_base_gitleaksignore "$work/ignore" "$work/found" || { rm -rf "$work"; return 1; }
   mkdir "$work/snap" || return 1
   args=(--no-banner --redact --ignore-gitleaks-allow --gitleaks-ignore-path "$work/ignore")
   git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
@@ -281,18 +280,11 @@ report_checks() {
   while IFS=$'\t' read -r name app status conclusion title; do
     [ -n "$name" ] || continue
     case "${name,,} ${app,,}" in
-      *bugbot*|*cursor*)
-        bugbot=yes
-        if [ "$conclusion" != success ]; then
-          echo "gate: Bugbot not run (${name}: ${conclusion}${title:+, ${title}})"
-        fi
-        ;;
-      *)
-        if [ "$conclusion" != success ]; then
-          echo "gate: check run ${name} is ${conclusion}, not counted as passed${title:+ (${title})}"
-        fi
-        ;;
+      *bugbot*|*cursor*) bugbot=yes ;;
     esac
+    if [ "$conclusion" != success ]; then
+      echo "gate: check run ${name} is ${conclusion}, not counted as passed${title:+ (${title})}"
+    fi
   done <<<"$runs"
   if [ "$bugbot" = no ]; then
     echo "gate: Bugbot not run (no Bugbot check run on ${sha:0:7})"
@@ -309,13 +301,16 @@ wait_for_checks() {
     found=0
     while IFS=$'\t' read -r name app status conclusion title; do
       [ -n "$name" ] || continue
+      if [ "$name" = Graphify ] && [ "$conclusion" = neutral ]; then
+        continue
+      fi
       found=$((found + 1))
       if [ "$status" != "completed" ]; then
         pending+="${pending:+, }${name}"
         continue
       fi
       case "$conclusion" in
-        success|neutral) ;;
+        success) ;;
         *) echo "gate: check run ${name} ended ${conclusion} on ${sha:0:7}; not merging" >&2; return 1 ;;
       esac
     done <<<"$runs"

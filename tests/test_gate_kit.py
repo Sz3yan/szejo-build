@@ -325,14 +325,30 @@ def test_ordinary_ignored_leftovers_do_not_fail_the_gate(planted):
 
 
 @pytest.mark.parametrize(
-    ("conclusion", "code"), [("success", 0), ("neutral", 0), ("skipped", 1), ("failure", 1)]
+    ("name", "conclusion", "code"),
+    [
+        ("ci", "success", 0),
+        ("ci", "neutral", 1),
+        ("ci", "skipped", 1),
+        ("ci", "failure", 1),
+        ("Cursor Bugbot", "success", 0),
+        ("Cursor Bugbot", "neutral", 1),
+        ("Cursor Security Agent: Security Reviewer", "success", 0),
+        ("Cursor Security Agent: Security Reviewer", "neutral", 1),
+        ("Graphify", "neutral", 0),
+        ("Graphify", "failure", 1),
+        ("Graphify Review", "neutral", 1),
+        ("graphify", "neutral", 1),
+        ("Not Graphify", "neutral", 1),
+    ],
 )
-def test_the_check_wait_accepts_only_success_and_neutral(conclusion, code):
+def test_the_check_wait_accepts_only_success(name, conclusion, code):
     gate = (ROOT / "scripts" / "gate").read_text()
     body = gate.split("\nwait_for_checks() {\n")[1].split("\n}\n")[0]
+    row = f"{name}\\tapp\\tcompleted\\t{conclusion}\\t\\n"
     script = (
         "set -euo pipefail\nCHECK_SETTLE_POLLS=1\nreport_checks() { :; }\n"
-        f"check_runs() {{ printf 'ci\\tactions\\tcompleted\\t{conclusion}\\t\\n'; }}\n"
+        f"check_runs() {{ printf 'ok\\tapp\\tcompleted\\tsuccess\\t\\n{row}'; }}\n"
         f"wait_for_checks() {{\n{body}\n}}\nwait_for_checks 0123456789\n"
     )
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)

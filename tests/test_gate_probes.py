@@ -413,7 +413,6 @@ ORDINARY_PATHS = (
     "src/szejo/previews.py",
     "src/szejo/history.py",
     "src/szejo/metrics.py",
-    "tests/test_builder.py",
     "README.md",
 )
 
@@ -757,11 +756,30 @@ def test_gate_merge_refuses_when_check_runs_cannot_be_read(ordinary_pr: MergeRun
     assert ordinary_pr.merge_calls() == []
 
 
-def test_gate_merge_reports_a_neutral_bugbot_as_not_run(ordinary_pr: MergeRun) -> None:
-    capped = ["Cursor Bugbot", "cursor", "completed", "neutral", "couldn't run"]
-    result = ordinary_pr.merge([PASSED, capped])
+@pytest.mark.parametrize("name", ["Cursor Bugbot", "Cursor Security Agent: Security Reviewer"])
+def test_gate_merge_refuses_a_neutral_reviewer(ordinary_pr: MergeRun, name: str) -> None:
+    neutral = [name, "cursor", "completed", "neutral", "found issues"]
+    result = ordinary_pr.merge([PASSED, neutral])
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"{name} ended neutral" in result.stderr
+    assert ordinary_pr.merge_calls() == []
+
+
+GRAPHIFY = ["Graphify", "graphify-labs", "completed", "neutral", "quota used up"]
+
+
+def test_gate_merge_reports_a_neutral_graphify_as_not_passed(ordinary_pr: MergeRun) -> None:
+    result = ordinary_pr.merge([PASSED, BUGBOT, GRAPHIFY])
     assert result.returncode == 0, result.stdout + result.stderr
-    assert "Bugbot not run (Cursor Bugbot: neutral, couldn't run)" in result.stdout
+    assert "check run Graphify is neutral, not counted as passed" in result.stdout
+
+
+def test_gate_merge_does_not_count_a_neutral_graphify_as_a_check(ordinary_pr: MergeRun) -> None:
+    ordinary_pr.check_wait(0, 5)
+    result = ordinary_pr.merge([GRAPHIFY])
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "0 check runs" in result.stderr
+    assert ordinary_pr.merge_calls() == []
 
 
 def test_gate_merge_reports_a_missing_bugbot_as_not_run(ordinary_pr: MergeRun) -> None:

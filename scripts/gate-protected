@@ -90,8 +90,9 @@ def findings(base: str, head: str) -> list[str]:
             or path.startswith(PROTECTED_PREFIXES)
         ):
             found.append(f"gate machinery changed: {path}")
-        if status == "D" and path.startswith("tests/"):
-            found.append(f"test deleted: {path}")
+        if path.lower().startswith("tests/"):
+            change = "deleted" if status == "D" else "changed"
+            found.append(f"test {change}: {path}")
     for path in ("pyproject.toml",):
         for keys in PROTECTED_TOML_SECTIONS:
             if section(show(base, path), keys) != section(show(head, path), keys):

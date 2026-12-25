@@ -72,6 +72,7 @@
       "scripts/probe",
       "probes.json",
       "models/**",
+      "tests/**",
       "tests/test_gate_hardening.py",
       "tests/test_verdict.py",
       "tests/test_probe.py",
