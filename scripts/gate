@@ -10,12 +10,31 @@ root=$(git rev-parse --show-toplevel)
 cd "$root"
 export SZEJO_BOT_CHECKOUT=${SZEJO_BOT_CHECKOUT:-$root/../szejo-bot}
 stamp=$(git rev-parse --git-path local-gate-pass)
+verdict_file=$(git rev-parse --git-path verdict.json)
 repo=$(git remote get-url origin | sed -E 's#(\.git)?/?$##; s#^.*github\.com[:/]##')
-default_branch=$(gh api "repos/${repo}" --jq .default_branch 2>/dev/null || true)
+
+valid_branch() {
+  [[ $1 =~ ^[A-Za-z0-9._/-]+$ ]] && [ "$1" != null ] && git check-ref-format "refs/heads/$1"
+}
+
+if ! default_branch=$(gh api "repos/${repo}" --jq .default_branch 2>/dev/null) || ! valid_branch "$default_branch"; then
+  default_branch=""
+fi
 if [ -z "$default_branch" ]; then
   default_branch=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)
 fi
 default_branch=${default_branch:-main}
+
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$@"
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$@"
+  else
+    echo "gate: neither sha256sum nor shasum is on PATH" >&2
+    return 1
+  fi
+}
 
 ensure_gitleaks() {
   if command -v gitleaks >/dev/null 2>&1; then
@@ -32,7 +51,7 @@ ensure_gitleaks() {
   esac
   dir=$(mktemp -d)
   curl -fsSL -o "$dir/g.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${os}_${arch}.tar.gz"
-  echo "$sum  $dir/g.tgz" | { sha256sum -c - >/dev/null 2>&1 || shasum -a 256 -c - >/dev/null 2>&1; }
+  echo "$sum  $dir/g.tgz" | sha256 -c - >/dev/null
   tar -xzf "$dir/g.tgz" -C "$dir" gitleaks
   mkdir -p "$HOME/.local/bin"
   install -m 0755 "$dir/gitleaks" "$HOME/.local/bin/gitleaks"
@@ -40,25 +59,51 @@ ensure_gitleaks() {
   export PATH="$HOME/.local/bin:$PATH"
 }
 
+only_the_base_gitleaksignore() {
+  local base_copy=$1 found path bad=""
+  found=$(find . \( -name .git -o -name node_modules \) -prune -o -iname .gitleaksignore -print) || return 1
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    if [ "$path" != ./.gitleaksignore ] || [ -L "$path" ] || [ ! -f "$path" ] || ! cmp -s "$path" "$base_copy"; then
+      bad+="${path}"$'\n'
+    fi
+  done <<<"$found"
+  if [ -n "$bad" ]; then
+    printf 'gate: gitleaks would hide findings these list; only %s as it is on origin/%s is allowed:\n%s' \
+      ./.gitleaksignore "$default_branch" "$bad" >&2
+    return 1
+  fi
+}
+
 scan_secrets() {
-  ensure_gitleaks
+  local base="origin/${default_branch}"
+  if ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
+    echo "gate: ${base} is missing, so the history cannot be scanned; fetch it" >&2
+    return 1
+  fi
+  if [ -e .gitleaks.toml ]; then
+    echo "gate: remove .gitleaks.toml, it can turn gitleaks rules off" >&2
+    return 1
+  fi
+  ensure_gitleaks || return 1
   unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
-  test ! -e .gitleaks.toml
-  local ignore args
-  ignore=$(mktemp)
-  git show "origin/${default_branch}:.gitleaksignore" > "$ignore" 2>/dev/null || : > "$ignore"
-  args=(--no-banner --redact --ignore-gitleaks-allow --gitleaks-ignore-path "$ignore")
-  local snap
-  snap=$(mktemp -d)
+  local work args code=0
+  work=$(mktemp -d) || return 1
+  if git cat-file -e "${base}:.gitleaksignore" 2>/dev/null; then
+    git show "${base}:.gitleaksignore" > "$work/ignore" || return 1
+  else
+    : > "$work/ignore"
+  fi
+  only_the_base_gitleaksignore "$work/ignore" || { rm -rf "$work"; return 1; }
+  mkdir "$work/snap" || return 1
+  args=(--no-banner --redact --ignore-gitleaks-allow --gitleaks-ignore-path "$work/ignore")
   git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
     if [ -e "$f" ]; then printf '%s\0' "$f"; fi
-  done | tar --null -T - -cf - | tar -xf - -C "$snap"
-  (cd "$snap" && gitleaks dir "${args[@]}" .)
-  rm -rf "$snap"
-  if git rev-parse --verify --quiet "origin/${default_branch}" >/dev/null; then
-    gitleaks git "${args[@]}" --log-opts="origin/${default_branch}..HEAD" .
-  fi
-  rm -f "$ignore"
+  done | tar --null -T - -cf - | tar -xf - -C "$work/snap" || return 1
+  (cd "$work/snap" && gitleaks dir "${args[@]}" .) || code=1
+  gitleaks git "${args[@]}" --log-opts="${base}..HEAD" . || code=1
+  rm -rf "$work"
+  return "$code"
 }
 
 stamp_value() {
@@ -66,12 +111,15 @@ stamp_value() {
   hash=$({
     cat scripts/gate Makefile
     find . -maxdepth 1 \( -iname makefile -o -iname gnumakefile \) ! -name Makefile -print -exec cat {} \;
-  } | sha256sum | cut -d' ' -f1)
+  } | sha256 | cut -d' ' -f1) || return 1
   printf '%s %s\n' "$(git rev-parse HEAD)" "$hash"
 }
 
 passed_here() {
-  [ "$(cat "$stamp" 2>/dev/null || true)" = "$(stamp_value)" ]
+  local want
+  no_stray_makefile || return 1
+  want=$(stamp_value) || return 1
+  [ "$(cat "$stamp" 2>/dev/null || true)" = "$want" ]
 }
 
 no_stray_makefile() {
@@ -102,11 +150,55 @@ require_clean() {
   fi
 }
 
+merge_class_of_head() {
+  local work code=3 base="origin/${default_branch}"
+  work=$(mktemp -d) || return 1
+  if git show "${base}:scripts/merge-class" > "$work/merge-class" 2>/dev/null \
+    && git show "${base}:.szejo/merge-class.json" > "$work/merge-class.json" 2>/dev/null; then
+    code=0
+    python3 -I "$work/merge-class" "$base" HEAD "$work/merge-class.json" >/dev/null 2>&1 || code=$?
+  fi
+  rm -rf "$work"
+  if [ "$code" -eq 0 ]; then echo auto-mergeable; else echo sy-only; fi
+}
+
+write_verdict() {
+  local class probes=()
+  class=$(merge_class_of_head) || return 1
+  if [ -f "$report" ] || [[ " ${steps[*]} " == *" probes=passed "* ]]; then
+    probes=(--probes "$report")
+  fi
+  scripts/verdict write --out "$verdict_file" --base "origin/${default_branch}" --head "$head" \
+    --junit "$junit" --merge-class "$class" "${probes[@]}" "${steps[@]}"
+}
+
+gate_step() {
+  local name=$1 code
+  shift
+  set +e
+  (set -e; "$@")
+  code=$?
+  set -e
+  if [ "$code" -ne 0 ]; then
+    steps+=(--step "${name}=failed")
+    write_verdict || echo "gate: could not write ${verdict_file}" >&2
+    exit "$code"
+  fi
+  steps+=(--step "${name}=passed")
+}
+
 run_gate() {
+  local head report junit steps=()
+  report=$(git rev-parse --git-path gate-probes.json)
+  junit=$(git rev-parse --git-path gate-junit.xml)
+  rm -f "$stamp" "$verdict_file" "$report" "$junit"
   no_stray_makefile || exit 1
   require_clean
-  make -f Makefile gate-checks
-  scan_secrets
+  head=$(git rev-parse HEAD)
+  gate_step gate-checks make -f Makefile gate-checks
+  gate_step secrets scan_secrets
+  gate_step probes scripts/probe --base "origin/${default_branch}" --report "$report"
+  write_verdict
   stamp_value > "$stamp"
   echo "gate: passed at $(git rev-parse --short HEAD)"
 }
@@ -159,7 +251,7 @@ verify_in_clone() {
   else
     echo "verify: ${default_branch} has no gate-protected yet; this PR introduces the verifier" >&2
   fi
-  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/live-bot scripts/merge-class .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile GNUmakefile makefile .githooks; do
+  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/live-bot scripts/merge-class scripts/verdict scripts/probe probes.json .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile GNUmakefile makefile .githooks; do
     if git cat-file -e "${base}:${path}" 2>/dev/null; then
       git checkout --quiet "$base" -- "$path" || return 1
     fi
@@ -209,13 +301,15 @@ report_checks() {
 
 wait_for_checks() {
   local sha=$1 interval=15 timeout=1800
-  local polls=0 started=$SECONDS runs pending name app status conclusion title
+  local polls=0 started=$SECONDS runs pending name app status conclusion title found
   while :; do
     runs=$(check_runs "$sha") || { echo "gate: could not read the check runs on ${sha:0:7}" >&2; return 1; }
     polls=$((polls + 1))
     pending=""
+    found=0
     while IFS=$'\t' read -r name app status conclusion title; do
       [ -n "$name" ] || continue
+      found=$((found + 1))
       if [ "$status" != "completed" ]; then
         pending+="${pending:+, }${name}"
         continue
@@ -225,11 +319,11 @@ wait_for_checks() {
         *) echo "gate: check run ${name} ended ${conclusion} on ${sha:0:7}; not merging" >&2; return 1 ;;
       esac
     done <<<"$runs"
-    if [ -z "$pending" ] && [ "$polls" -ge "$CHECK_SETTLE_POLLS" ]; then
+    if [ "$found" -gt 0 ] && [ -z "$pending" ] && [ "$polls" -ge "$CHECK_SETTLE_POLLS" ]; then
       break
     fi
     if [ $((SECONDS - started)) -ge $timeout ]; then
-      echo "gate: timed out after ${timeout}s waiting for check runs on ${sha:0:7} (pending: ${pending:-none, list not settled}); not merging" >&2
+      echo "gate: timed out after ${timeout}s waiting for check runs on ${sha:0:7} (${found} check runs, pending: ${pending:-none}); not merging" >&2
       return 1
     fi
     sleep "$interval"
@@ -318,11 +412,13 @@ ship_pr() {
 
 case "${1:-}" in
   run) run_gate ;;
+  secrets) scan_secrets ;;
   status) post_status ;;
   verify) verify_pr "${2:?usage: gate verify <pr-number>}" ;;
   merge) merge_pr "${2:?usage: gate merge <pr-number>}" ;;
   ship) ship_pr "${2:-}" ;;
+  verdict) exec scripts/verdict read "$verdict_file" ;;
   prepush) if passed_here; then echo "gate: already passed at $(git rev-parse --short HEAD)"; else run_gate; fi ;;
   hooks) git config core.hooksPath .githooks; echo "gate: pre-push hook installed" ;;
-  *) echo "usage: gate run|status|verify <pr>|merge <pr>|ship [pr]|hooks" >&2; exit 2 ;;
+  *) echo "usage: gate run|secrets|status|verify <pr>|merge <pr>|ship [pr]|verdict|hooks" >&2; exit 2 ;;
 esac

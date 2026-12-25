@@ -1,0 +1,201 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import fnmatch
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+PROBES_FILE = "probes.json"
+ALWAYS_FULL = (PROBES_FILE, "scripts/probe")
+TIMEOUT = 900
+CAUGHT, SURVIVED, STALE = "caught", "SURVIVED", "STALE"
+DROPPED_ENV = ("GIT_", "MAKE", "MFLAGS", "GNUMAKE", "PYTEST_")
+
+
+class ProbeError(Exception):
+    pass
+
+
+def clean_env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if not k.startswith(DROPPED_ENV)}
+    return env | {"PYTHONDONTWRITEBYTECODE": "1"}
+
+
+def git(repo: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, env=clean_env()
+    )
+    if result.returncode != 0:
+        raise ProbeError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def text_field(value: object) -> bool:
+    return isinstance(value, str) and bool(value)
+
+
+def load(repo: Path) -> tuple[list[dict[str, Any]], list[str]]:
+    try:
+        document = json.loads((repo / PROBES_FILE).read_text(encoding="utf-8"))
+        probes, full_on = document["probes"], document["full_on"]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ProbeError(f"cannot read {PROBES_FILE}: {exc!r}") from exc
+    if not isinstance(probes, list) or not probes or not isinstance(full_on, list):
+        raise ProbeError(f"{PROBES_FILE} needs a non-empty probes list and a full_on list")
+    for probe in probes:
+        if not (
+            isinstance(probe, dict)
+            and text_field(probe.get("name"))
+            and text_field(probe.get("test"))
+            and isinstance(probe.get("edits"), list)
+            and probe["edits"]
+            and all(
+                isinstance(edit, dict)
+                and text_field(edit.get("file"))
+                and text_field(edit.get("old"))
+                and isinstance(edit.get("new"), str)
+                for edit in probe["edits"]
+            )
+        ):
+            raise ProbeError(f"{PROBES_FILE}: a probe needs name, test and edits: {probe!r}")
+    names = [probe["name"] for probe in probes]
+    if len(names) != len(set(names)):
+        raise ProbeError(f"{PROBES_FILE}: probe names must be unique")
+    return probes, full_on
+
+
+def changed_files(repo: Path, base: str) -> list[str]:
+    listed = git(
+        repo, "diff", "--name-only", "--no-renames", "-z", "--end-of-options", f"{base}...HEAD"
+    )
+    return [name for name in listed.split("\0") if name]
+
+
+def watched(probe: dict[str, Any]) -> set[str]:
+    files = {edit["file"] for edit in probe["edits"]}
+    words = (word.split("::")[0] for word in probe["test"].split())
+    files.update(word for word in words if word.startswith("tests/"))
+    files.update(probe.get("covers", []))
+    return files
+
+
+def select(
+    probes: list[dict[str, Any]], full_on: list[str], changed: list[str]
+) -> list[dict[str, Any]]:
+    patterns = [*ALWAYS_FULL, *full_on]
+    if any(fnmatch.fnmatch(path, pattern) for path in changed for pattern in patterns):
+        return probes
+    return [probe for probe in probes if watched(probe) & set(changed)]
+
+
+def run_test(command: str, tree: Path) -> tuple[int | None, str]:
+    command = command.replace("{python}", sys.executable)
+    try:
+        done = subprocess.run(
+            command,
+            shell=True,
+            cwd=tree,
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+            env=clean_env(),
+        )
+    except subprocess.TimeoutExpired:
+        return None, f"the test command ran past {TIMEOUT}s"
+    lines = [line.strip() for line in (done.stdout + done.stderr).splitlines() if line.strip()]
+    named = [line for line in lines if line.startswith("FAILED")]
+    last = named[0] if named else (lines[-1] if lines else "no output")
+    return done.returncode, last[:160]
+
+
+def apply(probe: dict[str, Any], tree: Path) -> str:
+    for edit in probe["edits"]:
+        path = tree / edit["file"]
+        text = path.read_text(encoding="utf-8") if path.is_file() else ""
+        found = text.count(edit["old"])
+        if found != 1 or edit["old"] == edit["new"]:
+            return f"{edit['file']} has the text this probe replaces {found} times, not once"
+        path.write_text(text.replace(edit["old"], edit["new"]), encoding="utf-8")
+    return ""
+
+
+def run_probe(probe: dict[str, Any], tree: Path, clean: dict[str, str]) -> tuple[str, str]:
+    command = probe["test"]
+    if command not in clean:
+        code, detail = run_test(command, tree)
+        clean[command] = "" if code == 0 else f"the test fails before any edit: {detail}"
+        git(tree, "checkout", "--quiet", "--", ".")
+    if clean[command]:
+        return STALE, clean[command]
+    problem = apply(probe, tree)
+    if problem:
+        return STALE, problem
+    code, detail = run_test(command, tree)
+    if code == 0:
+        return SURVIVED, "every test still passed"
+    if code == 1:
+        return CAUGHT, detail
+    return STALE, f"the test command did not run its tests (exit {code}): {detail}"
+
+
+def run_all(repo: Path, probes: list[dict[str, Any]]) -> dict[str, int]:
+    report = {"total": len(probes), "caught": 0, "survived": 0, "stale": 0}
+    if not probes:
+        return report
+    with tempfile.TemporaryDirectory(prefix="szejo-probe-") as folder:
+        tree = Path(folder) / "tree"
+        git(repo, "worktree", "add", "--quiet", "--detach", str(tree), "HEAD")
+        try:
+            clean: dict[str, str] = {}
+            for probe in probes:
+                started = time.monotonic()
+                outcome, detail = run_probe(probe, tree, clean)
+                git(tree, "checkout", "--quiet", "--", ".")
+                git(tree, "clean", "--quiet", "-fd")
+                report[outcome.lower()] += 1
+                seconds = time.monotonic() - started
+                print(f"{outcome:<8} {probe['name']} ({seconds:.0f}s): {detail}", flush=True)
+        finally:
+            git(repo, "worktree", "remove", "--force", str(tree))
+    return report
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="probe",
+        description="Plant each defect listed in probes.json and confirm a test notices.",
+    )
+    scope = parser.add_mutually_exclusive_group(required=True)
+    scope.add_argument("--all", action="store_true", help="run every probe")
+    scope.add_argument("--base", help="run the probes for the files changed since this ref")
+    scope.add_argument("--only", help="run the probes whose name contains this text")
+    parser.add_argument("--report", help="write the counts to this file as JSON")
+    args = parser.parse_args(argv)
+    try:
+        repo = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
+        probes, full_on = load(repo)
+        if args.base:
+            probes = select(probes, full_on, changed_files(repo, args.base))
+        elif args.only:
+            probes = [p for p in probes if args.only.lower() in p["name"].lower()]
+            if not probes:
+                raise ProbeError(f"no probe name contains {args.only!r}")
+        report = run_all(repo, probes)
+    except ProbeError as exc:
+        print(f"probe: {exc}", file=sys.stderr)
+        return 2
+    if args.report:
+        Path(args.report).write_text(json.dumps(report) + "\n", encoding="utf-8")
+    print(f"{report['total']} probes, {report['survived']} survived, {report['stale']} stale")
+    return 1 if report["survived"] or report["stale"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -9,6 +9,9 @@ PROTECTED_FILES = {
     "scripts/gate",
     "scripts/gate-protected",
     "scripts/merge-class",
+    "scripts/verdict",
+    "scripts/probe",
+    "probes.json",
     ".szejo/merge-class.json",
     "scripts/verify-bootstrap",
     "scripts/mypy-ratchet",
@@ -21,6 +24,10 @@ PROTECTED_FILES = {
     "tests/test_gate_probes.py",
     "tests/test_hygiene.py",
     "tests/test_verify_pr.py",
+    "tests/test_gate_hardening.py",
+    "tests/test_verdict.py",
+    "tests/test_probe.py",
+    "tests/test_release_model.py",
     "tests/test_kit.py",
     "tests/test_locks.py",
     ".hygiene-allow",
@@ -47,7 +54,7 @@ PROTECTED_NAMES = {
     ".mypy.ini",
 }
 MAKEFILE_NAMES = {"makefile", "gnumakefile"}
-PROTECTED_PREFIXES = (".githooks/", ".claude/skills/", ".szejo/", ".cursor/", ".github/")
+PROTECTED_PREFIXES = (".githooks/", ".claude/skills/", ".szejo/", ".cursor/", ".github/", "models/")
 PROTECTED_TOML_SECTIONS = (("tool", "ruff"), ("tool", "mypy"), ("tool", "pytest"))
 
 

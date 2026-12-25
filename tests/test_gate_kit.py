@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from test_gate_probes import MergeRun, write
+from test_gate_probes import PROBE_STUB, MergeRun, write
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD_SKIP_ALLOWANCE = "_".join(("SZEJO", "ALLOW", "SKIPS"))
@@ -25,7 +25,7 @@ DROP_PLANTED = (
 @pytest.fixture
 def planted(tmp_path):
     repo = tmp_path / "repo"
-    for name in ("Makefile", "scripts/gate", SZEJO, "tests/conftest.py"):
+    for name in ("Makefile", "scripts/gate", "scripts/verdict", SZEJO, "tests/conftest.py"):
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / name, repo / name)
     tools = {
@@ -40,6 +40,7 @@ def planted(tmp_path):
         "scripts/live-bot": '#!/bin/sh\nshift\nexec "$@"\n',
         "scripts/mypy-ratchet": "#!/bin/sh\n",
         "scripts/hygiene": "#!/bin/sh\n",
+        "scripts/probe": PROBE_STUB,
         "scripts/verify-smoke": "#!/bin/sh\n",
     }
     files = {
@@ -59,6 +60,7 @@ def planted(tmp_path):
     git(repo, "init", "-q")
     git(repo, "remote", "add", "origin", ".")
     commit(repo)
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     return repo
 
 

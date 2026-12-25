@@ -10,6 +10,11 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 
+RUN_TESTS = (
+    "live-bot run pytest -c pyproject.toml --junitxml=.git/gate-junit.xml"
+    " addopts=unset plugins=unset"
+)
+
 LINT_CASES = {
     "F401": "import os\n",
     "BLE001": "def f():\n    try:\n        return 1\n    except Exception:\n        return 2\n",
@@ -102,6 +107,7 @@ def gate_checks(tmp_path: Path, **env: str) -> tuple[subprocess.CompletedProcess
         stub.write_text(f'#!/bin/sh\necho "{record}" >> "{log}"\n')
         stub.chmod(0o755)
     shutil.copy(ROOT / "Makefile", tmp_path / "Makefile")
+    git(tmp_path, "init", "-q")
     inherited = {k: v for k, v in os.environ.items() if not k.startswith(("MAKE", "MFLAGS"))}
     result = subprocess.run(
         ["make", "gate-checks"],
@@ -129,9 +135,7 @@ def test_gate_checks_runs_the_whole_suite_when_docker_answers(tmp_path):
     docker.chmod(0o755)
     result, calls = gate_checks(tmp_path)
     assert result.returncode == 0, result.stderr
-    assert [call for call in calls if call.startswith("live-bot")] == [
-        "live-bot run pytest -c pyproject.toml addopts=unset plugins=unset"
-    ]
+    assert [call for call in calls if call.startswith("live-bot")] == [RUN_TESTS]
 
 
 def test_gate_checks_drops_inherited_pytest_options(tmp_path):
@@ -141,7 +145,7 @@ def test_gate_checks_drops_inherited_pytest_options(tmp_path):
     docker.chmod(0o755)
     result, calls = gate_checks(tmp_path, PYTEST_ADDOPTS="-k nothing", PYTEST_PLUGINS="x")
     assert result.returncode == 0, result.stderr
-    assert "live-bot run pytest -c pyproject.toml addopts=unset plugins=unset" in calls
+    assert RUN_TESTS in calls
 
 
 PLANTED_COMMENTS = {
@@ -370,6 +374,14 @@ SY_ONLY_PATHS = (
     "scripts/gate-protected",
     "scripts/merge-class",
     ".szejo/merge-class.json",
+    "scripts/verdict",
+    "scripts/probe",
+    "probes.json",
+    "models/release-promote/ReleasePromote.tla",
+    "tests/test_gate_hardening.py",
+    "tests/test_verdict.py",
+    "tests/test_probe.py",
+    "tests/test_release_model.py",
     "scripts/hygiene",
     "scripts/verify-bootstrap",
     "scripts/mypy-ratchet",
@@ -607,6 +619,12 @@ else:
 """
 
 CHECK_WAIT = "interval=15 timeout=1800"
+PROBE_STUB = '#!/bin/sh\necho \'{"total": 0, "caught": 0, "survived": 0, "stale": 0}\' > "$4"\n'
+PASSING_GATE_CHECKS = (
+    "gate-checks:\n"
+    '\t@echo \'<testsuite tests="1" skipped="0"/>\''
+    ' > "$$(git rev-parse --git-path gate-junit.xml)"\n'
+)
 PASSED = ["build", "github-actions", "completed", "success", ""]
 BUGBOT = ["Cursor Bugbot", "cursor", "completed", "success", ""]
 
@@ -627,14 +645,21 @@ class MergeRun:
         git(root, "init", "-q", "--bare", "-b", "main", str(origin))
         git(root, "clone", "-q", f"file://{origin}", str(self.work))
         git(self.work, "checkout", "-q", "-b", "main")
-        for name in ("scripts/gate", "scripts/gate-protected", "scripts/merge-class"):
+        for name in (
+            "scripts/gate",
+            "scripts/gate-protected",
+            "scripts/merge-class",
+            "scripts/verdict",
+        ):
             write(self.work, name, (ROOT / name).read_text())
             (self.work / name).chmod(0o755)
+        write(self.work, "scripts/probe", PROBE_STUB)
+        (self.work / "scripts/probe").chmod(0o755)
         self.check_wait(0, 60)
         write(self.work, ".szejo/merge-class.json", MERGE_CONFIG.read_text())
         write(self.work, "scripts/verify-bootstrap", '#!/bin/sh\nmkdir -p "$1/bin"\n')
         (self.work / "scripts/verify-bootstrap").chmod(0o755)
-        write(self.work, "Makefile", "gate-checks:\n\t@true\n")
+        write(self.work, "Makefile", PASSING_GATE_CHECKS)
         commit(self.work, "base")
         git(self.work, "push", "-q", "origin", "main")
         git(self.work, "checkout", "-q", "-b", "pr")
@@ -740,7 +765,7 @@ def test_gate_merge_reports_a_neutral_bugbot_as_not_run(ordinary_pr: MergeRun) -
 
 
 def test_gate_merge_reports_a_missing_bugbot_as_not_run(ordinary_pr: MergeRun) -> None:
-    result = ordinary_pr.merge([])
+    result = ordinary_pr.merge([PASSED])
     assert result.returncode == 0, result.stdout + result.stderr
     assert "Bugbot not run (no Bugbot check run" in result.stdout
     assert len([call for call in ordinary_pr.calls() if "/check-runs" in call]) == 4

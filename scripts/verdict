@@ -1,0 +1,219 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import xml.etree.ElementTree as ElementTree
+from pathlib import Path
+from typing import Any
+
+SCHEMA = "szejo.verdict"
+VERSION = 1
+VERIFIED = "VERIFIED"
+PARTIAL = "VERIFIED-HERE-PARTIAL"
+FAILED = "FAILED"
+WAITS = "WAITS-FOR-SY"
+VERDICTS = (VERIFIED, PARTIAL, FAILED, WAITS)
+RESULTS = ("passed", "partial", "failed")
+AUTO = "auto-mergeable"
+SY_ONLY = "sy-only"
+MERGE_CLASSES = (AUTO, SY_ONLY)
+FIELDS = (
+    "schema",
+    "version",
+    "repo",
+    "head",
+    "base",
+    "steps",
+    "skipped",
+    "probes",
+    "merge_class",
+    "verdict",
+)
+PROBE_FIELDS = ("total", "caught", "survived", "stale")
+SHA = re.compile(r"[0-9a-f]{40}")
+MERGEABLE, REFUSED, USAGE, NEEDS_SY = 0, 1, 2, 3
+
+
+class VerdictError(Exception):
+    pass
+
+
+def git(*args: str) -> str:
+    result = subprocess.run(["git", *args], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise VerdictError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def repo_name() -> str:
+    url = git("remote", "get-url", "origin")
+    url = re.sub(r"(\.git)?/?$", "", url)
+    return re.sub(r"^.*github\.com[:/]", "", url)
+
+
+def count(value: object, name: str) -> int:
+    if type(value) is not int or value < 0:
+        raise VerdictError(f"{name} must be a whole number of at least 0")
+    return value
+
+
+def derive(steps: list[dict[str, str]], probes: dict[str, int], merge_class: str) -> str:
+    results = {step["result"] for step in steps}
+    if "failed" in results or probes["survived"] or probes["stale"]:
+        return FAILED
+    if "partial" in results:
+        return PARTIAL
+    return WAITS if merge_class == SY_ONLY else VERIFIED
+
+
+def validate(document: object, head: str) -> dict[str, Any]:
+    if not isinstance(document, dict):
+        raise VerdictError("the verdict must be a JSON object")
+    missing = sorted(set(FIELDS) - set(document))
+    unknown = sorted(set(document) - set(FIELDS))
+    if missing or unknown:
+        raise VerdictError(f"missing fields {missing}, unknown fields {unknown}")
+    if document["schema"] != SCHEMA or type(document["version"]) is not int:
+        raise VerdictError(f"schema must be {SCHEMA} with a whole number version")
+    if document["version"] != VERSION:
+        raise VerdictError(f"version {document['version']} is not {VERSION}")
+    if not isinstance(document["repo"], str) or not document["repo"]:
+        raise VerdictError("repo must be a non-empty string")
+    for name in ("head", "base"):
+        if not isinstance(document[name], str) or not SHA.fullmatch(document[name]):
+            raise VerdictError(f"{name} must be a full 40 character commit sha")
+    if document["head"] != head:
+        raise VerdictError(f"head {document['head'][:7]} is not the current HEAD {head[:7]}")
+    steps = document["steps"]
+    if not isinstance(steps, list) or not steps:
+        raise VerdictError("steps must be a non-empty list")
+    for step in steps:
+        if (
+            not isinstance(step, dict)
+            or set(step) != {"name", "result"}
+            or not isinstance(step["name"], str)
+            or not step["name"]
+            or step["result"] not in RESULTS
+        ):
+            raise VerdictError(f"each step needs a name and a result of {RESULTS}")
+    if count(document["skipped"], "skipped") != 0:
+        raise VerdictError(f"{document['skipped']} skipped; the skipped count must be 0")
+    probes = document["probes"]
+    if not isinstance(probes, dict) or set(probes) != set(PROBE_FIELDS):
+        raise VerdictError(f"probes must have exactly {PROBE_FIELDS}")
+    for name in PROBE_FIELDS:
+        count(probes[name], f"probes.{name}")
+    if probes["total"] != probes["caught"] + probes["survived"] + probes["stale"]:
+        raise VerdictError("probes.total is not caught + survived + stale")
+    if document["merge_class"] not in MERGE_CLASSES:
+        raise VerdictError(f"merge_class must be one of {MERGE_CLASSES}")
+    if document["verdict"] not in VERDICTS:
+        raise VerdictError(f"verdict must be one of {VERDICTS}")
+    earned = derive(steps, probes, document["merge_class"])
+    if document["verdict"] != earned and document["verdict"] != FAILED:
+        raise VerdictError(f"verdict {document['verdict']} but the evidence says {earned}")
+    return document
+
+
+def skipped_in(junit: Path) -> int:
+    try:
+        root = ElementTree.parse(junit).getroot()
+        suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
+        if not suites or sum(int(suite.attrib["tests"]) for suite in suites) == 0:
+            raise VerdictError(f"{junit} records no tests")
+        return sum(int(suite.attrib["skipped"]) for suite in suites)
+    except (OSError, ElementTree.ParseError, KeyError, ValueError) as exc:
+        raise VerdictError(f"cannot read the test report {junit}: {exc}") from exc
+
+
+def load(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise VerdictError(f"cannot read {path}: {exc}") from exc
+
+
+def parse_step(text: str) -> dict[str, str]:
+    name, _, result = text.rpartition("=")
+    return {"name": name, "result": result}
+
+
+def write(args: argparse.Namespace) -> int:
+    head = git("rev-parse", "HEAD")
+    if args.head and args.head != head:
+        raise VerdictError(f"HEAD moved from {args.head[:7]} to {head[:7]} during the run")
+    steps = [parse_step(text) for text in args.step]
+    probes = load(Path(args.probes)) if args.probes else dict.fromkeys(PROBE_FIELDS, 0)
+    if not isinstance(probes, dict) or set(probes) != set(PROBE_FIELDS):
+        raise VerdictError(f"the probe report must have exactly {PROBE_FIELDS}")
+    merge_class = args.merge_class
+    tests_passed = all(step["result"] != "failed" for step in steps)
+    if args.junit and (tests_passed or Path(args.junit).is_file()):
+        skipped = skipped_in(Path(args.junit))
+    elif args.junit:
+        skipped = 0
+    else:
+        raise VerdictError("--junit is required: the skipped count comes from the test report")
+    document = {
+        "schema": SCHEMA,
+        "version": VERSION,
+        "repo": repo_name(),
+        "head": head,
+        "base": git("merge-base", args.base, head),
+        "steps": steps,
+        "skipped": skipped,
+        "probes": probes,
+        "merge_class": merge_class,
+        "verdict": derive(steps, probes, merge_class),
+    }
+    validate(document, head)
+    Path(args.out).write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+    print(f"verdict: {document['verdict']} at {head[:7]}, written to {args.out}")
+    return 0
+
+
+def read(args: argparse.Namespace) -> int:
+    document = validate(load(Path(args.path)), git("rev-parse", "HEAD"))
+    if document["repo"] != repo_name():
+        raise VerdictError(f"the verdict is for {document['repo']}, not {repo_name()}")
+    git("merge-base", "--is-ancestor", document["base"], document["head"])
+    verdict = document["verdict"]
+    if verdict == VERIFIED:
+        print(f"MERGEABLE: {VERIFIED} at {document['head'][:7]}")
+        return MERGEABLE
+    if verdict == WAITS:
+        print(f"NOT MERGEABLE HERE: {WAITS} at {document['head'][:7]}, sy merges it")
+        return NEEDS_SY
+    print(f"NOT MERGEABLE: {verdict} at {document['head'][:7]}")
+    return REFUSED
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="verdict", description="Write and read verdict.json.")
+    actions = parser.add_subparsers(dest="action", required=True)
+    writer = actions.add_parser("write", help="write verdict.json for the current HEAD")
+    writer.add_argument("--out", required=True)
+    writer.add_argument("--base", required=True)
+    writer.add_argument("--head", default="", help="fail unless HEAD is still this sha")
+    writer.add_argument("--step", action="append", required=True, help="name=result")
+    writer.add_argument("--junit", default="", help="pytest report the skipped count comes from")
+    writer.add_argument("--probes", default="", help="report written by scripts/probe")
+    writer.add_argument("--merge-class", required=True, choices=MERGE_CLASSES)
+    writer.set_defaults(run=write)
+    reader = actions.add_parser("read", help="say whether verdict.json allows a merge")
+    reader.add_argument("path")
+    reader.set_defaults(run=read)
+    args = parser.parse_args(argv)
+    try:
+        return int(args.run(args))
+    except VerdictError as exc:
+        print(f"NOT MERGEABLE: {exc}", file=sys.stderr)
+        return REFUSED
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

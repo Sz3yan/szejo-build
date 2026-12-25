@@ -1,0 +1,170 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from test_gate_probes import commit, git, write
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts" / "probe"
+GUARD = "def allowed(user):\n    return user == 'sy'\n"
+TEST = (
+    "from guard import allowed\n\n\n"
+    "def test_only_sy():\n    assert allowed('sy')\n    assert not allowed('x')\n"
+)
+PYTEST = "{python} -m pytest -q -p no:cacheprovider tests/test_guard.py"
+
+
+def probe(name: str, old: str, new: str, test: str = PYTEST, file: str = "guard.py") -> Any:
+    return {"name": name, "edits": [{"file": file, "old": old, "new": new}], "test": test}
+
+
+CAUGHT = probe("anyone is allowed", "return user == 'sy'", "return True")
+SURVIVOR = probe("nobody checks spacing", "def allowed(user):", "def allowed( user ):")
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    folder = tmp_path / "repo"
+    folder.mkdir()
+    git(folder, "init", "-q", "-b", "main")
+    write(folder, "guard.py", GUARD)
+    write(folder, "other.py", "X = 1\n")
+    write(folder, "tests/test_guard.py", TEST)
+    write(folder, "conftest.py", "")
+    publish(folder, [CAUGHT])
+    git(folder, "branch", "base")
+    return folder
+
+
+def publish(repo: Path, probes: list[Any], full_on: tuple[str, ...] = ("Makefile",)) -> None:
+    write(repo, "probes.json", json.dumps({"full_on": list(full_on), "probes": probes}))
+    commit(repo, "probes")
+
+
+def run(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [sys.executable, str(SCRIPT), *args], cwd=repo, capture_output=True, text=True, check=False
+    )
+
+
+def counts(repo: Path, *args: str) -> tuple[int, dict[str, int], str]:
+    path = repo.parent / "report.json"
+    path.unlink(missing_ok=True)
+    result = run(repo, *args, "--report", str(path))
+    assert path.exists(), result.stdout + result.stderr
+    return result.returncode, json.loads(path.read_text()), result.stdout
+
+
+def test_a_planted_defect_a_test_notices_is_caught(repo: Path) -> None:
+    code, report, output = counts(repo, "--all")
+    assert code == 0, output
+    assert report == {"total": 1, "caught": 1, "survived": 0, "stale": 0}
+    assert "1 probes, 0 survived, 0 stale" in output
+    assert git(repo, "status", "--porcelain") == ""
+    assert git(repo, "worktree", "list").count("\n") == 0
+
+
+def test_a_survived_probe_fails(repo: Path) -> None:
+    publish(repo, [CAUGHT, SURVIVOR])
+    code, report, output = counts(repo, "--all")
+    assert code == 1, output
+    assert report == {"total": 2, "caught": 1, "survived": 1, "stale": 0}
+    assert "SURVIVED nobody checks spacing" in output
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        probe("the text is gone", "return user == 'nobody'", "return True"),
+        probe("the text is there twice", "user", "person"),
+        probe("the edit changes nothing", "return user", "return user"),
+        probe("the edit breaks collection", "def allowed(user):", "def allowed(user:"),
+        probe("the test file is missing", "== 'sy'", "== 'x'", PYTEST + " tests/no.py"),
+        probe("the test selects nothing", "== 'sy'", "== 'x'", PYTEST + " -k nothing"),
+        probe("the file is missing", "a", "b", file="absent.py"),
+    ],
+    ids=lambda entry: entry["name"],
+)
+def test_a_probe_that_proves_nothing_is_stale(repo: Path, entry: Any) -> None:
+    publish(repo, [entry])
+    code, report, output = counts(repo, "--all")
+    assert code == 1, output
+    assert report["stale"] == 1 and report["caught"] == 0
+
+
+def test_a_test_that_already_fails_proves_nothing(repo: Path) -> None:
+    write(repo, "guard.py", "def allowed(user):\n    return user == 'x'\n")
+    publish(repo, [probe("broken before", "== 'x'", "== 'y'")])
+    code, report, output = counts(repo, "--all")
+    assert code == 1 and report["stale"] == 1, output
+    assert "fails before any edit" in output
+
+
+@pytest.mark.parametrize(
+    ("changed", "total"),
+    [
+        ("guard.py", 1),
+        ("tests/test_guard.py", 1),
+        ("other.py", 0),
+        ("Makefile", 2),
+        ("probes.json", 2),
+        ("scripts/probe", 2),
+    ],
+)
+def test_only_the_probes_for_touched_files_run(repo: Path, changed: str, total: int) -> None:
+    second = probe("x stays one", "X = 1", "X = 2", "grep -qx 'X = 1' third.py", "third.py")
+    write(repo, "third.py", "X = 1\n")
+    publish(repo, [CAUGHT, second])
+    git(repo, "branch", "--force", "base")
+    path = repo / changed
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = path.read_text() if path.exists() else ""
+    path.write_text(text + "\n")
+    commit(repo, "change")
+    code, report, output = counts(repo, "--base", "base")
+    assert code == 0, output
+    assert report["total"] == total, output
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "not json",
+        '{"probes": []}',
+        '{"full_on": [], "probes": []}',
+        '{"full_on": [], "probes": [{"name": "x"}]}',
+        json.dumps({"full_on": [], "probes": [CAUGHT, CAUGHT]}),
+    ],
+)
+def test_an_unusable_probe_list_fails(repo: Path, text: str) -> None:
+    write(repo, "probes.json", text)
+    result = run(repo, "--all")
+    assert result.returncode == 2, result.stdout + result.stderr
+
+
+def test_a_test_named_by_node_id_is_watched(repo: Path) -> None:
+    publish(repo, [probe("anyone", "== 'sy'", "!= ''", PYTEST + "::test_only_sy")])
+    git(repo, "branch", "--force", "base")
+    write(repo, "tests/test_guard.py", TEST + "\n")
+    commit(repo, "change")
+    code, report, output = counts(repo, "--base", "base")
+    assert code == 0 and report["caught"] == 1, output
+
+
+def test_a_missing_base_fails(repo: Path) -> None:
+    assert run(repo, "--base", "origin/nothing").returncode == 2
+
+
+def test_every_probe_in_this_repo_still_applies() -> None:
+    probes = json.loads((ROOT / "probes.json").read_text())["probes"]
+    for entry in probes:
+        for edit in entry["edits"]:
+            found = (ROOT / edit["file"]).read_text().count(edit["old"])
+            assert found == 1, f"{entry['name']}: {edit['file']} has the text {found} times"
+            assert edit["old"] != edit["new"], entry["name"]
