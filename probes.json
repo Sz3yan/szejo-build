@@ -32,7 +32,7 @@
           "new": "Makefile:\\n%s\\n' \"$stray\" >&2\n    return 0\n"
         }
       ],
-      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py -k \"test_the_gate_scripts_refuse_a_stray_makefile and untracked and GNUmakefile\""
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_the_gate_s_own_makefile_check_fails_without_make_s_help"
     },
     {
       "name": "a cached pass ignores a stray makefile",

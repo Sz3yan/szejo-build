@@ -44,7 +44,7 @@ def executable(path: Path, text: str) -> None:
 
 def test_gate_merge_refuses_a_head_with_no_check_runs(tmp_path: Path) -> None:
     merge = MergeRun(tmp_path, "src/szejo/builder.py")
-    merge.check_wait(1, 2)
+    merge.check_wait(0, 5)
     result = merge.merge([])
     assert result.returncode == 1, result.stdout + result.stderr
     assert "timed out" in result.stderr
@@ -196,6 +196,13 @@ def test_gate_scripts_hash_only_through_the_helper() -> None:
     body = GATE.replace(function("sha256"), "")
     assert "sha256sum" not in body
     assert "shasum" not in body
+
+
+def test_the_gate_s_own_makefile_check_fails_without_make_s_help(tmp_path: Path) -> None:
+    script = function("no_stray_makefile") + "no_stray_makefile"
+    assert bash(script, tmp_path).returncode == 0
+    (tmp_path / "GNUmakefile").write_text("")
+    assert bash(script, tmp_path).returncode != 0
 
 
 @pytest.mark.parametrize("name", ["GNUmakefile", "makefile"])
