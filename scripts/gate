@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 
 GITLEAKS_VERSION=8.30.0
 CONTEXT=local-gate
@@ -41,6 +42,7 @@ ensure_gitleaks() {
 
 scan_secrets() {
   ensure_gitleaks
+  unset GITLEAKS_CONFIG GITLEAKS_CONFIG_TOML
   test ! -e .gitleaks.toml
   local ignore args
   ignore=$(mktemp)
@@ -60,23 +62,50 @@ scan_secrets() {
 }
 
 stamp_value() {
-  printf '%s %s\n' "$(git rev-parse HEAD)" "$(cat scripts/gate Makefile | sha256sum | cut -d' ' -f1)"
+  local hash
+  hash=$({
+    cat scripts/gate Makefile
+    find . -maxdepth 1 \( -iname makefile -o -iname gnumakefile \) ! -name Makefile -print -exec cat {} \;
+  } | sha256sum | cut -d' ' -f1)
+  printf '%s %s\n' "$(git rev-parse HEAD)" "$hash"
 }
 
 passed_here() {
   [ "$(cat "$stamp" 2>/dev/null || true)" = "$(stamp_value)" ]
 }
 
+no_stray_makefile() {
+  local stray
+  stray=$(find . -maxdepth 1 \( -iname makefile -o -iname gnumakefile \) ! -name Makefile) || return 1
+  if [ -n "$stray" ]; then
+    printf 'gate: remove these, make would read them instead of Makefile:\n%s\n' "$stray" >&2
+    return 1
+  fi
+}
+
 require_clean() {
-  if ! git diff --quiet || ! git diff --cached --quiet; then
-    echo "gate: commit your changes first" >&2
+  local dirty stray loads leftovers
+  dirty=$(git status --porcelain --untracked-files=all) || exit 1
+  if [ -n "$dirty" ]; then
+    printf 'gate: commit or remove these first:\n%s\n' "$dirty" >&2
+    exit 1
+  fi
+  loads='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|pyproject\.toml|\.?ruff\.toml|\.?mypy\.ini)$'
+  loads+='|\.(py|pyc|pyi|so|pth)$'
+  leftovers='^(\.venv|venv|\.venv-nightly|node_modules|build|dist|reports|\.eggs|\.mypy_cache|\.pytest_cache|\.ruff_cache)/'
+  leftovers+='|^\.szejo/(apps|deploys|state)/|^(console|ui)/(.*/)?node_modules/|(^|/)__pycache__/[^/]*\.pyc$'
+  stray=$(git ls-files -z --others --ignored --exclude-standard \
+    | { grep -zE "$loads" || true; } | { grep -zvE "$leftovers" || true; } | tr '\0' '\n') || exit 1
+  if [ -n "$stray" ]; then
+    printf 'gate: ignored files that can change the run; remove them first:\n%s\n' "$stray" >&2
     exit 1
   fi
 }
 
 run_gate() {
+  no_stray_makefile || exit 1
   require_clean
-  make gate-checks
+  make -f Makefile gate-checks
   scan_secrets
   stamp_value > "$stamp"
   echo "gate: passed at $(git rev-parse --short HEAD)"
@@ -117,6 +146,7 @@ verify_in_clone() {
     echo "verify: fetched head is not the PR head ${sha:0:7}" >&2
     return 1
   fi
+  no_stray_makefile || return 3
   base="origin/${default_branch}"
   git merge-base "$base" HEAD >/dev/null || { echo "verify: branch is too far behind ${default_branch}; rebase it" >&2; return 1; }
   if git cat-file -e "${base}:scripts/gate-protected" 2>/dev/null; then
@@ -129,11 +159,20 @@ verify_in_clone() {
   else
     echo "verify: ${default_branch} has no gate-protected yet; this PR introduces the verifier" >&2
   fi
-  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/live-bot scripts/merge-class .szejo/merge-class.json .hygiene-allow Makefile .githooks; do
+  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/live-bot scripts/merge-class .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile GNUmakefile makefile .githooks; do
     if git cat-file -e "${base}:${path}" 2>/dev/null; then
       git checkout --quiet "$base" -- "$path" || return 1
     fi
   done
+  local configs='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|\.?ruff\.toml|\.?mypy\.ini)$' added
+  added=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD | { grep -E "$configs" || true; })
+  if [ -n "$added" ]; then
+    echo "verify: the PR head has test configuration that ${default_branch} lacks: $(echo $added)" >&2
+    return 3
+  fi
+  while IFS= read -r path; do
+    git checkout --quiet "$base" -- "$path" || return 1
+  done < <(git ls-tree -r --name-only "$base" | { grep -E "$configs" || true; })
   git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am "verify: trusted gate from ${default_branch}" || return 1
   scripts/verify-bootstrap "$work/venv" || return 1
   export PATH="$work/venv/bin:$PATH" PYTHON="$work/venv/bin/python" UV_PROJECT_ENVIRONMENT="$work/venv"
@@ -169,11 +208,7 @@ report_checks() {
 }
 
 wait_for_checks() {
-  local sha=$1 interval=${GATE_CHECK_POLL_INTERVAL:-15} timeout=${GATE_CHECK_TIMEOUT:-1800}
-  if ! [[ $interval =~ ^[0-9]+$ && $timeout =~ ^[0-9]+$ ]]; then
-    echo "gate: GATE_CHECK_POLL_INTERVAL and GATE_CHECK_TIMEOUT must be whole seconds" >&2
-    return 1
-  fi
+  local sha=$1 interval=15 timeout=1800
   local polls=0 started=$SECONDS runs pending name app status conclusion title
   while :; do
     runs=$(check_runs "$sha") || { echo "gate: could not read the check runs on ${sha:0:7}" >&2; return 1; }
@@ -186,14 +221,14 @@ wait_for_checks() {
         continue
       fi
       case "$conclusion" in
-        success|neutral|skipped) ;;
+        success|neutral) ;;
         *) echo "gate: check run ${name} ended ${conclusion} on ${sha:0:7}; not merging" >&2; return 1 ;;
       esac
     done <<<"$runs"
     if [ -z "$pending" ] && [ "$polls" -ge "$CHECK_SETTLE_POLLS" ]; then
       break
     fi
-    if [ $((SECONDS - started)) -ge $((10#$timeout)) ]; then
+    if [ $((SECONDS - started)) -ge $timeout ]; then
       echo "gate: timed out after ${timeout}s waiting for check runs on ${sha:0:7} (pending: ${pending:-none, list not settled}); not merging" >&2
       return 1
     fi

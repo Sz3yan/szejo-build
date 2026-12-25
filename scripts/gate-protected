@@ -15,16 +15,39 @@ PROTECTED_FILES = {
     "scripts/edit-check",
     "scripts/hygiene",
     "scripts/live-bot",
+    "scripts/verify-smoke",
+    "tests/test_gate.py",
+    "tests/test_gate_kit.py",
+    "tests/test_gate_probes.py",
+    "tests/test_hygiene.py",
+    "tests/test_verify_pr.py",
+    "tests/test_kit.py",
+    "tests/test_locks.py",
     ".hygiene-allow",
-    "tests/conftest.py",
+    ".hygiene-roots",
     "scripts/kit-sync",
     "scripts/kit.manifest",
     "Makefile",
     ".gitleaksignore",
+    ".gitleaks.toml",
     ".claude/settings.json",
     ".claude/agents/verifier.md",
 }
-PROTECTED_PREFIXES = (".githooks/", ".claude/skills/")
+PROTECTED_NAMES = {
+    "conftest.py",
+    "pytest.ini",
+    ".pytest.ini",
+    "pytest.toml",
+    ".pytest.toml",
+    "tox.ini",
+    "setup.cfg",
+    "ruff.toml",
+    ".ruff.toml",
+    "mypy.ini",
+    ".mypy.ini",
+}
+MAKEFILE_NAMES = {"makefile", "gnumakefile"}
+PROTECTED_PREFIXES = (".githooks/", ".claude/skills/", ".szejo/", ".cursor/", ".github/")
 PROTECTED_TOML_SECTIONS = (("tool", "ruff"), ("tool", "mypy"), ("tool", "pytest"))
 
 
@@ -52,7 +75,13 @@ def findings(base: str, head: str) -> list[str]:
     found: list[str] = []
     fields = git("diff", "--name-status", "--no-renames", "-z", f"{base}...{head}").split("\0")
     for status, path in zip(fields[::2], fields[1::2]):
-        if path in PROTECTED_FILES or path.startswith(PROTECTED_PREFIXES):
+        name = path.rsplit("/", 1)[-1]
+        if (
+            path in PROTECTED_FILES
+            or name in PROTECTED_NAMES
+            or name.lower() in MAKEFILE_NAMES
+            or path.startswith(PROTECTED_PREFIXES)
+        ):
             found.append(f"gate machinery changed: {path}")
         if status == "D" and path.startswith("tests/"):
             found.append(f"test deleted: {path}")

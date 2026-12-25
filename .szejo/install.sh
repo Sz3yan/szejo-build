@@ -7,20 +7,25 @@ cd "$root"
 NODE_MAJOR=22
 NVM_VERSION=v0.40.3
 PLAYWRIGHT_VERSION=1.63.0
-RATE_LIMITED='toomanyrequests|429 Too Many Requests'
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+sudo_cmd=()
+[ "$(id -u)" = 0 ] || sudo_cmd=(sudo -n)
 
-rate_limited() {
-  local logs=("$work/cloud-setup.log") path
-  grep -q '^cloud-setup: not ready:' "$work/cloud-setup.log" || return 1
-  while read -r path; do
-    if [ -f "$path" ]; then
-      logs+=("$path")
+ensure_fetch_tools() {
+  if command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
+    return
+  fi
+  "${sudo_cmd[@]}" apt-get update -qq
+  "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates curl tar
+}
+
+link_node() {
+  local bin=$1 tool
+  for tool in node npm npx corepack; do
+    if [ -x "$bin/$tool" ]; then
+      "${sudo_cmd[@]}" ln -sfn "$bin/$tool" "/usr/local/bin/$tool"
     fi
-  done < <(sed -n 's/^cloud-setup: not ready: .*(log: \(.*\))$/\1/p' "$work/cloud-setup.log")
-  grep -qiE "$RATE_LIMITED" "${logs[@]}"
+  done
 }
 
 node_ready() {
@@ -31,11 +36,16 @@ node_ready() {
 }
 
 ensure_node() {
+  export NVM_DIR=${NVM_DIR:-$HOME/.nvm}
   if node_ready; then
+    local current
+    current=$(command -v node)
+    if [[ $current == "$NVM_DIR"/* ]]; then
+      link_node "$(dirname "$current")"
+    fi
     return
   fi
   unset NPM_CONFIG_PREFIX npm_config_prefix
-  export NVM_DIR=${NVM_DIR:-$HOME/.nvm}
   if [ ! -s "$NVM_DIR/nvm.sh" ]; then
     git -c advice.detachedHead=false clone --quiet --depth 1 --branch "$NVM_VERSION" https://github.com/nvm-sh/nvm.git "$NVM_DIR"
   fi
@@ -48,8 +58,10 @@ ensure_node() {
     echo "install: node ${NODE_MAJOR} or newer is required and could not be installed" >&2
     exit 1
   }
-  local line
-  line="export PATH='$(dirname "$(command -v node)")':\"\$PATH\""
+  local bin line
+  bin=$(dirname "$(command -v node)")
+  link_node "$bin"
+  line="export PATH='$bin':\"\$PATH\""
   grep -qxF "$line" "$HOME/.bashrc" 2>/dev/null || echo "$line" >>"$HOME/.bashrc"
 }
 
@@ -81,15 +93,8 @@ ensure_bot() {
   fi
 }
 
-code=0
-bash scripts/cloud-setup 2>&1 | tee "$work/cloud-setup.log" || code=$?
-if [ "$code" -ne 0 ]; then
-  if [ "${SZEJO_ALLOW_DOCKER_429:-}" = 1 ] && rate_limited; then
-    echo "install: warning: Docker Hub rate limit (429); continuing without every test image" >&2
-  else
-    exit "$code"
-  fi
-fi
+ensure_fetch_tools
+bash scripts/cloud-setup
 
 ensure_node
 ensure_playwright

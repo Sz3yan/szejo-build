@@ -26,11 +26,12 @@ stubs_present() {
 
 failing_tests() {
   local tree=$1 log=$2
-  (cd "$tree" && eval "$(pyenv "$tree")" && COLUMNS=300 python3 -m pytest -q -p no:cacheprovider -rfEs) > "$log" 2>&1 || true
+  (cd "$tree" && eval "$(pyenv "$tree")" && COLUMNS=300 python3 -m pytest -c pyproject.toml -q -p no:cacheprovider -rfEs) > "$log" 2>&1 || true
   { grep -E '^(FAILED|ERROR) ' "$log" || true; } | sed -E 's/^(FAILED|ERROR) ([^ ]+).*/\2/' | sort -u
 }
 
 check() {
+  unset PYTEST_ADDOPTS PYTEST_PLUGINS
   local base=${1:-origin/main} out verdict=VERIFIED sha stamp
   sha=$(git -C "$repo" rev-parse --short HEAD)
   stamp=$(date -u +%Y%m%dT%H%M%SZ)
@@ -73,7 +74,7 @@ check() {
     fi
   fi
   plain hygiene scripts/hygiene
-  plain check-environment make -s check-environment
+  plain check-environment make -f Makefile -s check-environment
   plain verify-smoke scripts/verify-smoke
 
   local bot=${SZB_BOT_CHECKOUT:-${SZEJO_BOT_CHECKOUT:-$repo/../szejo-bot}} bot_up=no
@@ -111,7 +112,7 @@ check() {
   elif [ "$head_n" -gt 0 ]; then
     record PARTIAL "pytest: $summary; all $head_n failures also fail on ${merge:0:7} ($base_n there)"
   elif grep -qE '[0-9]+ skipped' <<<"$summary"; then
-    record PARTIAL "pytest: $summary; skipped tests ran nothing: $(grep -E '^SKIPPED' "$out/pytest-head.log" | cut -c1-120 | tr '\n' ';')"
+    record FAIL "pytest: $summary; skipped tests ran nothing: $(grep -E '^SKIPPED' "$out/pytest-head.log" | cut -c1-120 | tr '\n' ';')"
   else
     record PASS "pytest: $summary"
   fi
