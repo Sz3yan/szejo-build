@@ -78,10 +78,14 @@ def changed_files(repo: Path, base: str) -> list[str]:
     return [name for name in listed.split("\0") if name]
 
 
+def is_test(path: str) -> bool:
+    return path.startswith("tests/") or "/tests/" in path
+
+
 def watched(probe: dict[str, Any]) -> set[str]:
     files = {edit["file"] for edit in probe["edits"]}
     words = (word.split("::")[0] for word in probe["test"].split())
-    files.update(word for word in words if word.startswith("tests/"))
+    files.update(word for word in words if is_test(word))
     files.update(probe.get("covers", []))
     return files
 
@@ -90,7 +94,10 @@ def select(
     probes: list[dict[str, Any]], full_on: list[str], changed: list[str]
 ) -> list[dict[str, Any]]:
     patterns = [*ALWAYS_FULL, *full_on]
-    if any(fnmatch.fnmatch(path, pattern) for path in changed for pattern in patterns):
+    if any(
+        is_test(path) or any(fnmatch.fnmatch(path, pattern) for pattern in patterns)
+        for path in changed
+    ):
         return probes
     return [probe for probe in probes if watched(probe) & set(changed)] or probes
 

@@ -113,7 +113,7 @@ def test_a_test_that_already_fails_proves_nothing(repo: Path) -> None:
     [
         ("guard.py", 1),
         (None, 2),
-        ("tests/test_guard.py", 1),
+        ("tests/test_guard.py", 2),
         ("other.py", 2),
         ("Makefile", 2),
         ("probes.json", 2),
@@ -240,6 +240,24 @@ def test_every_kit_and_gate_path_runs_every_probe() -> None:
     for path in [*KIT_PATHS, *gate_protected_paths()]:
         changed = ["src/szejo/auth.py", path]
         assert script.select(probes, full_on, changed) == probes, path
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["tests/foo.test.ts", "atlas-ui/tests/foo.test.ts", "packages/ui/tests/deep/fixture.json"],
+)
+def test_a_test_change_at_any_depth_runs_every_probe(path: str) -> None:
+    script = load_probe_script()
+    narrow = probe("narrow", "a", "b", file="guard.py")
+    wide = probe("wide", "a", "b", file="other.py")
+    assert script.select([narrow, wide], [], ["guard.py"]) == [narrow]
+    assert script.select([narrow, wide], [], ["guard.py", path]) == [narrow, wide]
+
+
+def test_a_nested_test_named_by_the_command_is_watched() -> None:
+    script = load_probe_script()
+    entry = probe("ui", "a", "b", "npx vitest run atlas-ui/tests/foo.test.ts::renders")
+    assert script.watched(entry) == {"guard.py", "atlas-ui/tests/foo.test.ts"}
 
 
 def test_a_missing_base_fails(repo: Path) -> None:
