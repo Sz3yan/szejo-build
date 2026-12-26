@@ -141,7 +141,13 @@ pip install -e '.[dev]'
 make check
 ```
 
-`sops`, `age` and Docker Compose must be on `PATH`. `make gate` installs a pinned `gitleaks`.
+`sops`, `age`, Docker Compose and Java 11 or later must be on `PATH`. `make gate` installs a pinned `gitleaks`.
+
+### Probes and verdict.json
+
+`probes.json` lists security and gate checks, each with the edit that breaks it and the test that must then fail. `make gate` plants the probes for the files a branch touches, and all of them when `probes.json`, `scripts/probe` or a `full_on` path changed. A probe that survives, or no longer applies, fails the gate. `make probe` runs all of them.
+
+`make gate` also writes `verdict.json` inside the git folder (`git rev-parse --git-path verdict.json`), and `make verdict` says whether it allows a merge. It holds `schema` (`szejo.verdict`), `version`, `repo`, the full `head` and `base` shas, `steps` (name and `passed`, `partial` or `failed`), `skipped`, `probes` (`total`, `caught`, `survived`, `stale`), `merge_class` (`auto-mergeable` or `sy-only`) and `verdict`: `VERIFIED`, `VERIFIED-HERE-PARTIAL`, `FAILED` or `WAITS-FOR-SY`. It is rejected if a field is missing or unknown, `skipped` is not 0, `head` is not the current `HEAD`, or the verdict claims more than the steps and probes show. It is evidence, not a signature: `gate merge` still checks the pull request itself.
 
 `szejo --help` lists only the story's commands. The older commands (sandbox, deploy, approve, secrets, daemon and others) still run, and each is replaced or removed as its story step lands. `szejo <command> --help` shows any of them.
 

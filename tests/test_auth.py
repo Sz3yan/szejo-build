@@ -299,8 +299,8 @@ def test_delegated_agent_credential_is_accepted_and_names_the_agent() -> None:
 @pytest.mark.parametrize("scope", ["build:approve", "bot:approve", "bot:admin"])
 def test_delegated_agent_credential_never_carries_a_non_delegable_scope(scope: str) -> None:
     now = int(time.time())
-    payload = claims(scopes=[scope], agent=AGENT, exp=now + 300, step_up_at=now)
-    with pytest.raises(AuthError) as error:
+    payload = claims(scopes=[scope], agent=AGENT, exp=now + 300)
+    with pytest.raises(AuthError, match="delegated credential never carries") as error:
         verifier().verify(mint(payload))
     assert error.value.status == 401
 

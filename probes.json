@@ -1,0 +1,354 @@
+{
+  "full_on": [
+    "scripts/gate",
+    "scripts/gate-protected",
+    "scripts/merge-class",
+    "scripts/verdict",
+    "scripts/hygiene",
+    ".szejo/*",
+    ".githooks/*",
+    "Makefile",
+    "pyproject.toml",
+    "tests/conftest.py"
+  ],
+  "probes": [
+    {
+      "name": "a skipped test passes",
+      "edits": [
+        {
+          "file": "tests/conftest.py",
+          "old": "report.outcome = \"failed\"",
+          "new": "report.outcome = \"skipped\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_the_old_skip_allowance_does_nothing_for_pytest_itself"
+    },
+    {
+      "name": "the gate accepts a stray makefile",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "Makefile:\\n%s\\n' \"$stray\" >&2\n    return 1\n",
+          "new": "Makefile:\\n%s\\n' \"$stray\" >&2\n    return 0\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_the_gate_s_own_makefile_check_fails_without_make_s_help"
+    },
+    {
+      "name": "a cached pass ignores a stray makefile",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "  no_stray_makefile || return 1\n  want=",
+          "new": "  want="
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_a_cached_pass_is_refused_while_a_stray_makefile_exists"
+    },
+    {
+      "name": "gate-protected forgets the probe runner",
+      "edits": [
+        {
+          "file": "scripts/gate-protected",
+          "old": "    \"scripts/probe\",\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_the_new_kit_pieces_are_protected"
+    },
+    {
+      "name": "merge-class lets a model change auto-merge",
+      "edits": [
+        {
+          "file": ".szejo/merge-class.json",
+          "old": "      \"models/**\",\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_the_new_kit_pieces_are_protected"
+    },
+    {
+      "name": "hygiene lets a comment through",
+      "edits": [
+        {
+          "file": "scripts/hygiene",
+          "old": "return any(pattern.fullmatch(text) for pattern in PRAGMAS)",
+          "new": "return True"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_hygiene.py::test_a_comment_fails_and_a_tool_pragma_passes"
+    },
+    {
+      "name": "no check runs counts as passed",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "[ \"$found\" -gt 0 ] && ",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_gate_merge_refuses_a_head_with_no_check_runs"
+    },
+    {
+      "name": "a failed check run is merged",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "ended ${conclusion} on ${sha:0:7}; not merging\" >&2; return 1 ;;",
+          "new": "ended ${conclusion} on ${sha:0:7}\" >&2 ;;"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_probes.py::test_gate_merge_refuses_a_failed_check_run"
+    },
+    {
+      "name": "a sy-only PR is merged",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "classify_pr \"$number\" \"$sha\" \"$base_ref\" || exit $?",
+          "new": "classify_pr \"$number\" \"$sha\" \"$base_ref\" || true"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_probes.py::test_gate_merge_leaves_a_sy_only_pr_unmerged"
+    },
+    {
+      "name": "an ignore file in another letter case is loaded",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "-iname .gitleaksignore",
+          "new": "-name .gitleaksignore"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_every_other_ignore_file_is_refused"
+    },
+    {
+      "name": "a PR adds its own ignore entry",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": " || ! cmp -s \"$path\" \"$base_copy\"",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_a_new_ignore_entry_is_refused"
+    },
+    {
+      "name": "a missing base branch skips the history scan",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "cannot be scanned; fetch it\" >&2\n    return 1",
+          "new": "cannot be scanned; fetch it\" >&2\n    return 0"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_a_missing_base_branch_fails_the_scan"
+    },
+    {
+      "name": "failed gh output is read as a branch",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "if ! default_branch=$(gh api \"repos/${repo}\" --jq .default_branch 2>/dev/null) || ! valid_branch \"$default_branch\"; then\n  default_branch=\"\"\nfi\n",
+          "new": "default_branch=$(gh api \"repos/${repo}\" --jq .default_branch 2>/dev/null || true)\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_bad_gh_output_is_never_taken_as_the_default_branch"
+    },
+    {
+      "name": "a caller chooses NVM_DIR",
+      "edits": [
+        {
+          "file": ".szejo/install.sh",
+          "old": "export NVM_DIR=$HOME/.nvm",
+          "new": "export NVM_DIR=${NVM_DIR:-$HOME/.nvm}"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_install_ignores_a_caller_s_nvm_dir"
+    },
+    {
+      "name": "node others can write is linked",
+      "edits": [
+        {
+          "file": ".szejo/install.sh",
+          "old": "if ((8#$mode & 8#022)); then",
+          "new": "if ((0)); then"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_install_refuses_node_others_can_write"
+    },
+    {
+      "name": "a verdict with skipped tests is accepted",
+      "edits": [
+        {
+          "file": "scripts/verdict",
+          "old": "if count(document[\"skipped\"], \"skipped\") != 0:",
+          "new": "if count(document[\"skipped\"], \"skipped\") < 0:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verdict.py::test_bad_evidence_is_rejected"
+    },
+    {
+      "name": "a verdict for an older head is accepted",
+      "edits": [
+        {
+          "file": "scripts/verdict",
+          "old": "if document[\"head\"] != head:",
+          "new": "if not head:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verdict.py::test_a_verdict_for_an_older_head_is_rejected"
+    },
+    {
+      "name": "a survived probe still reads VERIFIED",
+      "edits": [
+        {
+          "file": "scripts/verdict",
+          "old": "if \"failed\" in results or probes[\"survived\"] or probes[\"stale\"]:",
+          "new": "if \"failed\" in results:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verdict.py::test_bad_evidence_is_rejected"
+    },
+    {
+      "name": "the probe runner passes a survivor",
+      "edits": [
+        {
+          "file": "scripts/probe",
+          "old": "return 1 if report[\"survived\"] or report[\"stale\"] else 0",
+          "new": "return 0"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_probe.py::test_a_survived_probe_fails"
+    },
+    {
+      "name": "a failed gate step is ignored",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "    exit \"$code\"\n",
+          "new": "    return 0\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_a_survived_or_stale_probe_fails_the_gate"
+    },
+    {
+      "name": "promote goes on without approval",
+      "edits": [
+        {
+          "file": "src/szejo/promote.py",
+          "old": "        return 1\n    approver = ",
+          "new": "        pass\n    approver = "
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_promote.py::test_without_the_app_name_nothing_changes"
+    },
+    {
+      "name": "approval is taken from a pipe",
+      "edits": [
+        {
+          "file": "src/szejo/promote.py",
+          "old": "if not sys.stdin.isatty():",
+          "new": "if not sys.stdin:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_promote.py::test_approval_needs_a_person_at_the_terminal"
+    },
+    {
+      "name": "a delegated credential may approve",
+      "edits": [
+        {
+          "file": "src/szejo/auth.py",
+          "old": "if NON_DELEGABLE & set(scopes):",
+          "new": "if not scopes:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_auth.py::test_delegated_agent_credential_never_carries_a_non_delegable_scope"
+    },
+    {
+      "name": "the release model drops approval",
+      "edits": [
+        {
+          "file": "models/release-promote/ReleasePromote.cfg",
+          "old": "RequireApproval = TRUE",
+          "new": "RequireApproval = FALSE"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_release_model.py::test_the_approved_release_flow_keeps_every_invariant",
+      "covers": [
+        "models/release-promote/ReleasePromote.tla"
+      ]
+    },
+    {
+      "name": "gate-protected lets a changed test through",
+      "edits": [
+        {
+          "file": "scripts/gate-protected",
+          "old": "if path.lower().startswith(\"tests/\"):",
+          "new": "if status == \"D\" and path.startswith(\"tests/\"):"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_any_change_under_tests_waits_for_sy"
+    },
+    {
+      "name": "merge-class lets a changed test auto-merge",
+      "edits": [
+        {
+          "file": ".szejo/merge-class.json",
+          "old": "      \"tests/**\",\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_any_change_under_tests_waits_for_sy"
+    },
+    {
+      "name": "a neutral check run counts as passed",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "        success) ;;\n",
+          "new": "        success|neutral) ;;\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_the_check_wait_accepts_only_success"
+    },
+    {
+      "name": "a neutral Graphify run is exempt",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "      found=$((found + 1))\n",
+          "new": "      if [ \"$name\" = Graphify ] && [ \"$conclusion\" = neutral ]; then continue; fi\n      found=$((found + 1))\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_the_check_wait_accepts_only_success"
+    },
+    {
+      "name": "ignore file paths are split on newlines",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "-iname .gitleaksignore -print0 > \"$found\"",
+          "new": "-iname .gitleaksignore -print > \"$found\""
+        },
+        {
+          "file": "scripts/gate",
+          "old": "while IFS= read -r -d '' path; do",
+          "new": "while IFS= read -r path; do"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_a_path_that_reads_as_two_allowed_lines_is_refused"
+    },
+    {
+      "name": "ignore files under node_modules are not checked",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "find . -name .git -prune -o",
+          "new": "find . \\( -name .git -o -name node_modules \\) -prune -o"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_an_ignore_file_among_dependencies_is_refused"
+    }
+  ]
+}

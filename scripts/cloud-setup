@@ -4,6 +4,8 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
 missing=()
+sudo_cmd=()
+[ "$(id -u)" = 0 ] || sudo_cmd=(sudo -n)
 
 install_pinned() {
   local name=$1 url=$2 sum=$3 member=${4:-}
@@ -31,6 +33,12 @@ case "$(uname -m)" in
     install_pinned age https://github.com/FiloSottile/age/releases/download/v1.2.1/age-v1.2.1-linux-arm64.tar.gz 57fd79a7ece5fe501f351b9dd51a82fbee1ea8db65a8839db17f5c080245e99f age/age
     ;;
 esac
+
+if ! command -v java >/dev/null 2>&1; then
+  { "${sudo_cmd[@]}" apt-get update -qq &&
+    "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq default-jre-headless; } ||
+    missing+=("Java (the release model runs in TLC)")
+fi
 
 lock=$(sha256sum requirements.lock pyproject.toml | sha256sum | cut -c1-16)
 if [ "$(cat .venv/.cloud-setup 2>/dev/null)" != "$lock" ]; then
@@ -65,4 +73,4 @@ if [ ${#missing[@]} -gt 0 ]; then
   echo "cloud-setup: tests that need these will error, not pass" >&2
   exit 1
 fi
-echo "cloud-setup: ready (venv .venv, sops, age, Docker, test images)"
+echo "cloud-setup: ready (venv .venv, sops, age, Java, Docker, test images)"

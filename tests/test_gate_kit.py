@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from test_gate_probes import MergeRun, write
+from test_gate_probes import PROBE_STUB, MergeRun, write
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD_SKIP_ALLOWANCE = "_".join(("SZEJO", "ALLOW", "SKIPS"))
@@ -25,7 +25,7 @@ DROP_PLANTED = (
 @pytest.fixture
 def planted(tmp_path):
     repo = tmp_path / "repo"
-    for name in ("Makefile", "scripts/gate", SZEJO, "tests/conftest.py"):
+    for name in ("Makefile", "scripts/gate", "scripts/verdict", SZEJO, "tests/conftest.py"):
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / name, repo / name)
     tools = {
@@ -40,6 +40,7 @@ def planted(tmp_path):
         "scripts/live-bot": '#!/bin/sh\nshift\nexec "$@"\n',
         "scripts/mypy-ratchet": "#!/bin/sh\n",
         "scripts/hygiene": "#!/bin/sh\n",
+        "scripts/probe": PROBE_STUB,
         "scripts/verify-smoke": "#!/bin/sh\n",
     }
     files = {
@@ -59,6 +60,7 @@ def planted(tmp_path):
     git(repo, "init", "-q")
     git(repo, "remote", "add", "origin", ".")
     commit(repo)
+    git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
     return repo
 
 
@@ -323,14 +325,28 @@ def test_ordinary_ignored_leftovers_do_not_fail_the_gate(planted):
 
 
 @pytest.mark.parametrize(
-    ("conclusion", "code"), [("success", 0), ("neutral", 0), ("skipped", 1), ("failure", 1)]
+    ("name", "conclusion", "code"),
+    [
+        ("ci", "success", 0),
+        ("ci", "neutral", 1),
+        ("ci", "skipped", 1),
+        ("ci", "failure", 1),
+        ("Cursor Bugbot", "success", 0),
+        ("Cursor Bugbot", "neutral", 1),
+        ("Cursor Security Agent: Security Reviewer", "success", 0),
+        ("Cursor Security Agent: Security Reviewer", "neutral", 1),
+        ("Graphify", "success", 0),
+        ("Graphify", "neutral", 1),
+        ("Graphify", "skipped", 1),
+    ],
 )
-def test_the_check_wait_accepts_only_success_and_neutral(conclusion, code):
+def test_the_check_wait_accepts_only_success(name, conclusion, code):
     gate = (ROOT / "scripts" / "gate").read_text()
     body = gate.split("\nwait_for_checks() {\n")[1].split("\n}\n")[0]
+    row = f"{name}\\tapp\\tcompleted\\t{conclusion}\\t\\n"
     script = (
         "set -euo pipefail\nCHECK_SETTLE_POLLS=1\nreport_checks() { :; }\n"
-        f"check_runs() {{ printf 'ci\\tactions\\tcompleted\\t{conclusion}\\t\\n'; }}\n"
+        f"check_runs() {{ printf 'ok\\tapp\\tcompleted\\tsuccess\\t\\n{row}'; }}\n"
         f"wait_for_checks() {{\n{body}\n}}\nwait_for_checks 0123456789\n"
     )
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)

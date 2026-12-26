@@ -19,12 +19,39 @@ ensure_fetch_tools() {
   "${sudo_cmd[@]}" env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ca-certificates curl tar
 }
 
-link_node() {
-  local bin=$1 tool
-  for tool in node npm npx corepack; do
-    if [ -x "$bin/$tool" ]; then
-      "${sudo_cmd[@]}" ln -sfn "$bin/$tool" "/usr/local/bin/$tool"
+only_ours_can_write() {
+  local path=$1 me info owner mode
+  me=$(id -u)
+  while :; do
+    info=$(stat -c '%u %a' -- "$path" 2>/dev/null) || info=$(stat -f '%u %Lp' -- "$path") || return 1
+    read -r owner mode <<<"$info"
+    if [ "$owner" != 0 ] && [ "$owner" != "$me" ]; then
+      return 1
     fi
+    if ((8#$mode & 8#022)); then
+      return 1
+    fi
+    [ "$path" != / ] || return 0
+    path=$(dirname -- "$path")
+  done
+}
+
+link_node() {
+  local bin=$1 tool real home i
+  local tools=() reals=()
+  home=$(readlink -f -- "$HOME") || return 1
+  for tool in node npm npx corepack; do
+    [ -x "$bin/$tool" ] || continue
+    real=$(readlink -f -- "$bin/$tool") || return 1
+    if [[ $real != "$home/.nvm/versions/node/"* ]] || ! only_ours_can_write "$real"; then
+      echo "install: refusing to link $bin/$tool: $real must be under $home/.nvm/versions/node with every parent owned by this user or root and not group or world writable" >&2
+      return 1
+    fi
+    tools+=("$tool")
+    reals+=("$real")
+  done
+  for ((i = 0; i < ${#tools[@]}; i++)); do
+    "${sudo_cmd[@]}" ln -sfn "${reals[i]}" "/usr/local/bin/${tools[i]}"
   done
 }
 
@@ -36,11 +63,11 @@ node_ready() {
 }
 
 ensure_node() {
-  export NVM_DIR=${NVM_DIR:-$HOME/.nvm}
+  export NVM_DIR=$HOME/.nvm
   if node_ready; then
     local current
     current=$(command -v node)
-    if [[ $current == "$NVM_DIR"/* ]]; then
+    if [[ $current == "$NVM_DIR/"* ]]; then
       link_node "$(dirname "$current")"
     fi
     return

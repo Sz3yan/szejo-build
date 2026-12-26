@@ -12,6 +12,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates \
         curl \
+        default-jre-headless \
         fuse-overlayfs \
         git \
         gnupg \
