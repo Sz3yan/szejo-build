@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -94,7 +95,7 @@ class Gitleaks:
         executable(self.gate, (ROOT / "scripts" / "gate").read_text())
         executable(self.bin / "gh", "#!/bin/sh\nexit 1\n")
         executable(self.bin / "curl", "#!/bin/sh\nexit 22\n")
-        executable(self.bin / "gitleaks", "#!/bin/sh\necho 8.30.0\n")
+        executable(self.bin / "gitleaks", "#!/bin/sh\necho 8.30.1\n")
 
     def ensure(self) -> subprocess.CompletedProcess[str]:
         path = f"{self.bin}{os.pathsep}{os.environ['PATH']}"
@@ -119,6 +120,30 @@ def test_a_gitleaks_with_the_pinned_checksum_is_used_without_a_download(tmp_path
     pin_gitleaks(gitleaks.gate, gitleaks.bin / "gitleaks")
     result = gitleaks.ensure()
     assert result.returncode == 0, result.stdout + result.stderr
+
+
+ARCHES = {
+    "Linux-x86_64|Linux-amd64",
+    "Linux-aarch64|Linux-arm64",
+    "Darwin-x86_64",
+    "Darwin-arm64",
+}
+
+
+def gitleaks_pins(script: str, before_digest: str) -> tuple[list[str], dict[str, str]]:
+    text = (ROOT / "scripts" / script).read_text()
+    versions = re.findall(r"^GITLEAKS_VERSION=(\S+)$", text, flags=re.MULTILINE)
+    body = text.split("\npinned_gitleaks() {\n")[1].split("\n}\n")[0]
+    row = rf"^ *(\S+)\) {before_digest}([0-9a-f]{{64}})\b"
+    return versions, dict(re.findall(row, body, flags=re.MULTILINE))
+
+
+def test_the_gate_and_the_bootstrap_pin_the_same_gitleaks():
+    gate_versions, gate_digests = gitleaks_pins("gate", r'\[ "\$sum" = ')
+    boot_versions, boot_digests = gitleaks_pins("verify-bootstrap", "echo ")
+    assert gate_versions == boot_versions == ["8.30.1"]
+    assert set(gate_digests) == ARCHES
+    assert gate_digests == boot_digests
 
 
 class NoSha256sum:

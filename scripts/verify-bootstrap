@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+GITLEAKS_VERSION=8.30.1
 venv=${1:?usage: verify-bootstrap <venv-dir>}
 root=$(pwd -P)
 
@@ -16,8 +17,8 @@ checksum() {
 
 pinned_gitleaks() {
   case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64) echo 88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509 ;;
-    Linux-aarch64) echo 00e91bbe655bd7c47753e8cfe61cb76ea1a5d7e7702fe161ee40102b46b3823b ;;
+    Linux-x86_64|Linux-amd64) echo 88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509 ;;
+    Linux-aarch64|Linux-arm64) echo 00e91bbe655bd7c47753e8cfe61cb76ea1a5d7e7702fe161ee40102b46b3823b ;;
     Darwin-x86_64) echo cee01fea7173f1b779dff188e1c26ecbcb4027d394acc573b23aaf0be260e291 ;;
     Darwin-arm64) echo ba52fb1bfabbcde42f032afad3d6e0b19dff8ed105229a16e7caa338bbc0e84f ;;
     *) return 1 ;;
@@ -89,6 +90,8 @@ if [ -x "$venv/bin/gitleaks" ]; then
   if [ -n "$expected" ] && [ "$actual" = "$expected" ]; then
     saved="$(mktemp)"
     cp -p "$venv/bin/gitleaks" "$saved"
+  else
+    echo "verify-bootstrap: dropping $venv/bin/gitleaks, it is not the pinned gitleaks ${GITLEAKS_VERSION}" >&2
   fi
 fi
 rebuilding=1

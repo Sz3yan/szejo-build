@@ -3,7 +3,7 @@ set -euo pipefail
 unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 export PYTHONSAFEPATH=1
 
-GITLEAKS_VERSION=8.30.0
+GITLEAKS_VERSION=8.30.1
 CONTEXT=local-gate
 CHECK_SETTLE_POLLS=4
 
@@ -42,10 +42,10 @@ pinned_gitleaks() {
   [ -f "$path" ] && [ -x "$path" ] || return 1
   sum=$(sha256 "$path" | cut -d' ' -f1) || return 1
   case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64|Linux-amd64) [ "$sum" = 8b6fd684fcd5b4ebe39b68abb072ce59e1063ce7ed4abd556157697845f1f088 ] ;;
-    Linux-aarch64|Linux-arm64) [ "$sum" = 3957ad3e168b6633307c1d8ea43bffa17557f825027504b13b574899212e635a ] ;;
-    Darwin-x86_64) [ "$sum" = f478677e8858ec3129153dec6e3f8dab5b5f674c120245e7878f89582444d06f ] ;;
-    Darwin-arm64) [ "$sum" = 095bc4be1624239f52ebb90ff91668d1d3e78e0f8c5286e2d981887905c27561 ] ;;
+    Linux-x86_64|Linux-amd64) [ "$sum" = 88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509 ] ;;
+    Linux-aarch64|Linux-arm64) [ "$sum" = 00e91bbe655bd7c47753e8cfe61cb76ea1a5d7e7702fe161ee40102b46b3823b ] ;;
+    Darwin-x86_64) [ "$sum" = cee01fea7173f1b779dff188e1c26ecbcb4027d394acc573b23aaf0be260e291 ] ;;
+    Darwin-arm64) [ "$sum" = ba52fb1bfabbcde42f032afad3d6e0b19dff8ed105229a16e7caa338bbc0e84f ] ;;
     *) return 1 ;;
   esac
 }
@@ -62,10 +62,10 @@ ensure_gitleaks() {
   case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; *) echo "gate: unsupported OS" >&2; exit 1 ;; esac
   case "$(uname -m)" in x86_64|amd64) arch=x64 ;; arm64|aarch64) arch=arm64 ;; *) echo "gate: unsupported CPU" >&2; exit 1 ;; esac
   case "${os}_${arch}" in
-    linux_x64) sum=79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e ;;
-    linux_arm64) sum=b4cbbb6ddf7d1b2a603088cd03a4e3f7ce48ee7fd449b51f7de6ee2906f5fa2f ;;
-    darwin_x64) sum=ca221d012d247080c2f6f61f4b7a83bffa2453806b0c195c795bbe9a8c775ed5 ;;
-    darwin_arm64) sum=b251ab2bcd4cd8ba9e56ff37698c033ebf38582b477d21ebd86586d927cf87e7 ;;
+    linux_x64) sum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
+    linux_arm64) sum=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
+    darwin_x64) sum=dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709 ;;
+    darwin_arm64) sum=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
   esac
   dir=$(mktemp -d)
   curl -fsSL -o "$dir/g.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${os}_${arch}.tar.gz"
@@ -164,7 +164,7 @@ require_clean() {
   leftovers='^(\.venv|venv|\.venv-nightly|node_modules|build|dist|reports|\.eggs|\.mypy_cache|\.pytest_cache|\.ruff_cache)/'
   leftovers+='|^\.szejo/(apps|deploys|state)/|^(console|ui)/(.*/)?node_modules/|(^|/)__pycache__/[^/]*\.pyc$'
   stray=$(git ls-files -z --others --ignored --exclude-standard \
-    | { grep -zE "$loads" || true; } | { grep -zvE "$leftovers" || true; } | tr '\0' '\n') || exit 1
+    | { grep -ziE "$loads" || true; } | { grep -zvE "$leftovers" || true; } | tr '\0' '\n') || exit 1
   if [ -n "$stray" ]; then
     printf 'gate: ignored files that can change the run; remove them first:\n%s\n' "$stray" >&2
     exit 1
@@ -284,14 +284,14 @@ verify_in_clone() {
     return 3
   fi
   local configs='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|\.?ruff\.toml|\.?mypy\.ini)$' added
-  added=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD | { grep -E "$configs" || true; })
+  added=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD | { grep -iE -e "$configs" -e '(^|/)pyproject\.toml$' || true; })
   if [ -n "$added" ]; then
     echo "verify: the PR head has test configuration that ${default_branch} lacks: $(echo $added)" >&2
     return 3
   fi
   while IFS= read -r path; do
     git checkout --quiet "$base" -- "$path" || return 1
-  done < <(git ls-tree -r --name-only "$base" | { grep -E "$configs" || true; })
+  done < <(git ls-tree -r --name-only "$base" | { grep -iE "$configs" || true; })
   git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am "verify: trusted gate from ${default_branch}" || return 1
   unset PYTHONPATH PYTHONHOME
   scripts/verify-bootstrap "$work/venv" || return 1
@@ -308,7 +308,7 @@ report_checks() {
   local sha=$1 runs=$2 name app bugbot=no
   while IFS=$'\t' read -r name app _; do
     [ -n "$name" ] || continue
-    case "${name,,} ${app,,}" in
+    case "$(printf '%s %s' "$name" "$app" | tr '[:upper:]' '[:lower:]')" in
       *bugbot*|*cursor*) bugbot=yes ;;
     esac
   done <<<"$runs"

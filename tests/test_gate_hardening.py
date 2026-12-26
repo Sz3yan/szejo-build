@@ -439,6 +439,7 @@ def test_install_refuses_node_that_resolves_outside_the_home_nvm(tmp_path: Path)
         "scripts/verdict",
         "scripts/probe",
         "probes.json",
+        "requirements.lock",
         "models/release-promote/ReleasePromote.tla",
         "models/release-promote/ReleasePromoteNoApproval.cfg",
         "tests/test_gate_hardening.py",
@@ -458,6 +459,30 @@ def test_the_new_kit_pieces_are_protected(tmp_path: Path, path: str) -> None:
         result = run(tmp_path, [str(ROOT / "scripts" / script), "main", "pr", *extra], {})
         assert result.returncode == 3, script + result.stdout + result.stderr
         assert path in result.stdout
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "Conftest.py",
+        "src/a/CONFTEST.PY",
+        "PYPROJECT.TOML",
+        "src/pyproject.toml",
+        "Pytest.INI",
+        "Requirements.lock",
+        "scripts/Gate",
+        ".GitHub/workflows/x.yml",
+    ],
+)
+def test_another_letter_case_is_still_protected(tmp_path: Path, path: str) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    commit(tmp_path)
+    git(tmp_path, "checkout", "-q", "-b", "pr")
+    write(tmp_path, path, "x\n")
+    commit(tmp_path)
+    result = run(tmp_path, [str(ROOT / "scripts" / "gate-protected"), "main", "pr"], {})
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert path in result.stdout
 
 
 @pytest.mark.parametrize("change", ["modify", "add", "delete", "rename"])

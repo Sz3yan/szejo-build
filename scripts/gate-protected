@@ -18,6 +18,7 @@ PROTECTED_FILES = {
     "scripts/edit-check",
     "scripts/hygiene",
     "scripts/live-bot",
+    "requirements.lock",
     "scripts/verify-smoke",
     "tests/test_gate.py",
     "tests/test_gate_kit.py",
@@ -78,17 +79,23 @@ def show(ref: str, path: str) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
+def protected(path: str) -> bool:
+    lowered = path.lower()
+    name = lowered.rsplit("/", 1)[-1]
+    return (
+        lowered in {each.lower() for each in PROTECTED_FILES}
+        or name in PROTECTED_NAMES
+        or name in MAKEFILE_NAMES
+        or lowered.startswith(PROTECTED_PREFIXES)
+        or (name == "pyproject.toml" and path != "pyproject.toml")
+    )
+
+
 def findings(base: str, head: str) -> list[str]:
     found: list[str] = []
     fields = git("diff", "--name-status", "--no-renames", "-z", f"{base}...{head}").split("\0")
     for status, path in zip(fields[::2], fields[1::2]):
-        name = path.rsplit("/", 1)[-1]
-        if (
-            path in PROTECTED_FILES
-            or name in PROTECTED_NAMES
-            or name.lower() in MAKEFILE_NAMES
-            or path.startswith(PROTECTED_PREFIXES)
-        ):
+        if protected(path):
             found.append(f"gate machinery changed: {path}")
         if path.lower().startswith("tests/"):
             change = "deleted" if status == "D" else "changed"

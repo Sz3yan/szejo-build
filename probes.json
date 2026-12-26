@@ -585,6 +585,72 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_cloud_setup_hashes_with_shasum_when_sha256sum_is_missing"
+    },
+    {
+      "name": "a PR adds a dependency the verifier installs",
+      "edits": [
+        {
+          "file": "scripts/gate-protected",
+          "old": "    \"requirements.lock\",\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_pr.py::test_verify_pr_never_installs_a_dependency_the_pr_added_to_the_lock"
+    },
+    {
+      "name": "gate-protected matches names by letter case",
+      "edits": [
+        {
+          "file": "scripts/gate-protected",
+          "old": "lowered = path.lower()\n    name",
+          "new": "lowered = path\n    name"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_another_letter_case_is_still_protected"
+    },
+    {
+      "name": "make misses a conftest in another letter case",
+      "edits": [
+        {
+          "file": "Makefile",
+          "old": "-prune -o -iname conftest.py",
+          "new": "-prune -o -name conftest.py"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_only_the_tests_conftest_is_allowed -k 'Conftest and tracked'"
+    },
+    {
+      "name": "an ignored config in another letter case is loaded",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "grep -ziE \"$loads\"",
+          "new": "grep -zE \"$loads\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_an_ignored_file_that_can_change_the_run_is_refused"
+    },
+    {
+      "name": "verify accepts a new config in another letter case",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "grep -iE -e \"$configs\"",
+          "new": "grep -E -e \"$configs\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_verify_refuses_test_configuration_the_base_branch_does_not_have"
+    },
+    {
+      "name": "the gate and the bootstrap pin different gitleaks",
+      "edits": [
+        {
+          "file": "scripts/verify-bootstrap",
+          "old": "Linux-x86_64|Linux-amd64) echo",
+          "new": "Linux-x86_64) echo"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_the_gate_and_the_bootstrap_pin_the_same_gitleaks"
     }
   ]
 }

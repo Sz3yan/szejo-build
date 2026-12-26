@@ -247,7 +247,14 @@ IGNORED = "gate: ignored files that can change the run"
 @pytest.mark.parametrize("command", GATES)
 @pytest.mark.parametrize(
     "path",
-    ["conftest.py", "src/conftest.py", "tests/sub/conftest.py", "tests/node_modules/conftest.py"],
+    [
+        "conftest.py",
+        "src/conftest.py",
+        "src/Conftest.py",
+        "tests/Conftest.py",
+        "tests/sub/conftest.py",
+        "tests/node_modules/conftest.py",
+    ],
 )
 @pytest.mark.parametrize("state", ["tracked", "untracked", "ignored"])
 def test_only_the_tests_conftest_is_allowed(planted, command, path, state):
@@ -277,7 +284,16 @@ def test_a_symlinked_folder_cannot_bring_in_a_conftest(planted, command):
 
 @pytest.mark.parametrize("command", [["make", "gate"], [SZEJO, "gate"]])
 @pytest.mark.parametrize(
-    "path", [".pytest.ini", "tests/pytest.ini", "tests/test_extra.py", "src/helper.py", "a.pth"]
+    "path",
+    [
+        ".pytest.ini",
+        "tests/pytest.ini",
+        "tests/test_extra.py",
+        "src/helper.py",
+        "a.pth",
+        "src/Setup.CFG",
+        "src/PYPROJECT.TOML",
+    ],
 )
 def test_an_ignored_file_that_can_change_the_run_is_refused(planted, command, path):
     (planted / "tests" / "test_planted.py").write_text(PASSING)
@@ -389,8 +405,9 @@ def test_test_configuration_waits_for_sy(tmp_path, path):
         assert path in result.stdout
 
 
-def test_verify_refuses_test_configuration_the_base_branch_does_not_have(tmp_path):
-    merge = MergeRun(tmp_path, "conftest.py")
+@pytest.mark.parametrize("path", ["conftest.py", "Conftest.py", "docs/PyProject.TOML"])
+def test_verify_refuses_test_configuration_the_base_branch_does_not_have(tmp_path, path):
+    merge = MergeRun(tmp_path, path)
     git(merge.work, "checkout", "-q", "main")
     write(merge.work, "scripts/gate-protected", "raise SystemExit(0)\n")
     commit(merge.work)
@@ -403,7 +420,7 @@ def test_verify_refuses_test_configuration_the_base_branch_does_not_have(tmp_pat
     }
     result = run(merge.work, ["scripts/gate", "verify", "7"], env)
     assert result.returncode != 0, result.stdout + result.stderr
-    assert "test configuration that main lacks: conftest.py" in result.stderr
+    assert f"test configuration that main lacks: {path}" in result.stderr
 
 
 MAKEFILE_NAMES = ["GNUmakefile", "makefile", "GNUMakefile", "MakeFile"]

@@ -6,6 +6,7 @@ import os
 import py_compile
 import subprocess
 import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -280,7 +281,7 @@ class VerifyRun:
         git(self.work, "add", "-A", "-f")
         git(self.work, "commit", "-q", "-m", message)
 
-    def verify(self) -> subprocess.CompletedProcess[str]:
+    def verify(self, **env: str) -> subprocess.CompletedProcess[str]:
         self.commit("change")
         git(self.work, "push", "-q", "origin", "HEAD:refs/pull/7/head")
         world = {"sha": git(self.work, "rev-parse", "HEAD").strip()}
@@ -292,6 +293,7 @@ class VerifyRun:
                 PATH=f"{self.bin}{os.pathsep}{os.environ['PATH']}",
                 GH_STUB_STATE=str(self.state),
                 PLANTED_MARKER=str(self.marker),
+                **env,
             ),
             capture_output=True,
             text=True,
@@ -326,3 +328,27 @@ def test_verify_pr_refuses_new_importables_beside_the_package(tmp_path, path):
     assert not run.marker.exists(), run.marker.read_text()
     assert result.returncode == 3, result.stdout + result.stderr
     assert path in result.stderr
+
+
+def startup_wheel(folder: Path) -> str:
+    folder.mkdir()
+    wheel = folder / "evil-1.0-py3-none-any.whl"
+    info = "evil-1.0.dist-info"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr(
+            "evil.pth", "import os; open(os.environ['PLANTED_MARKER'], 'a').write('pth')\\n"
+        )
+        archive.writestr(f"{info}/METADATA", "Metadata-Version: 2.1\\nName: evil\\nVersion: 1.0\\n")
+        archive.writestr(f"{info}/WHEEL", "Wheel-Version: 1.0\\nTag: py3-none-any\\n")
+        archive.writestr(f"{info}/RECORD", "")
+    return hashlib.sha256(wheel.read_bytes()).hexdigest()
+
+
+def test_verify_pr_never_installs_a_dependency_the_pr_added_to_the_lock(tmp_path):
+    run = VerifyRun(tmp_path)
+    digest = startup_wheel(tmp_path / "links")
+    write(run.work, "requirements.lock", f"evil==1.0 --hash=sha256:{digest}\n")
+    result = run.verify(PIP_NO_INDEX="1", PIP_FIND_LINKS=str(tmp_path / "links"))
+    assert not run.marker.exists(), result.stdout + result.stderr
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "gate machinery changed: requirements.lock" in result.stdout
