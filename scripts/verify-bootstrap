@@ -1,6 +1,101 @@
 #!/usr/bin/env bash
 set -euo pipefail
 venv=${1:?usage: verify-bootstrap <venv-dir>}
-python3 -m venv "$venv"
-"$venv/bin/pip" install --quiet --require-hashes -r requirements.lock
-"$venv/bin/pip" install --quiet --no-deps -e .
+root=$(pwd -P)
+
+checksum() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | awk '{print $1}'
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | awk '{print $1}'
+  else
+    echo "verify-bootstrap: neither sha256sum nor shasum is on PATH" >&2
+    return 1
+  fi
+}
+
+pinned_gitleaks() {
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) echo 88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509 ;;
+    Linux-aarch64) echo 00e91bbe655bd7c47753e8cfe61cb76ea1a5d7e7702fe161ee40102b46b3823b ;;
+    Darwin-x86_64) echo cee01fea7173f1b779dff188e1c26ecbcb4027d394acc573b23aaf0be260e291 ;;
+    Darwin-arm64) echo ba52fb1bfabbcde42f032afad3d6e0b19dff8ed105229a16e7caa338bbc0e84f ;;
+    *) return 1 ;;
+  esac
+}
+
+only_pinned_wheels() {
+  local lock=requirements.lock bad
+  local pin='^[A-Za-z0-9][A-Za-z0-9._-]*(\[[A-Za-z0-9,._-]+\])?==[A-Za-z0-9.!+_]+( ;[A-Za-z0-9 _."'\''<>=!()]+)?( +--hash=sha256:[0-9a-f]{64})*( \\)?$'
+  local hash='^ +--hash=sha256:[0-9a-f]{64}( \\)?$'
+  local note='^ *(#[^\\]*)?$'
+  if LC_ALL=C grep -q '[^ -~]' "$lock" || grep -qE '^ *#.*coding[:=]' "$lock"; then
+    echo "verify-bootstrap: ${lock} may hold only plain printable ASCII, with no coding declaration" >&2
+    return 1
+  fi
+  bad=$(grep -vE -e "$pin" -e "$hash" -e "$note" "$lock" || true)
+  if [ -n "$bad" ]; then
+    printf 'verify-bootstrap: %s may hold only name==version pins with sha256 hashes, not:\n%s\n' "$lock" "$bad" >&2
+    return 1
+  fi
+}
+
+link_project() {
+  "$venv/bin/python" -I - "$venv" "$root" <<'PY'
+import re
+import shlex
+import sys
+import sysconfig
+import tomllib
+from pathlib import Path
+
+venv, root = Path(sys.argv[1]).absolute(), Path(sys.argv[2])
+project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8")).get("project", {})
+Path(sysconfig.get_path("purelib"), "szejo-src.pth").write_text(f"{root / 'src'}\n")
+python = shlex.quote(str(venv / "bin" / "python"))
+for name, target in project.get("scripts", {}).items():
+    match = re.fullmatch(r"([A-Za-z_][\w.]*):([A-Za-z_]\w*)", target)
+    if not re.fullmatch(r"szejo[a-z0-9_-]*", name) or not match:
+        sys.exit(f"verify-bootstrap: refusing console script {name!r} = {target!r}")
+    script = venv / "bin" / name
+    module, function = match.groups()
+    with script.open("x", encoding="utf-8") as handle:
+        handle.write(
+            f"#!/bin/sh\n'''exec' {python} \"$0\" \"$@\"\n' '''\n"
+            f"import sys\nfrom {module} import {function}\nsys.exit({function}())\n"
+        )
+    script.chmod(0o755)
+PY
+}
+
+only_pinned_wheels
+
+saved=""
+rebuilding=0
+cleanup() {
+  local code=$?
+  if [ -n "$saved" ]; then
+    rm -f "$saved"
+  fi
+  if [ "$code" -ne 0 ] && [ "$rebuilding" -eq 1 ]; then
+    rm -rf "$venv"
+  fi
+}
+trap cleanup EXIT
+
+if [ -x "$venv/bin/gitleaks" ]; then
+  expected="$(pinned_gitleaks || true)"
+  actual="$(checksum "$venv/bin/gitleaks" || true)"
+  if [ -n "$expected" ] && [ "$actual" = "$expected" ]; then
+    saved="$(mktemp)"
+    cp -p "$venv/bin/gitleaks" "$saved"
+  fi
+fi
+rebuilding=1
+rm -rf "$venv"
+python3 -I -m venv "$venv"
+"$venv/bin/python" -I -m pip install --quiet --require-hashes --only-binary=:all: -r requirements.lock
+link_project
+if [ -n "$saved" ]; then
+  cp -p "$saved" "$venv/bin/gitleaks"
+fi

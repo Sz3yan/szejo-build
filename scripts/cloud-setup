@@ -3,6 +3,11 @@ set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root"
+if ! command -v sha256sum >/dev/null 2>&1; then
+  sha256sum() {
+    shasum -a 256 "$@"
+  }
+fi
 missing=()
 sudo_cmd=()
 [ "$(id -u)" = 0 ] || sudo_cmd=(sudo -n)
@@ -16,9 +21,9 @@ install_pinned() {
   echo "$sum  $dir/download" | sha256sum -c - >/dev/null
   if [ -n "$member" ]; then
     tar -xzf "$dir/download" -C "$dir" "$member"
-    install -m 0755 "$dir/$member" "/usr/local/bin/$name"
+    "${sudo_cmd[@]}" install -m 0755 "$dir/$member" "/usr/local/bin/$name"
   else
-    install -m 0755 "$dir/download" "/usr/local/bin/$name"
+    "${sudo_cmd[@]}" install -m 0755 "$dir/download" "/usr/local/bin/$name"
   fi
   rm -rf "$dir"
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
+export PYTHONSAFEPATH=1
 
 GITLEAKS_VERSION=8.30.0
 CONTEXT=local-gate
@@ -36,10 +37,27 @@ sha256() {
   fi
 }
 
+pinned_gitleaks() {
+  local path=$1 sum
+  [ -f "$path" ] && [ -x "$path" ] || return 1
+  sum=$(sha256 "$path" | cut -d' ' -f1) || return 1
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64|Linux-amd64) [ "$sum" = 8b6fd684fcd5b4ebe39b68abb072ce59e1063ce7ed4abd556157697845f1f088 ] ;;
+    Linux-aarch64|Linux-arm64) [ "$sum" = 3957ad3e168b6633307c1d8ea43bffa17557f825027504b13b574899212e635a ] ;;
+    Darwin-x86_64) [ "$sum" = f478677e8858ec3129153dec6e3f8dab5b5f674c120245e7878f89582444d06f ] ;;
+    Darwin-arm64) [ "$sum" = 095bc4be1624239f52ebb90ff91668d1d3e78e0f8c5286e2d981887905c27561 ] ;;
+    *) return 1 ;;
+  esac
+}
+
 ensure_gitleaks() {
-  if command -v gitleaks >/dev/null 2>&1; then
-    return
-  fi
+  local found
+  for found in "$(command -v gitleaks || true)" "$HOME/.local/bin/gitleaks"; do
+    if pinned_gitleaks "$found"; then
+      gitleaks_bin=$(cd "$(dirname "$found")" && pwd)/gitleaks
+      return
+    fi
+  done
   local os arch sum dir
   case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; *) echo "gate: unsupported OS" >&2; exit 1 ;; esac
   case "$(uname -m)" in x86_64|amd64) arch=x64 ;; arm64|aarch64) arch=arm64 ;; *) echo "gate: unsupported CPU" >&2; exit 1 ;; esac
@@ -56,7 +74,11 @@ ensure_gitleaks() {
   mkdir -p "$HOME/.local/bin"
   install -m 0755 "$dir/gitleaks" "$HOME/.local/bin/gitleaks"
   rm -rf "$dir"
-  export PATH="$HOME/.local/bin:$PATH"
+  if ! pinned_gitleaks "$HOME/.local/bin/gitleaks"; then
+    echo "gate: the downloaded gitleaks binary does not have the pinned sha256" >&2
+    return 1
+  fi
+  gitleaks_bin=$HOME/.local/bin/gitleaks
 }
 
 only_the_base_gitleaksignore() {
@@ -99,8 +121,8 @@ scan_secrets() {
   git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
     if [ -e "$f" ]; then printf '%s\0' "$f"; fi
   done | tar --null -T - -cf - | tar -xf - -C "$work/snap" || return 1
-  (cd "$work/snap" && gitleaks dir "${args[@]}" .) || code=1
-  gitleaks git "${args[@]}" --log-opts="${base}..HEAD" . || code=1
+  (cd "$work/snap" && "$gitleaks_bin" dir "${args[@]}" .) || code=1
+  "$gitleaks_bin" git "${args[@]}" --log-opts="${base}..HEAD" . || code=1
   rm -rf "$work"
   return "$code"
 }
@@ -242,7 +264,7 @@ verify_in_clone() {
   git merge-base "$base" HEAD >/dev/null || { echo "verify: branch is too far behind ${default_branch}; rebase it" >&2; return 1; }
   if git cat-file -e "${base}:scripts/gate-protected" 2>/dev/null; then
     git show "${base}:scripts/gate-protected" > "$work/gate-protected" || return 1
-    python3 "$work/gate-protected" "$base" HEAD || changed=$?
+    python3 -I "$work/gate-protected" "$base" HEAD || changed=$?
     if [ "$changed" -ne 0 ]; then
       echo "verify: this PR changes the gate or its config, or deletes a test. Leave it as a draft: only sy merges it, on GitHub." >&2
       return 3
@@ -250,11 +272,17 @@ verify_in_clone() {
   else
     echo "verify: ${default_branch} has no gate-protected yet; this PR introduces the verifier" >&2
   fi
-  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/live-bot scripts/merge-class scripts/verdict scripts/probe probes.json .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile GNUmakefile makefile .githooks; do
+  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/verify-smoke scripts/live-bot scripts/merge-class scripts/verdict scripts/probe probes.json .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile GNUmakefile makefile .githooks; do
     if git cat-file -e "${base}:${path}" 2>/dev/null; then
       git checkout --quiet "$base" -- "$path" || return 1
     fi
   done
+  local shadows
+  shadows=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD -- src | { grep -v '^src/szejo/' || true; })
+  if [ -n "$shadows" ]; then
+    echo "verify: the PR head adds to src/ outside src/szejo/, where Python would import it: $(echo $shadows)" >&2
+    return 3
+  fi
   local configs='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|\.?ruff\.toml|\.?mypy\.ini)$' added
   added=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD | { grep -E "$configs" || true; })
   if [ -n "$added" ]; then
@@ -265,6 +293,7 @@ verify_in_clone() {
     git checkout --quiet "$base" -- "$path" || return 1
   done < <(git ls-tree -r --name-only "$base" | { grep -E "$configs" || true; })
   git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am "verify: trusted gate from ${default_branch}" || return 1
+  unset PYTHONPATH PYTHONHOME
   scripts/verify-bootstrap "$work/venv" || return 1
   export PATH="$work/venv/bin:$PATH" PYTHON="$work/venv/bin/python" UV_PROJECT_ENVIRONMENT="$work/venv"
   scripts/gate run || return $?
@@ -402,6 +431,7 @@ ship_pr() {
 case "${1:-}" in
   run) run_gate ;;
   secrets) scan_secrets ;;
+  gitleaks) ensure_gitleaks ;;
   status) post_status ;;
   verify) verify_pr "${2:?usage: gate verify <pr-number>}" ;;
   merge) merge_pr "${2:?usage: gate merge <pr-number>}" ;;
@@ -409,5 +439,5 @@ case "${1:-}" in
   verdict) exec scripts/verdict read "$verdict_file" ;;
   prepush) if passed_here; then echo "gate: already passed at $(git rev-parse --short HEAD)"; else run_gate; fi ;;
   hooks) git config core.hooksPath .githooks; echo "gate: pre-push hook installed" ;;
-  *) echo "usage: gate run|secrets|status|verify <pr>|merge <pr>|ship [pr]|verdict|hooks" >&2; exit 2 ;;
+  *) echo "usage: gate run|secrets|gitleaks|status|verify <pr>|merge <pr>|ship [pr]|verdict|hooks" >&2; exit 2 ;;
 esac

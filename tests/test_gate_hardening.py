@@ -354,6 +354,7 @@ class Install:
         self.repo.mkdir()
         write(self.repo, ".szejo/install.sh", INSTALL)
         write(self.repo, "scripts/cloud-setup", "exit 0\n")
+        write(self.repo, "scripts/gate", "exit 0\n")
         (self.root / "szejo-bot").mkdir()
         record = f'#!/bin/sh\necho "$@" >> "{self.links}"\n'
         for name, body in {

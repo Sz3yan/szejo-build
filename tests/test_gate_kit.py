@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from test_gate_probes import PROBE_STUB, MergeRun, write
+from test_gate_probes import PROBE_STUB, MergeRun, pin_gitleaks, write
 
 ROOT = Path(__file__).resolve().parents[1]
 OLD_SKIP_ALLOWANCE = "_".join(("SZEJO", "ALLOW", "SKIPS"))
@@ -57,6 +57,7 @@ def planted(tmp_path):
         (repo / name).write_text(body)
     for name in tools:
         (repo / name).chmod(0o755)
+    pin_gitleaks(repo / "scripts" / "gate", repo / "bin" / "gitleaks")
     git(repo, "init", "-q")
     git(repo, "remote", "add", "origin", ".")
     commit(repo)

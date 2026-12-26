@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -632,6 +633,14 @@ PASSED = ["build", "github-actions", "completed", "success", ""]
 BUGBOT = ["Cursor Bugbot", "cursor", "completed", "success", ""]
 
 
+def pin_gitleaks(script: Path, binary: Path, count: int = 4) -> None:
+    digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+    pattern = r'(\[ "\$sum" = |\) echo )[0-9a-f]{64}'
+    text, found = re.subn(pattern, rf"\g<1>{digest}", script.read_text())
+    assert found == count
+    script.write_text(text)
+
+
 class MergeRun:
     def __init__(self, root: Path, path: str) -> None:
         self.state = root / "state"
@@ -659,6 +668,7 @@ class MergeRun:
         write(self.work, "scripts/probe", PROBE_STUB)
         (self.work / "scripts/probe").chmod(0o755)
         self.check_wait(0, 60)
+        pin_gitleaks(self.work / "scripts" / "gate", self.bin / "gitleaks")
         write(self.work, ".szejo/merge-class.json", MERGE_CONFIG.read_text())
         write(self.work, "scripts/verify-bootstrap", '#!/bin/sh\nmkdir -p "$1/bin"\n')
         (self.work / "scripts/verify-bootstrap").chmod(0o755)
