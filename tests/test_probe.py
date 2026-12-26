@@ -254,6 +254,15 @@ def test_a_test_change_at_any_depth_runs_every_probe(path: str) -> None:
     assert script.select([narrow, wide], [], ["guard.py", path]) == [narrow, wide]
 
 
+@pytest.mark.parametrize("path", ["Tests/test_auth.py", "atlas-ui/Tests/foo.test.ts"])
+def test_a_test_folder_in_any_case_runs_every_probe(path: str) -> None:
+    script = load_probe_script()
+    probes, full_on = script.load(ROOT)
+    source = "src/szejo/auth.py"
+    assert len(script.select(probes, full_on, [source])) < len(probes)
+    assert script.select(probes, full_on, [source, path]) == probes
+
+
 def test_a_nested_test_named_by_the_command_is_watched() -> None:
     script = load_probe_script()
     entry = probe("ui", "a", "b", "npx vitest run atlas-ui/tests/foo.test.ts::renders")

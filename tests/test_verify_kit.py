@@ -72,7 +72,8 @@ def repo(tmp_path: Path) -> Path:
     for name in STUBBED:
         stub(repo / name)
     stub_gate(repo / "scripts" / "gate")
-    write(repo / ".gitignore", "__pycache__/\n")
+    ignored = "__pycache__/\n.ruff_cache/\n.mypy_cache/\n.pytest_cache/\n"
+    write(repo / ".gitignore", ignored)
     write(repo / "Makefile", "check-environment:\n\t@true\n")
     write(repo / "pyproject.toml", '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n')
     write(repo / "src" / "mypy.py", "")
