@@ -13,6 +13,16 @@ from test_gate_probes import commit, git, write
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "verdict"
 NO_PROBES = {"total": 0, "caught": 0, "survived": 0, "stale": 0}
+TWO_PROBES = {"total": 2, "caught": 2, "survived": 0, "stale": 0}
+GATE_STEPS = ("gate-checks", "secrets", "probes")
+
+
+def passed(*names: str) -> list[dict[str, str]]:
+    return [{"name": name, "result": "passed"} for name in names]
+
+
+def also(result: str) -> list[dict[str, str]]:
+    return [*passed(*GATE_STEPS), {"name": "x", "result": result}]
 
 
 @pytest.fixture
@@ -30,12 +40,13 @@ def document(folder: Path, **changes: Any) -> dict[str, Any]:
     good = {
         "schema": "szejo.verdict",
         "version": 1,
+        "kind": "gate",
         "repo": "octo/demo",
         "head": head,
         "base": head,
-        "steps": [{"name": "gate-checks", "result": "passed"}],
+        "steps": passed(*GATE_STEPS),
         "skipped": 0,
-        "probes": {"total": 2, "caught": 2, "survived": 0, "stale": 0},
+        "probes": TWO_PROBES,
         "merge_class": "auto-mergeable",
         "verdict": "VERIFIED",
     }
@@ -65,6 +76,7 @@ def test_a_verified_verdict_is_mergeable(repo: Path) -> None:
     [
         "schema",
         "version",
+        "kind",
         "repo",
         "head",
         "base",
@@ -100,9 +112,11 @@ def test_a_missing_field_is_rejected(repo: Path, missing: str) -> None:
         {"head": "abc1234"},
         {"base": "b" * 40},
         {"steps": []},
-        {"steps": [{"name": "x", "result": "skipped"}]},
-        {"steps": [{"name": "x", "result": "failed"}]},
-        {"steps": [{"name": "x", "result": "partial"}]},
+        {"steps": also("skipped")},
+        {"steps": also("failed")},
+        {"steps": also("partial")},
+        {"kind": "other"},
+        {"probes": NO_PROBES},
         {"probes": {"total": 1, "caught": 0, "survived": 1, "stale": 0}},
         {"probes": {"total": 1, "caught": 0, "survived": 0, "stale": 1}},
         {"probes": {"total": 2, "caught": 1, "survived": 0, "stale": 0}},
@@ -139,8 +153,8 @@ def test_a_verdict_for_an_older_head_is_rejected(repo: Path) -> None:
     ("changes", "code"),
     [
         ({"merge_class": "sy-only", "verdict": "WAITS-FOR-SY"}, 3),
-        ({"steps": [{"name": "x", "result": "partial"}], "verdict": "VERIFIED-HERE-PARTIAL"}, 1),
-        ({"steps": [{"name": "x", "result": "failed"}], "verdict": "FAILED"}, 1),
+        ({"steps": also("partial"), "verdict": "VERIFIED-HERE-PARTIAL"}, 1),
+        ({"steps": also("failed"), "verdict": "FAILED"}, 1),
         ({"verdict": "FAILED"}, 1),
     ],
 )
@@ -156,7 +170,9 @@ def report(repo: Path, skipped: int = 0, tests: int = 3) -> str:
     return str(path)
 
 
-def writer(repo: Path, *extra: str, junit: str | None = None) -> subprocess.CompletedProcess[str]:
+def writer(
+    repo: Path, *extra: str, junit: str | None = None, steps: tuple[str, ...] = GATE_STEPS
+) -> subprocess.CompletedProcess[str]:
     return verdict(
         repo,
         "write",
@@ -168,16 +184,19 @@ def writer(repo: Path, *extra: str, junit: str | None = None) -> subprocess.Comp
         junit or report(repo),
         "--merge-class",
         "auto-mergeable",
-        "--step",
-        "gate-checks=passed",
+        *(word for name in steps for word in ("--step", f"{name}=passed")),
         *extra,
     )
 
 
+def probe_report(repo: Path, content: dict[str, int] = TWO_PROBES) -> str:
+    path = repo.parent / "probes.json"
+    path.write_text(json.dumps(content))
+    return str(path)
+
+
 def test_the_writer_records_the_head_and_reads_back(repo: Path) -> None:
-    probes = repo.parent / "probes.json"
-    probes.write_text(json.dumps(NO_PROBES))
-    result = writer(repo, "--probes", str(probes))
+    result = writer(repo, "--probes", probe_report(repo))
     assert result.returncode == 0, result.stdout + result.stderr
     written = json.loads((repo.parent / "out.json").read_text())
     assert written["head"] == git(repo, "rev-parse", "HEAD")
@@ -198,7 +217,7 @@ def test_the_writer_takes_the_skip_count_from_the_test_report(
         "empty": lambda: report(repo, tests=0),
         "absent": lambda: str(repo.parent / "none.xml"),
     }[junit]()
-    result = writer(repo, junit=path)
+    result = writer(repo, "--probes", probe_report(repo), junit=path)
     assert result.returncode == 1
     assert message in result.stderr
     assert not (repo.parent / "out.json").exists()
@@ -208,6 +227,75 @@ def test_the_writer_refuses_a_head_that_moved(repo: Path) -> None:
     old = git(repo, "rev-parse", "HEAD")
     write(repo, "a.txt", "a\n")
     commit(repo, "next")
-    result = writer(repo, "--head", old)
+    result = writer(repo, "--head", old, "--probes", probe_report(repo))
     assert result.returncode == 1
     assert "HEAD moved" in result.stderr
+
+
+def refused(result: subprocess.CompletedProcess[str], message: str) -> None:
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert message in result.stderr
+    assert "MERGEABLE:" not in result.stdout
+
+
+@pytest.mark.parametrize("claimed", ["VERIFIED", "WAITS-FOR-SY"])
+@pytest.mark.parametrize("missing", GATE_STEPS)
+def test_a_gate_verdict_missing_a_step_is_refused(repo: Path, missing: str, claimed: str) -> None:
+    steps = passed(*(name for name in GATE_STEPS if name != missing))
+    merge_class = "sy-only" if claimed == "WAITS-FOR-SY" else "auto-mergeable"
+    content = document(repo, steps=steps, verdict=claimed, merge_class=merge_class)
+    refused(read(repo, content), f"steps passed: {missing}")
+
+
+@pytest.mark.parametrize("result", ["partial", "failed"])
+@pytest.mark.parametrize("name", GATE_STEPS)
+def test_a_gate_verdict_with_a_step_not_passed_is_refused(
+    repo: Path, name: str, result: str
+) -> None:
+    steps = [{"name": s, "result": result if s == name else "passed"} for s in GATE_STEPS]
+    refused(read(repo, document(repo, steps=steps)), f"steps passed: {name}")
+
+
+def test_a_gate_verdict_with_no_probes_is_refused(repo: Path) -> None:
+    refused(read(repo, document(repo, probes=NO_PROBES)), "probes.total above 0")
+
+
+@pytest.mark.parametrize("missing", GATE_STEPS)
+def test_the_writer_refuses_a_gate_pass_without_a_step(repo: Path, missing: str) -> None:
+    steps = tuple(name for name in GATE_STEPS if name != missing)
+    result = writer(repo, "--probes", probe_report(repo), steps=steps)
+    refused(result, f"steps passed: {missing}")
+    assert not (repo.parent / "out.json").exists()
+
+
+@pytest.mark.parametrize("probes", [None, NO_PROBES])
+def test_the_writer_refuses_a_gate_pass_without_probes(
+    repo: Path, probes: dict[str, int] | None
+) -> None:
+    extra = ("--probes", probe_report(repo, probes)) if probes else ()
+    refused(writer(repo, *extra), "probes.total above 0")
+    assert not (repo.parent / "out.json").exists()
+
+
+def test_the_writer_records_a_failed_gate_run_that_stopped_early(repo: Path) -> None:
+    result = writer(repo, "--step", "secrets=failed", steps=("gate-checks",))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert json.loads((repo.parent / "out.json").read_text())["verdict"] == "FAILED"
+
+
+@pytest.mark.parametrize("probes", [TWO_PROBES, NO_PROBES])
+def test_a_verify_verdict_is_never_mergeable(repo: Path, probes: dict[str, int]) -> None:
+    result = writer(
+        repo,
+        "--kind",
+        "verify",
+        "--probes",
+        probe_report(repo, probes),
+        steps=("gate", "protected", *GATE_STEPS),
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    written = json.loads((repo.parent / "out.json").read_text())
+    assert (written["kind"], written["verdict"]) == ("verify", "VERIFIED")
+    answer = verdict(repo, "read", str(repo.parent / "out.json"))
+    assert answer.returncode == 1, answer.stdout + answer.stderr
+    assert answer.stdout.startswith("NOT MERGEABLE")

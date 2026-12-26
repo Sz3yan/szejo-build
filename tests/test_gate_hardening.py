@@ -303,6 +303,18 @@ def test_a_probe_step_that_reports_nothing_fails_the_gate(planted: Path) -> None
     assert not (planted / ".git" / "local-gate-pass").exists()
 
 
+def test_a_gate_run_with_zero_probes_does_not_pass(planted: Path) -> None:
+    (planted / "tests" / "test_planted.py").write_text(PASSING)
+    report = '{"total": 0, "caught": 0, "survived": 0, "stale": 0}'
+    executable(planted / "scripts" / "probe", f"#!/bin/sh\necho '{report}' > \"$4\"\n")
+    commit(planted)
+    result = run(planted, ["make", "gate"], {})
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert "probes.total above 0" in result.stderr
+    assert not (planted / ".git" / "local-gate-pass").exists()
+    assert not (planted / ".git" / "verdict.json").exists()
+
+
 def test_a_failed_gate_replaces_an_earlier_verdict(planted: Path) -> None:
     (planted / "tests" / "test_planted.py").write_text(PASSING)
     commit(planted)

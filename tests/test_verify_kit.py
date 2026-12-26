@@ -116,6 +116,7 @@ def test_szb_check_writes_a_verdict_for_the_head(
     done, path = check(repo, tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
     document = json.loads(path.read_text())
+    assert document["kind"] == "verify"
     assert document["head"] == head
     assert document["base"] == git(repo, "rev-parse", "main")
     assert (document["merge_class"], document["verdict"]) == (merge_class, verdict)

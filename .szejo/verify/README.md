@@ -48,7 +48,7 @@ Put proof in `$SZB_EVIDENCE` (or the `check-*` folder `szb check` prints): the e
 
 ## Verified, and when a PR may auto-merge
 
-`szb check` also writes `verdict.json` in its `check-*` folder through `scripts/verdict`: schema `szejo.verdict`, with the full head and base shas, each step's result, the skipped count, the probe counts, the merge class and one verdict (`VERIFIED`, `VERIFIED-HERE-PARTIAL`, `FAILED` or `WAITS-FOR-SY`). `scripts/verdict read <path>` says whether it allows a merge. An uncommitted tree is at best `VERIFIED-HERE-PARTIAL`. A run with skipped tests writes no `verdict.json` and is `FAILED`.
+`szb check` also writes `verdict.json` in its `check-*` folder through `scripts/verdict`: schema `szejo.verdict` with `kind` `verify`, with the full head and base shas, each step's result, the skipped count, the probe counts, the merge class and one verdict (`VERIFIED`, `VERIFIED-HERE-PARTIAL`, `FAILED` or `WAITS-FOR-SY`). A `verify` verdict is evidence only: `scripts/verdict read <path>` never calls it mergeable. Only the `kind` `gate` verdict `make gate` writes can be, and only with the `gate-checks`, `secrets` and `probes` steps all passed and more than 0 probes. An uncommitted tree is at best `VERIFIED-HERE-PARTIAL`. A run with skipped tests writes no `verdict.json` and is `FAILED`.
 
 `szb check` ends with one verdict: `VERIFIED` (every step passed), `VERIFIED-HERE-PARTIAL` (no failure, but a step could only partly run here), or `FAILED` (which includes any skipped test), plus `WAITS-FOR-SY` when `scripts/gate-protected` or `scripts/merge-class` flags the diff.
 

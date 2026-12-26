@@ -92,7 +92,7 @@ def select(
     patterns = [*ALWAYS_FULL, *full_on]
     if any(fnmatch.fnmatch(path, pattern) for path in changed for pattern in patterns):
         return probes
-    return [probe for probe in probes if watched(probe) & set(changed)]
+    return [probe for probe in probes if watched(probe) & set(changed)] or probes
 
 
 def run_test(command: str, tree: Path) -> tuple[int | None, str]:
@@ -148,7 +148,7 @@ def run_probe(probe: dict[str, Any], tree: Path, clean: dict[str, str]) -> tuple
 def run_all(repo: Path, probes: list[dict[str, Any]]) -> dict[str, int]:
     report = {"total": len(probes), "caught": 0, "survived": 0, "stale": 0}
     if not probes:
-        return report
+        raise ProbeError("no probes to run, so nothing is proven")
     with tempfile.TemporaryDirectory(prefix="szejo-probe-") as folder:
         tree = Path(folder) / "tree"
         git(repo, "worktree", "add", "--quiet", "--detach", str(tree), "HEAD")
@@ -174,7 +174,7 @@ def main(argv: list[str]) -> int:
     )
     scope = parser.add_mutually_exclusive_group(required=True)
     scope.add_argument("--all", action="store_true", help="run every probe")
-    scope.add_argument("--base", help="run the probes for the files changed since this ref")
+    scope.add_argument("--base", help="run the probes for the files changed since this ref, or all if none match")
     scope.add_argument("--only", help="run the probes whose name contains this text")
     parser.add_argument("--report", help="write the counts to this file as JSON")
     args = parser.parse_args(argv)

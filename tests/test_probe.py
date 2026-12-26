@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
+from importlib.machinery import SourceFileLoader
 from pathlib import Path
 from typing import Any
 
@@ -110,23 +112,25 @@ def test_a_test_that_already_fails_proves_nothing(repo: Path) -> None:
     ("changed", "total"),
     [
         ("guard.py", 1),
+        (None, 2),
         ("tests/test_guard.py", 1),
-        ("other.py", 0),
+        ("other.py", 2),
         ("Makefile", 2),
         ("probes.json", 2),
         ("scripts/probe", 2),
     ],
 )
-def test_only_the_probes_for_touched_files_run(repo: Path, changed: str, total: int) -> None:
+def test_only_the_probes_for_touched_files_run(repo: Path, changed: str | None, total: int) -> None:
     second = probe("x stays one", "X = 1", "X = 2", "grep -qx 'X = 1' third.py", "third.py")
     write(repo, "third.py", "X = 1\n")
     publish(repo, [CAUGHT, second])
     git(repo, "branch", "--force", "base")
-    path = repo / changed
-    path.parent.mkdir(parents=True, exist_ok=True)
-    text = path.read_text() if path.exists() else ""
-    path.write_text(text + "\n")
-    commit(repo, "change")
+    if changed:
+        path = repo / changed
+        path.parent.mkdir(parents=True, exist_ok=True)
+        text = path.read_text() if path.exists() else ""
+        path.write_text(text + "\n")
+        commit(repo, "change")
     code, report, output = counts(repo, "--base", "base")
     assert code == 0, output
     assert report["total"] == total, output
@@ -155,6 +159,87 @@ def test_a_test_named_by_node_id_is_watched(repo: Path) -> None:
     commit(repo, "change")
     code, report, output = counts(repo, "--base", "base")
     assert code == 0 and report["caught"] == 1, output
+
+
+def test_a_diff_that_matches_no_probe_runs_them_all(repo: Path) -> None:
+    write(repo, "other.py", "X = 2\n")
+    commit(repo, "change")
+    code, report, output = counts(repo, "--base", "base")
+    assert code == 0, output
+    assert report == {"total": 1, "caught": 1, "survived": 0, "stale": 0}
+
+
+def load_probe_script() -> Any:
+    loader = SourceFileLoader("probe_script", str(SCRIPT))
+    spec = importlib.util.spec_from_loader("probe_script", loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+def test_running_zero_probes_is_refused(repo: Path) -> None:
+    script = load_probe_script()
+    with pytest.raises(script.ProbeError, match="nothing is proven"):
+        script.run_all(repo, [])
+
+
+@pytest.mark.parametrize("args", [["--all"], ["--base", "base"], ["--only", "anyone"]])
+def test_an_empty_probe_list_never_passes(repo: Path, args: list[str]) -> None:
+    publish(repo, [])
+    result = run(repo, *args)
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "non-empty probes list" in result.stderr
+
+
+KIT_PATHS = (
+    "scripts/kit-sync",
+    "scripts/kit.manifest",
+    "scripts/verify-bootstrap",
+    "scripts/verify-smoke",
+    "scripts/mypy-ratchet",
+    "scripts/edit-check",
+    "scripts/live-bot",
+    "scripts/cloud-docker-build",
+    "scripts/cloud-setup",
+    "scripts/gate",
+    "scripts/verdict",
+    "tests/test_anything.py",
+    "tests/deep/er/fixture.json",
+    ".szejo/install.sh",
+    ".szejo/verify/szb",
+    ".szejo/verify/features/new.md",
+    ".github/workflows/ci.yml",
+    "probes.json",
+)
+
+
+def gate_protected_paths() -> list[str]:
+    loader = SourceFileLoader("gate_protected", str(ROOT / "scripts" / "gate-protected"))
+    spec = importlib.util.spec_from_loader("gate_protected", loader)
+    assert spec is not None
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return [
+        *module.PROTECTED_FILES,
+        *(f"{prefix}deep/file" for prefix in module.PROTECTED_PREFIXES),
+        *(f"sub/{name}" for name in module.PROTECTED_NAMES | module.MAKEFILE_NAMES),
+    ]
+
+
+def test_every_kit_and_gate_path_runs_every_probe() -> None:
+    script = load_probe_script()
+    probes, full_on = script.load(ROOT)
+    narrow = [
+        entry
+        for entry in probes
+        if script.watched(entry) == {"src/szejo/auth.py", "tests/test_auth.py"}
+    ]
+    assert narrow and len(narrow) < len(probes)
+    assert len(script.select(probes, full_on, ["src/szejo/auth.py"])) < len(probes)
+    for path in [*KIT_PATHS, *gate_protected_paths()]:
+        changed = ["src/szejo/auth.py", path]
+        assert script.select(probes, full_on, changed) == probes, path
 
 
 def test_a_missing_base_fails(repo: Path) -> None:

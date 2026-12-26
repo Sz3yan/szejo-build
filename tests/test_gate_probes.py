@@ -622,7 +622,7 @@ else:
 """
 
 CHECK_WAIT = "interval=15 timeout=1800"
-PROBE_STUB = '#!/bin/sh\necho \'{"total": 0, "caught": 0, "survived": 0, "stale": 0}\' > "$4"\n'
+PROBE_STUB = '#!/bin/sh\necho \'{"total": 1, "caught": 1, "survived": 0, "stale": 0}\' > "$4"\n'
 PASSING_GATE_CHECKS = (
     "gate-checks:\n"
     '\t@echo \'<testsuite tests="1" skipped="0"/>\''

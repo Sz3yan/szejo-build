@@ -165,7 +165,7 @@ check() {
   if grep -q '^WAITS-FOR-SY' "$out/summary.txt" && [ "$verdict" != FAILED ]; then
     verdict="$verdict, WAITS-FOR-SY"
   fi
-  if ! scripts/verdict write --out "$out/verdict.json" --base "$base" --head "$head" --junit "$out/junit.xml" \
+  if ! scripts/verdict write --out "$out/verdict.json" --kind verify --base "$base" --head "$head" --junit "$out/junit.xml" \
     --merge-class "$class" "${probes[@]}" "${steps[@]}" > "$out/verdict.log" 2>&1; then
     verdict=FAILED
     printf '%-13s %s\n' FAIL "verdict.json: not written: $(tail -1 "$out/verdict.log")" | tee -a "$out/summary.txt"

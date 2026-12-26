@@ -5,11 +5,38 @@
     "scripts/merge-class",
     "scripts/verdict",
     "scripts/hygiene",
-    ".szejo/*",
     ".githooks/*",
     "Makefile",
     "pyproject.toml",
-    "tests/conftest.py"
+    "tests/conftest.py",
+    "scripts/kit*",
+    "scripts/verify-bootstrap",
+    "scripts/verify-smoke",
+    "scripts/mypy-ratchet",
+    "scripts/edit-check",
+    "scripts/live-bot",
+    "scripts/cloud-docker-build",
+    "scripts/cloud-setup",
+    "tests/**",
+    ".szejo/**",
+    ".szejo/verify/**",
+    ".github/**",
+    ".cursor/**",
+    ".claude/**",
+    "models/**",
+    ".hygiene-allow",
+    ".hygiene-roots",
+    ".gitleaksignore",
+    ".gitleaks.toml",
+    "probes.json",
+    "*conftest.py",
+    "*pytest.ini",
+    "*pytest.toml",
+    "*tox.ini",
+    "*setup.cfg",
+    "*ruff.toml",
+    "*mypy.ini",
+    "*[Mm]akefile"
   ],
   "probes": [
     {
@@ -360,6 +387,72 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_kit.py::test_szb_check_writes_a_verdict_for_the_head"
+    },
+    {
+      "name": "probe --base passes with zero probes",
+      "edits": [
+        {
+          "file": "scripts/probe",
+          "old": "if watched(probe) & set(changed)] or probes",
+          "new": "if watched(probe) & set(changed)]"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_probe.py::test_a_diff_that_matches_no_probe_runs_them_all"
+    },
+    {
+      "name": "a run of zero probes passes",
+      "edits": [
+        {
+          "file": "scripts/probe",
+          "old": "raise ProbeError(\"no probes to run, so nothing is proven\")",
+          "new": "return report"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_probe.py::test_running_zero_probes_is_refused"
+    },
+    {
+      "name": "a new kit path skips the full probe set",
+      "edits": [
+        {
+          "file": "probes.json",
+          "old": "    \"scripts/kit*\",\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_probe.py::test_every_kit_and_gate_path_runs_every_probe"
+    },
+    {
+      "name": "a verdict with zero probes is mergeable",
+      "edits": [
+        {
+          "file": "scripts/verdict",
+          "old": "if probes[\"total\"] == 0:",
+          "new": "if probes[\"total\"] < 0:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verdict.py::test_a_gate_verdict_with_no_probes_is_refused"
+    },
+    {
+      "name": "a verdict missing the secrets step is mergeable",
+      "edits": [
+        {
+          "file": "scripts/verdict",
+          "old": "GATE_STEPS = (\"gate-checks\", \"secrets\", \"probes\")",
+          "new": "GATE_STEPS = (\"gate-checks\", \"probes\")"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verdict.py::test_a_gate_verdict_missing_a_step_is_refused"
+    },
+    {
+      "name": "a verify verdict is mergeable",
+      "edits": [
+        {
+          "file": "scripts/verdict",
+          "old": "if document[\"kind\"] != GATE:",
+          "new": "if not document[\"kind\"]:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verdict.py::test_a_verify_verdict_is_never_mergeable"
     }
   ]
 }
