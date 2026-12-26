@@ -3,6 +3,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 from importlib.machinery import SourceFileLoader
@@ -21,7 +22,6 @@ COPIED = (
     "scripts/verdict",
 )
 STUBBED = (
-    "scripts/gate",
     "scripts/hygiene",
     "scripts/live-bot",
     "scripts/mypy-ratchet",
@@ -56,6 +56,13 @@ def stub(path: Path) -> None:
     write(path, "#!/bin/sh\nexit 0\n", 0o755)
 
 
+def stub_gate(path: Path) -> None:
+    real = (ROOT / "scripts" / "gate").read_text()
+    found = re.search(r"^require_clean\(\) \{\n.*?^\}\n", real, re.MULTILINE | re.DOTALL)
+    assert found is not None
+    write(path, f"#!/usr/bin/env bash\nset -euo pipefail\n{found[0]}require_clean\n", 0o755)
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     repo = tmp_path / "repo"
@@ -64,6 +71,7 @@ def repo(tmp_path: Path) -> Path:
         shutil.copy2(ROOT / name, repo / name)
     for name in STUBBED:
         stub(repo / name)
+    stub_gate(repo / "scripts" / "gate")
     write(repo / ".gitignore", "__pycache__/\n")
     write(repo / "Makefile", "check-environment:\n\t@true\n")
     write(repo / "pyproject.toml", '[tool.pytest.ini_options]\ntestpaths = ["tests"]\n')
@@ -126,9 +134,23 @@ def test_szb_check_writes_a_verdict_for_the_head(
 
 def test_szb_check_does_not_verify_an_uncommitted_tree(repo: Path, tmp_path: Path) -> None:
     write(repo / "notes.md", "")
+    write(
+        repo / ".git" / "gate-probes.json",
+        '{"total": 1, "caught": 1, "survived": 0, "stale": 0}',
+    )
     done, path = check(repo, tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
-    assert json.loads(path.read_text())["verdict"] == "VERIFIED-HERE-PARTIAL"
+    document = json.loads(path.read_text())
+    assert document["verdict"] == "VERIFIED-HERE-PARTIAL"
+    assert {"name": "gate", "result": "partial"} in document["steps"]
+    assert document["probes"]["total"] == 0
+
+
+def test_szb_check_fails_a_failing_test_in_an_uncommitted_tree(repo: Path, tmp_path: Path) -> None:
+    write(repo / "tests" / "test_bad.py", "def test_bad() -> None:\n    assert False\n")
+    done, path = check(repo, tmp_path)
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert json.loads(path.read_text())["verdict"] == "FAILED"
 
 
 def test_szb_check_records_a_failing_test(repo: Path, tmp_path: Path) -> None:

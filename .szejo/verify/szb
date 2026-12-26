@@ -155,7 +155,9 @@ check() {
   else
     record PASS "protected: nothing that always waits for sy"
   fi
-  if command -v gitleaks >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  if [ -n "$dirty" ]; then
+    record PARTIAL "gate: not run, scripts/gate refuses an uncommitted tree"
+  elif command -v gitleaks >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
     plain gate scripts/gate run
     report=$(git rev-parse --git-path gate-probes.json)
     if [ -f "$report" ]; then probes=(--probes "$report"); fi
