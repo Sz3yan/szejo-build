@@ -652,6 +652,28 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_the_gate_and_the_bootstrap_pin_the_same_gitleaks"
+    },
+    {
+      "name": "a new import name under src/ is verified",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "    shadows+=\"${shadows:+ }$path\"",
+          "new": "    :"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py"
+    },
+    {
+      "name": "a new file inside a package main has waits for sy",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "grep -qxF -- \"${rest%%/*}\" <<<\"$packages\"",
+          "new": "grep -qxF -- \"szejo\" <<<\"${rest%%/*}\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py"
     }
   ]
 }
