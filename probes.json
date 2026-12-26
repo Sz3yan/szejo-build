@@ -15,6 +15,7 @@
     "scripts/mypy-ratchet",
     "scripts/edit-check",
     "scripts/live-bot",
+    "requirements.lock",
     "scripts/cloud-docker-build",
     "scripts/cloud-setup",
     "tests/**",
