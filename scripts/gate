@@ -277,10 +277,17 @@ verify_in_clone() {
       git checkout --quiet "$base" -- "$path" || return 1
     fi
   done
-  local shadows
-  shadows=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD -- src | { grep -v '^src/szejo/' || true; })
+  local packages shadows="" file rest
+  packages=$(git ls-tree -d --name-only "$base" src/ | sed 's#^src/##')
+  while IFS= read -r -d '' file; do
+    rest=${file#src/}
+    if [ "$rest" != "${rest#*/}" ] && grep -qxF -- "${rest%%/*}" <<<"$packages"; then
+      continue
+    fi
+    shadows+="${shadows:+ }$file"
+  done < <(git diff -z --name-only --no-renames --diff-filter=A "$base" HEAD -- src)
   if [ -n "$shadows" ]; then
-    echo "verify: the PR head adds to src/ outside src/szejo/, where Python would import it: $(echo $shadows)" >&2
+    echo "verify: the PR head adds to src/ outside the packages ${default_branch} already has, where Python would import it: $shadows" >&2
     return 3
   fi
   local configs='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|\.?ruff\.toml|\.?mypy\.ini)$' added

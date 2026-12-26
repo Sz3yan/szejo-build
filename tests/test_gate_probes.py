@@ -673,6 +673,7 @@ class MergeRun:
         write(self.work, "scripts/verify-bootstrap", '#!/bin/sh\nmkdir -p "$1/bin"\n')
         (self.work / "scripts/verify-bootstrap").chmod(0o755)
         write(self.work, "Makefile", PASSING_GATE_CHECKS)
+        write(self.work, "src/szejo/__init__.py", "")
         commit(self.work, "base")
         git(self.work, "push", "-q", "origin", "main")
         git(self.work, "checkout", "-q", "-b", "pr")
