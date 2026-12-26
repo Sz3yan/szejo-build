@@ -20,12 +20,16 @@ def verify(tmp_path, package: str, added: str) -> subprocess.CompletedProcess[st
     git(merge.work, "checkout", "-q", "pr")
     world = f'{{"sha": "{merge.sha}", "sha_at_merge": "{merge.sha}", "checks": []}}'
     (merge.state / "world.json").write_text(world)
-    inherited = {k: v for k, v in os.environ.items() if not k.startswith(("MAKE", "MFLAGS", "GIT_", "PYTHON"))}
+    dropped = ("MAKE", "MFLAGS", "GIT_", "PYTHON")
+    inherited = {k: v for k, v in os.environ.items() if not k.startswith(dropped)}
+    stubs = {
+        "PATH": f"{merge.bin}{os.pathsep}{os.environ['PATH']}",
+        "GH_STUB_STATE": str(merge.state),
+    }
     return subprocess.run(
         ["scripts/gate", "verify", "7"],
         cwd=merge.work,
-        env=inherited
-        | {"PATH": f"{merge.bin}{os.pathsep}{os.environ['PATH']}", "GH_STUB_STATE": str(merge.state)},
+        env=inherited | stubs,
         capture_output=True,
         text=True,
         check=False,
