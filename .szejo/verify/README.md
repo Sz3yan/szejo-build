@@ -1,16 +1,13 @@
----
-name: verify-szejo-build
-description: Verify szejo-build (the szejo CLI, the szejod HTTP daemon and the szejo.api/v1 contract) the way a user and a client do. Use before opening or merging a szejo-build PR, after any change to src/, api/ or tests/, or when asked whether a build change works or may auto-merge.
----
-
 # Verify szejo-build
 
 szejo-build has three surfaces. The `szejo` CLI is what sy types on the box. `szejod` serves the build routes of `api/openapi.json` over HTTP to bot, Atlas and the console, behind Mainframe tokens. The contract file itself is read by every SZEJO service. Most PRs change szejod or the contract, so the HTTP drive is the primary one.
 
+Any agent harness, or a person, runs the same commands: nothing here depends on a vendor's skill loader. `.szejo/bin/szejo check [base]` checks the environment file and then runs `szb check`.
+
 Everything goes through `szb`, the helper next to this file. Run it from inside the worktree you are verifying, or set `SZB_REPO=<worktree>`. It writes under `/tmp/verify-szejo-build/` (override with `SZB_RUNS`).
 
 ```bash
-szb=.claude/skills/verify-szejo-build/szb
+szb=.szejo/verify/szb
 $szb check origin/main          # every make check step, pytest against the base, gate status
 $szb up pr                      # stub Mainframe + szejod on free loopback ports
 $szb doctor pr                  # is that instance ours, alive and healthy
@@ -51,7 +48,9 @@ Put proof in `$SZB_EVIDENCE` (or the `check-*` folder `szb check` prints): the e
 
 ## Verified, and when a PR may auto-merge
 
-`szb check` ends with one verdict: `VERIFIED` (every step passed), `VERIFIED-HERE-PARTIAL` (no failure, but a step could only partly run here), or `FAILED` (which includes any skipped test), plus `WAITS-FOR-SY` when `scripts/gate-protected` flags the diff.
+`szb check` also writes `verdict.json` in its `check-*` folder through `scripts/verdict`: schema `szejo.verdict`, with the full head and base shas, each step's result, the skipped count, the probe counts, the merge class and one verdict (`VERIFIED`, `VERIFIED-HERE-PARTIAL`, `FAILED` or `WAITS-FOR-SY`). `scripts/verdict read <path>` says whether it allows a merge. An uncommitted tree is at best `VERIFIED-HERE-PARTIAL`. A run with skipped tests writes no `verdict.json` and is `FAILED`.
+
+`szb check` ends with one verdict: `VERIFIED` (every step passed), `VERIFIED-HERE-PARTIAL` (no failure, but a step could only partly run here), or `FAILED` (which includes any skipped test), plus `WAITS-FOR-SY` when `scripts/gate-protected` or `scripts/merge-class` flags the diff.
 
 A szejo-build PR may auto-merge only when all of these hold:
 
@@ -60,4 +59,4 @@ A szejo-build PR may auto-merge only when all of these hold:
 3. Every feature file the diff touches had its journeys run, with evidence linked from the PR.
 4. The diff touches none of the always-wait paths below.
 
-Always waits for sy, whatever the checks say. `szb check` lists these as `WAITS-FOR-SY`: anything `scripts/gate-protected` flags (gate scripts, `Makefile`, `.githooks/`, `.claude/settings.json`, `.gitleaksignore`, pyproject's ruff, mypy or pytest sections, a deleted test); `api/openapi.json` and `api/schemas/` (bot and Atlas read the same contract); `src/szejo/auth.py`, `audit.py`, `gate.py`, `promote.py`, `release_key.py`, `secrets.py`, `hostconfig.py`; a changed existing test; this skill. The reviewer adds by judgment anything else that changes who may call a route, what is approved or audited, or which address szejod or the router binds.
+Always waits for sy, whatever the checks say. `szb check` lists these as `WAITS-FOR-SY`: anything `scripts/gate-protected` flags (gate scripts, `Makefile`, `.githooks/`, `.claude/settings.json`, `.gitleaksignore`, pyproject's ruff, mypy or pytest sections, a deleted test); `api/openapi.json` and `api/schemas/` (bot and Atlas read the same contract); `src/szejo/auth.py`, `audit.py`, `gate.py`, `promote.py`, `release_key.py`, `secrets.py`, `hostconfig.py`; a changed existing test; `.szejo/verify/`; any other path `.szejo/merge-class.json` lists as sy-only. The reviewer adds by judgment anything else that changes who may call a route, what is approved or audited, or which address szejod or the router binds.

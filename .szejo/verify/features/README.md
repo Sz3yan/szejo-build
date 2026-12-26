@@ -4,8 +4,8 @@ The maintained source for proving szejo-build's user-facing behaviour. Read this
 
 ## Baseline preconditions
 
-- Run from the worktree under test, or set `SZB_REPO` to it. `szb` is `.claude/skills/verify-szejo-build/szb`.
-- `szb check <base>` passed or showed only the inconclusive causes SKILL.md lists.
+- Run from the worktree under test, or set `SZB_REPO` to it. `szb` is `.szejo/verify/szb`.
+- `szb check <base>` passed or showed only the inconclusive causes [the verify guide](../README.md) lists.
 - For HTTP journeys, `szb up <name>` printed a URL and `szb doctor <name>` printed no `FAIL`. Source `/tmp/verify-szejo-build/<name>/run.env`.
 - For CLI journeys, a fresh `mktemp -d` host dir and `eval "$(szb env)"`.
 

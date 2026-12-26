@@ -90,6 +90,7 @@ def test_python_outside_src_fails_and_the_generator_is_allowlisted(tmp_path: Pat
         "scripts/tool.py",
         "api/conformance/generate.py",
         "examples/hook.py",
+        ".szejo/verify/drive.py",
         ".claude/skills/verify-x/drive.py",
     )
     for relative in allowed:

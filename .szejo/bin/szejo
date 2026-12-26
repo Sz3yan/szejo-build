@@ -27,7 +27,7 @@ usage: .szejo/bin/szejo <command> [args...]
   env sync    write .cursor/environment.json from .szejo/environment.json
   env check   fail if .cursor/environment.json is missing or differs
   gate        env check, then make gate
-  check       env check, then the verify skill's szb check [base-ref]
+  check       env check, then .szejo/verify/szb check [base-ref]
   shots       scripts/pr-shots <pr> name=url [name=url ...]
   merge       make merge PR=<n>
   cli         python3 -m szejo [args...]
@@ -68,7 +68,7 @@ case "$command" in
     cd "$root"
     exec make -f Makefile gate
     ;;
-  check) env_check; cd "$root"; exec .claude/skills/verify-szejo-build/szb check "$@" ;;
+  check) env_check; cd "$root"; exec .szejo/verify/szb check "$@" ;;
   shots) cd "$root"; exec scripts/pr-shots "$@" ;;
   merge)
     [[ $# -eq 1 && $1 =~ ^PR=[0-9]+$ ]] || { echo "szejo: merge: usage: merge PR=<n>" >&2; exit 2; }

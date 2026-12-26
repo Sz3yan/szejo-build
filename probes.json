@@ -349,6 +349,17 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_an_ignore_file_among_dependencies_is_refused"
+    },
+    {
+      "name": "szb check writes no verdict.json",
+      "edits": [
+        {
+          "file": ".szejo/verify/szb",
+          "old": "scripts/verdict write --out \"$out/verdict.json\"",
+          "new": "true write --out \"$out/verdict.json\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_kit.py::test_szb_check_writes_a_verdict_for_the_head"
     }
   ]
 }
