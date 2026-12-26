@@ -32,8 +32,14 @@ def bot_python(checkout: Path) -> Path:
     return VENV / "bin" / "python3"
 
 
+def drive_path(checkout: Path) -> Path:
+    current = checkout / ".szejo" / "verify" / "drive.py"
+    legacy = checkout / ".claude" / "skills" / "verify-szejo-bot" / "drive.py"
+    return current if current.is_file() or not legacy.is_file() else legacy
+
+
 def load_drive(checkout: Path) -> ModuleType:
-    path = checkout / ".claude" / "skills" / "verify-szejo-bot" / "drive.py"
+    path = drive_path(checkout)
     spec = importlib.util.spec_from_file_location("drive", path)
     if spec is None or spec.loader is None:
         raise SystemExit(f"live-bot: no drive.py at {path}")
@@ -134,7 +140,7 @@ def down() -> int:
         return 0
     state = json.loads(marker.read_text())
     checkout = Path(state["checkout"])
-    drive = checkout / ".claude" / "skills" / "verify-szejo-bot" / "drive.py"
+    drive = drive_path(checkout)
     ENV_FILE.unlink(missing_ok=True)
     done = subprocess.run(
         [str(bot_python(checkout)), str(drive), "cleanup"],

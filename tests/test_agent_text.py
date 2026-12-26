@@ -28,13 +28,11 @@ def test_agent_instructions_stay_minimal() -> None:
         raw_files = list(filenames)
         assert ".cursorrules" not in raw_files
         assert ".cursorrules" not in raw_dirs
-        assert "CLAUDE.md" not in raw_files
+        if rel != Path("."):
+            assert "CLAUDE.md" not in raw_files
         if rel == Path(".claude"):
-            assert raw_dirs in ([], ["skills"])
+            assert raw_dirs == []
             assert raw_files == ["settings.json"]
-        elif rel == Path(".claude/skills"):
-            assert raw_dirs == ["verify-szejo-build"]
-            assert raw_files == []
         else:
             assert ".claude" not in raw_files
             if rel != Path("."):
@@ -48,8 +46,11 @@ def test_agent_instructions_stay_minimal() -> None:
                 agents.append(here / name)
     assert agents == [ROOT / "AGENTS.md"]
     text = (ROOT / "AGENTS.md").read_bytes()
-    assert len(text) <= 600
+    assert len(text) <= 3000
     body = text.decode()
     assert "make check" in body
     assert "make gate" in body
     assert "api/openapi.json" in body
+    assert ".szejo/verify/szb" in body
+    assert "| Rule | Enforced by |" in body
+    assert (ROOT / "CLAUDE.md").read_text() == "@AGENTS.md\n"

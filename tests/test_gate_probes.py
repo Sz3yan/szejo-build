@@ -397,9 +397,12 @@ SY_ONLY_PATHS = (
     "src/szejo/release.py",
     ".gitleaksignore",
     ".claude/settings.json",
-    ".claude/skills/verify-szejo-build/SKILL.md",
-    ".claude/skills/verify-szejo-build/szb",
+    ".szejo/verify/README.md",
+    ".szejo/verify/szb",
+    ".szejo/verify/features/checks.md",
     ".claude/skills/n\u00e9w/SKILL.md",
+    "AGENTS.md",
+    "CLAUDE.md",
     ".hygiene-roots",
     ".szejo/toolchain.sh",
     ".szejo/build.example.json",
@@ -566,14 +569,15 @@ def test_merge_class_never_passes_without_a_usable_path_list(
 @pytest.mark.parametrize(
     "name",
     [
-        ".claude/skills/verify-szejo-build/SKILL.md",
+        ".szejo/verify/szb",
+        ".szejo/verify/features/new.md",
         ".claude/skills/new/run",
         ".claude/skills/n\u00e9w/SKILL.md",
         "scripts/merge-class",
         ".szejo/merge-class.json",
     ],
 )
-def test_gate_protected_flags_skills_and_merge_class(history: Path, name: str) -> None:
+def test_gate_protected_flags_verification_skills_and_merge_class(history: Path, name: str) -> None:
     write(history, name, "changed\n")
     commit(history, "change")
     result = run_on_pr(history, GATE_PROTECTED)
@@ -618,7 +622,7 @@ else:
 """
 
 CHECK_WAIT = "interval=15 timeout=1800"
-PROBE_STUB = '#!/bin/sh\necho \'{"total": 0, "caught": 0, "survived": 0, "stale": 0}\' > "$4"\n'
+PROBE_STUB = '#!/bin/sh\necho \'{"total": 1, "caught": 1, "survived": 0, "stale": 0}\' > "$4"\n'
 PASSING_GATE_CHECKS = (
     "gate-checks:\n"
     '\t@echo \'<testsuite tests="1" skipped="0"/>\''

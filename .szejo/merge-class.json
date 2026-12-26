@@ -80,6 +80,7 @@
       ".szejo/**",
       ".szejo/merge-class.json",
       ".szejo/bin/**",
+      ".szejo/verify/**",
       ".szejo/install.sh",
       ".szejo/start.sh",
       ".szejo/config.json",

@@ -30,4 +30,4 @@ Preconditions:
 - A schema change can pass every test here and still break bot or Atlas, which pin this file. Name the consumers in the PR.
 - `test_readme_does_not_restate_the_route_table` fails if `api/README.md` lists routes.
 - `x-status: planned` routes are contract only: szejod answers 404 for them by design.
-- Any change to this file waits for sy (SKILL.md).
+- Any change to this file waits for sy ([verify guide](../README.md)).

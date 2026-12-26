@@ -13,7 +13,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import urlsplit
 
-PY_ROOTS = ("src/", "tests/", "scripts/", "api/conformance/", "examples/", ".claude/skills/")
+PY_ROOTS = ("src/", "tests/", "scripts/", "api/conformance/", "examples/", ".szejo/verify/", ".claude/skills/")
 SKIP_DIRS = {
     ".git",
     ".venv",
@@ -103,7 +103,7 @@ PLATFORM_FIX = (
 WORDING_FIX = 'say "the host". Do not name a person\'s machine or home directory'
 PYTHON_FIX = (
     "Python lives under src/. Move this module under src/. "
-    "tests/, scripts/, api/conformance/, examples/ and the drivers of .claude/skills/ "
+    "tests/, scripts/, api/conformance/, examples/ and the drivers of .szejo/verify/ and .claude/skills/ "
     "are the only other homes"
 )
 PRAGMAS = (

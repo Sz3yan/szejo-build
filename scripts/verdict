@@ -21,9 +21,14 @@ RESULTS = ("passed", "partial", "failed")
 AUTO = "auto-mergeable"
 SY_ONLY = "sy-only"
 MERGE_CLASSES = (AUTO, SY_ONLY)
+GATE = "gate"
+VERIFY = "verify"
+KINDS = (GATE, VERIFY)
+GATE_STEPS = ("gate-checks", "secrets", "probes")
 FIELDS = (
     "schema",
     "version",
+    "kind",
     "repo",
     "head",
     "base",
@@ -61,9 +66,23 @@ def count(value: object, name: str) -> int:
     return value
 
 
-def derive(steps: list[dict[str, str]], probes: dict[str, int], merge_class: str) -> str:
+def shortfall(kind: str, steps: list[dict[str, str]], probes: dict[str, int]) -> str:
+    if kind != GATE:
+        return ""
+    passed = {step["name"] for step in steps if step["result"] == "passed"}
+    absent = [name for name in GATE_STEPS if name not in passed]
+    if absent:
+        return f"a gate verdict needs these steps passed: {', '.join(absent)}"
+    if probes["total"] == 0:
+        return "a gate verdict needs probes.total above 0"
+    return ""
+
+
+def derive(kind: str, steps: list[dict[str, str]], probes: dict[str, int], merge_class: str) -> str:
     results = {step["result"] for step in steps}
     if "failed" in results or probes["survived"] or probes["stale"]:
+        return FAILED
+    if shortfall(kind, steps, probes):
         return FAILED
     if "partial" in results:
         return PARTIAL
@@ -81,6 +100,8 @@ def validate(document: object, head: str) -> dict[str, Any]:
         raise VerdictError(f"schema must be {SCHEMA} with a whole number version")
     if document["version"] != VERSION:
         raise VerdictError(f"version {document['version']} is not {VERSION}")
+    if document["kind"] not in KINDS:
+        raise VerdictError(f"kind must be one of {KINDS}")
     if not isinstance(document["repo"], str) or not document["repo"]:
         raise VerdictError("repo must be a non-empty string")
     for name in ("head", "base"):
@@ -113,9 +134,13 @@ def validate(document: object, head: str) -> dict[str, Any]:
         raise VerdictError(f"merge_class must be one of {MERGE_CLASSES}")
     if document["verdict"] not in VERDICTS:
         raise VerdictError(f"verdict must be one of {VERDICTS}")
-    earned = derive(steps, probes, document["merge_class"])
+    earned = derive(document["kind"], steps, probes, document["merge_class"])
     if document["verdict"] != earned and document["verdict"] != FAILED:
-        raise VerdictError(f"verdict {document['verdict']} but the evidence says {earned}")
+        reason = shortfall(document["kind"], steps, probes)
+        detail = f": {reason}" if reason else ""
+        raise VerdictError(
+            f"verdict {document['verdict']} but the evidence says {earned}{detail}"
+        )
     return document
 
 
@@ -158,9 +183,13 @@ def write(args: argparse.Namespace) -> int:
         skipped = 0
     else:
         raise VerdictError("--junit is required: the skipped count comes from the test report")
+    missing = shortfall(args.kind, steps, probes)
+    if missing and all(step["result"] != "failed" for step in steps):
+        raise VerdictError(missing)
     document = {
         "schema": SCHEMA,
         "version": VERSION,
+        "kind": args.kind,
         "repo": repo_name(),
         "head": head,
         "base": git("merge-base", args.base, head),
@@ -168,7 +197,7 @@ def write(args: argparse.Namespace) -> int:
         "skipped": skipped,
         "probes": probes,
         "merge_class": merge_class,
-        "verdict": derive(steps, probes, merge_class),
+        "verdict": derive(args.kind, steps, probes, merge_class),
     }
     validate(document, head)
     Path(args.out).write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
@@ -182,6 +211,9 @@ def read(args: argparse.Namespace) -> int:
         raise VerdictError(f"the verdict is for {document['repo']}, not {repo_name()}")
     git("merge-base", "--is-ancestor", document["base"], document["head"])
     verdict = document["verdict"]
+    if document["kind"] != GATE:
+        print(f"NOT MERGEABLE: {verdict} at {document['head'][:7]} is verify evidence, not a gate")
+        return REFUSED
     if verdict == VERIFIED:
         print(f"MERGEABLE: {VERIFIED} at {document['head'][:7]}")
         return MERGEABLE
@@ -197,6 +229,7 @@ def main(argv: list[str]) -> int:
     actions = parser.add_subparsers(dest="action", required=True)
     writer = actions.add_parser("write", help="write verdict.json for the current HEAD")
     writer.add_argument("--out", required=True)
+    writer.add_argument("--kind", default=GATE, choices=KINDS, help="verify is never mergeable")
     writer.add_argument("--base", required=True)
     writer.add_argument("--head", default="", help="fail unless HEAD is still this sha")
     writer.add_argument("--step", action="append", required=True, help="name=result")

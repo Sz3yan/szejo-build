@@ -7,7 +7,7 @@ The repo's own gates: `make check` before push and `make gate` before merge (AGE
 - `check-lint` ruff check and ruff format on src and tests.
 - `check-types` mypy and the strict ratchet (`.mypy-strict-baseline` never goes up).
 - `check-pytest` the suite, with markers `docker` and `bot`.
-- `check-hygiene` `scripts/hygiene`: no comments in Python, shell, JS, TS, Astro, CSS, YAML or JSONC (tool directives and type-only JSDoc pass; third-party files are listed in `.hygiene-allow`), no Python docstrings, no personal hosts or addresses, Python only under src/, tests/, scripts/.
+- `check-hygiene` `scripts/hygiene`: no comments in Python, shell, JS, TS, Astro, CSS, YAML or JSONC (tool directives and type-only JSDoc pass; third-party files are listed in `.hygiene-allow`), no Python docstrings, no personal hosts or addresses, Python only under src/, tests/, scripts/, api/conformance/, examples/ and the drivers of .szejo/verify/ and .claude/skills/.
 - `check-env` `.cursor/environment.json` matches `.szejo/environment.json`.
 - `gate-smoke` `scripts/verify-smoke`: version, help, doctor, deploy without an id.
 - `gate-protected` `scripts/gate-protected <base> HEAD` lists gate machinery the diff touches.
@@ -36,4 +36,4 @@ Preconditions:
 - `make check` straight from the shell fails here on mypy (`import-untyped`, types-jsonschema missing) and on about 90 tests (`No module named szejo`). Use `szb check` or `eval "$(szb env)"` first.
 - A new test that fails at head is a `FAIL` even if it is about Docker. Mark it `@pytest.mark.docker`; a skip fails too.
 - `make gate` downloads gitleaks into `~/.local/bin`. That is an install; do not run it in a workspace where installs are not allowed.
-- `tests/test_agent_text.py` limits `.claude/` to `settings.json` and this one skill folder, and AGENTS.md to 600 bytes.
+- `tests/test_agent_text.py` limits `.claude/` to `settings.json`, keeps `CLAUDE.md` to the single line `@AGENTS.md`, and keeps AGENTS.md under 3000 bytes.
