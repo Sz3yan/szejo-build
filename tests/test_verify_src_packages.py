@@ -48,7 +48,7 @@ def test_a_new_file_inside_a_package_main_has_is_verified(tmp_path, package, add
 
 @pytest.mark.parametrize(
     "added",
-    ["src/json.py", "src/requests/__init__.py", "src/Szejo_bot/x.py", "src/szejo/x.py"],
+    ["src/json.py", "src/requests/__init__.py", "src/Szejo_bot/x.py", "src/szejo_botx/x.py"],
 )
 def test_a_new_import_name_under_src_waits_for_sy(tmp_path, added):
     result = verify(tmp_path, "szejo_bot", added)
