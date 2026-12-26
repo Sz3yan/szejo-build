@@ -15,6 +15,7 @@
     "scripts/mypy-ratchet",
     "scripts/edit-check",
     "scripts/live-bot",
+    "requirements.lock",
     "scripts/cloud-docker-build",
     "scripts/cloud-setup",
     "tests/**",
@@ -453,6 +454,204 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verdict.py::test_a_verify_verdict_is_never_mergeable"
+    },
+    {
+      "name": "setup makes the venv with the PR tree on the path",
+      "edits": [
+        {
+          "file": "scripts/verify-bootstrap",
+          "old": "python3 -I -m venv",
+          "new": "python3 -m venv"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_pr.py::test_setup_runs_nothing_the_pr_planted"
+    },
+    {
+      "name": "setup runs the PR's build backend",
+      "edits": [
+        {
+          "file": "scripts/verify-bootstrap",
+          "old": "\nlink_project\n",
+          "new": "\n\"$venv/bin/pip\" install --quiet --no-deps -e .\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_pr.py::test_setup_runs_nothing_the_pr_planted"
+    },
+    {
+      "name": "setup builds a dependency from source",
+      "edits": [
+        {
+          "file": "scripts/verify-bootstrap",
+          "old": " --only-binary=:all:",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_pr.py::test_a_dependency_without_a_wheel_is_never_built"
+    },
+    {
+      "name": "the lock may name a wheel in the PR tree",
+      "edits": [
+        {
+          "file": "scripts/verify-bootstrap",
+          "old": "\nonly_pinned_wheels\n\nsaved",
+          "new": "\n\nsaved"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_pr.py::test_the_lock_may_only_pin_index_releases"
+    },
+    {
+      "name": "a console script may replace a tool",
+      "edits": [
+        {
+          "file": "scripts/verify-bootstrap",
+          "old": "szejo[a-z0-9_-]*\", name)",
+          "new": ".+\", name)"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_pr.py::test_a_console_script_cannot_take_a_tool_s_name"
+    },
+    {
+      "name": "the gate imports modules the PR planted",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "export PYTHONSAFEPATH=1\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_pr.py::test_verify_pr_judges_the_pr_code_without_running_what_it_planted"
+    },
+    {
+      "name": "the PR may add modules beside the package",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "if [ -n \"$shadows\" ]; then",
+          "new": "if false; then"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_pr.py::test_verify_pr_refuses_new_importables_beside_the_package"
+    },
+    {
+      "name": "any gitleaks on PATH is trusted",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "    if pinned_gitleaks \"$found\"; then",
+          "new": "    if [ -x \"$found\" ]; then"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_a_gitleaks_that_only_claims_the_version_is_not_trusted"
+    },
+    {
+      "name": "a rebuild keeps any gitleaks",
+      "edits": [
+        {
+          "file": "scripts/verify-bootstrap",
+          "old": "[ \"$actual\" = \"$expected\" ]",
+          "new": "[ -n \"$actual\" ]"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_an_unpinned_gitleaks_does_not_survive_a_rebuild"
+    },
+    {
+      "name": "a failed save deletes the venv",
+      "edits": [
+        {
+          "file": "scripts/verify-bootstrap",
+          "old": "rebuilding=0\n",
+          "new": "rebuilding=1\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_a_failure_while_saving_leaves_the_venv_alone"
+    },
+    {
+      "name": "a failed rebuild leaves a partial venv",
+      "edits": [
+        {
+          "file": "scripts/verify-bootstrap",
+          "old": "    rm -rf \"$venv\"\n  fi\n}",
+          "new": "    :\n  fi\n}"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_a_failed_rebuild_leaves_no_partial_venv"
+    },
+    {
+      "name": "cloud-setup needs sha256sum",
+      "edits": [
+        {
+          "file": "scripts/cloud-setup",
+          "old": "shasum -a 256 \"$@\"",
+          "new": "sha256sum \"$@\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_cloud_setup_hashes_with_shasum_when_sha256sum_is_missing"
+    },
+    {
+      "name": "a PR adds a dependency the verifier installs",
+      "edits": [
+        {
+          "file": "scripts/gate-protected",
+          "old": "    \"requirements.lock\",\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_pr.py::test_verify_pr_never_installs_a_dependency_the_pr_added_to_the_lock"
+    },
+    {
+      "name": "gate-protected matches names by letter case",
+      "edits": [
+        {
+          "file": "scripts/gate-protected",
+          "old": "lowered = path.lower()\n    name",
+          "new": "lowered = path\n    name"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_another_letter_case_is_still_protected"
+    },
+    {
+      "name": "make misses a conftest in another letter case",
+      "edits": [
+        {
+          "file": "Makefile",
+          "old": "-prune -o -iname conftest.py",
+          "new": "-prune -o -name conftest.py"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_only_the_tests_conftest_is_allowed -k 'Conftest and tracked'"
+    },
+    {
+      "name": "an ignored config in another letter case is loaded",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "grep -ziE \"$loads\"",
+          "new": "grep -zE \"$loads\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_an_ignored_file_that_can_change_the_run_is_refused"
+    },
+    {
+      "name": "verify accepts a new config in another letter case",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "grep -iE -e \"$configs\"",
+          "new": "grep -E -e \"$configs\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_verify_refuses_test_configuration_the_base_branch_does_not_have"
+    },
+    {
+      "name": "the gate and the bootstrap pin different gitleaks",
+      "edits": [
+        {
+          "file": "scripts/verify-bootstrap",
+          "old": "Linux-x86_64|Linux-amd64) echo",
+          "new": "Linux-x86_64) echo"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_the_gate_and_the_bootstrap_pin_the_same_gitleaks"
     }
   ]
 }

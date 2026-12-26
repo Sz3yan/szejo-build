@@ -122,6 +122,7 @@ ensure_bot() {
 
 ensure_fetch_tools
 bash scripts/cloud-setup
+bash scripts/gate gitleaks
 
 ensure_node
 ensure_playwright

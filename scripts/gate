@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
+export PYTHONSAFEPATH=1
 
-GITLEAKS_VERSION=8.30.0
+GITLEAKS_VERSION=8.30.1
 CONTEXT=local-gate
 CHECK_SETTLE_POLLS=4
 
@@ -36,18 +37,35 @@ sha256() {
   fi
 }
 
+pinned_gitleaks() {
+  local path=$1 sum
+  [ -f "$path" ] && [ -x "$path" ] || return 1
+  sum=$(sha256 "$path" | cut -d' ' -f1) || return 1
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64|Linux-amd64) [ "$sum" = 88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509 ] ;;
+    Linux-aarch64|Linux-arm64) [ "$sum" = 00e91bbe655bd7c47753e8cfe61cb76ea1a5d7e7702fe161ee40102b46b3823b ] ;;
+    Darwin-x86_64) [ "$sum" = cee01fea7173f1b779dff188e1c26ecbcb4027d394acc573b23aaf0be260e291 ] ;;
+    Darwin-arm64) [ "$sum" = ba52fb1bfabbcde42f032afad3d6e0b19dff8ed105229a16e7caa338bbc0e84f ] ;;
+    *) return 1 ;;
+  esac
+}
+
 ensure_gitleaks() {
-  if command -v gitleaks >/dev/null 2>&1; then
-    return
-  fi
+  local found
+  for found in "$(command -v gitleaks || true)" "$HOME/.local/bin/gitleaks"; do
+    if pinned_gitleaks "$found"; then
+      gitleaks_bin=$(cd "$(dirname "$found")" && pwd)/gitleaks
+      return
+    fi
+  done
   local os arch sum dir
   case "$(uname -s)" in Darwin) os=darwin ;; Linux) os=linux ;; *) echo "gate: unsupported OS" >&2; exit 1 ;; esac
   case "$(uname -m)" in x86_64|amd64) arch=x64 ;; arm64|aarch64) arch=arm64 ;; *) echo "gate: unsupported CPU" >&2; exit 1 ;; esac
   case "${os}_${arch}" in
-    linux_x64) sum=79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e ;;
-    linux_arm64) sum=b4cbbb6ddf7d1b2a603088cd03a4e3f7ce48ee7fd449b51f7de6ee2906f5fa2f ;;
-    darwin_x64) sum=ca221d012d247080c2f6f61f4b7a83bffa2453806b0c195c795bbe9a8c775ed5 ;;
-    darwin_arm64) sum=b251ab2bcd4cd8ba9e56ff37698c033ebf38582b477d21ebd86586d927cf87e7 ;;
+    linux_x64) sum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb ;;
+    linux_arm64) sum=e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080 ;;
+    darwin_x64) sum=dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709 ;;
+    darwin_arm64) sum=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
   esac
   dir=$(mktemp -d)
   curl -fsSL -o "$dir/g.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${os}_${arch}.tar.gz"
@@ -56,7 +74,11 @@ ensure_gitleaks() {
   mkdir -p "$HOME/.local/bin"
   install -m 0755 "$dir/gitleaks" "$HOME/.local/bin/gitleaks"
   rm -rf "$dir"
-  export PATH="$HOME/.local/bin:$PATH"
+  if ! pinned_gitleaks "$HOME/.local/bin/gitleaks"; then
+    echo "gate: the downloaded gitleaks binary does not have the pinned sha256" >&2
+    return 1
+  fi
+  gitleaks_bin=$HOME/.local/bin/gitleaks
 }
 
 only_the_base_gitleaksignore() {
@@ -99,8 +121,8 @@ scan_secrets() {
   git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
     if [ -e "$f" ]; then printf '%s\0' "$f"; fi
   done | tar --null -T - -cf - | tar -xf - -C "$work/snap" || return 1
-  (cd "$work/snap" && gitleaks dir "${args[@]}" .) || code=1
-  gitleaks git "${args[@]}" --log-opts="${base}..HEAD" . || code=1
+  (cd "$work/snap" && "$gitleaks_bin" dir "${args[@]}" .) || code=1
+  "$gitleaks_bin" git "${args[@]}" --log-opts="${base}..HEAD" . || code=1
   rm -rf "$work"
   return "$code"
 }
@@ -142,7 +164,7 @@ require_clean() {
   leftovers='^(\.venv|venv|\.venv-nightly|node_modules|build|dist|reports|\.eggs|\.mypy_cache|\.pytest_cache|\.ruff_cache)/'
   leftovers+='|^\.szejo/(apps|deploys|state)/|^(console|ui)/(.*/)?node_modules/|(^|/)__pycache__/[^/]*\.pyc$'
   stray=$(git ls-files -z --others --ignored --exclude-standard \
-    | { grep -zE "$loads" || true; } | { grep -zvE "$leftovers" || true; } | tr '\0' '\n') || exit 1
+    | { grep -ziE "$loads" || true; } | { grep -zvE "$leftovers" || true; } | tr '\0' '\n') || exit 1
   if [ -n "$stray" ]; then
     printf 'gate: ignored files that can change the run; remove them first:\n%s\n' "$stray" >&2
     exit 1
@@ -242,7 +264,7 @@ verify_in_clone() {
   git merge-base "$base" HEAD >/dev/null || { echo "verify: branch is too far behind ${default_branch}; rebase it" >&2; return 1; }
   if git cat-file -e "${base}:scripts/gate-protected" 2>/dev/null; then
     git show "${base}:scripts/gate-protected" > "$work/gate-protected" || return 1
-    python3 "$work/gate-protected" "$base" HEAD || changed=$?
+    python3 -I "$work/gate-protected" "$base" HEAD || changed=$?
     if [ "$changed" -ne 0 ]; then
       echo "verify: this PR changes the gate or its config, or deletes a test. Leave it as a draft: only sy merges it, on GitHub." >&2
       return 3
@@ -250,21 +272,28 @@ verify_in_clone() {
   else
     echo "verify: ${default_branch} has no gate-protected yet; this PR introduces the verifier" >&2
   fi
-  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/live-bot scripts/merge-class scripts/verdict scripts/probe probes.json .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile GNUmakefile makefile .githooks; do
+  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/verify-smoke scripts/live-bot scripts/merge-class scripts/verdict scripts/probe probes.json .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile GNUmakefile makefile .githooks; do
     if git cat-file -e "${base}:${path}" 2>/dev/null; then
       git checkout --quiet "$base" -- "$path" || return 1
     fi
   done
+  local shadows
+  shadows=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD -- src | { grep -v '^src/szejo/' || true; })
+  if [ -n "$shadows" ]; then
+    echo "verify: the PR head adds to src/ outside src/szejo/, where Python would import it: $(echo $shadows)" >&2
+    return 3
+  fi
   local configs='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|\.?ruff\.toml|\.?mypy\.ini)$' added
-  added=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD | { grep -E "$configs" || true; })
+  added=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD | { grep -iE -e "$configs" -e '(^|/)pyproject\.toml$' || true; })
   if [ -n "$added" ]; then
     echo "verify: the PR head has test configuration that ${default_branch} lacks: $(echo $added)" >&2
     return 3
   fi
   while IFS= read -r path; do
     git checkout --quiet "$base" -- "$path" || return 1
-  done < <(git ls-tree -r --name-only "$base" | { grep -E "$configs" || true; })
+  done < <(git ls-tree -r --name-only "$base" | { grep -iE "$configs" || true; })
   git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am "verify: trusted gate from ${default_branch}" || return 1
+  unset PYTHONPATH PYTHONHOME
   scripts/verify-bootstrap "$work/venv" || return 1
   export PATH="$work/venv/bin:$PATH" PYTHON="$work/venv/bin/python" UV_PROJECT_ENVIRONMENT="$work/venv"
   scripts/gate run || return $?
@@ -279,7 +308,7 @@ report_checks() {
   local sha=$1 runs=$2 name app bugbot=no
   while IFS=$'\t' read -r name app _; do
     [ -n "$name" ] || continue
-    case "${name,,} ${app,,}" in
+    case "$(printf '%s %s' "$name" "$app" | tr '[:upper:]' '[:lower:]')" in
       *bugbot*|*cursor*) bugbot=yes ;;
     esac
   done <<<"$runs"
@@ -402,6 +431,7 @@ ship_pr() {
 case "${1:-}" in
   run) run_gate ;;
   secrets) scan_secrets ;;
+  gitleaks) ensure_gitleaks ;;
   status) post_status ;;
   verify) verify_pr "${2:?usage: gate verify <pr-number>}" ;;
   merge) merge_pr "${2:?usage: gate merge <pr-number>}" ;;
@@ -409,5 +439,5 @@ case "${1:-}" in
   verdict) exec scripts/verdict read "$verdict_file" ;;
   prepush) if passed_here; then echo "gate: already passed at $(git rev-parse --short HEAD)"; else run_gate; fi ;;
   hooks) git config core.hooksPath .githooks; echo "gate: pre-push hook installed" ;;
-  *) echo "usage: gate run|secrets|status|verify <pr>|merge <pr>|ship [pr]|verdict|hooks" >&2; exit 2 ;;
+  *) echo "usage: gate run|secrets|gitleaks|status|verify <pr>|merge <pr>|ship [pr]|verdict|hooks" >&2; exit 2 ;;
 esac
