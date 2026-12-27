@@ -69,6 +69,7 @@ class Scan:
         git(self.repo, "remote", "add", "origin", ".")
         (self.repo / "scripts").mkdir()
         shutil.copy(ROOT / "scripts" / "gate", self.repo / "scripts" / "gate")
+        shutil.copy(ROOT / "scripts" / "kit-config", self.repo / "scripts" / "kit-config")
         (self.repo / ".gitignore").write_text("node_modules/\nhidden/\n")
         if base_ignore is not None:
             (self.repo / "keys.py").write_text(LEAK)

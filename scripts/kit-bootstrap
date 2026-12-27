@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cmd="${1:?usage: kit-bootstrap <script-name> [args...]}"
+shift
+
+case "$cmd" in
+  */*|*..*|"")
+    echo "kit-bootstrap: invalid command name: $cmd" >&2
+    exit 2
+    ;;
+esac
+
+root=$(git rev-parse --show-toplevel)
+config="$root/.szejo/kit.json"
+if [ ! -f "$config" ]; then
+  echo "kit-bootstrap: missing $config" >&2
+  exit 1
+fi
+
+read -r version sha256 repo < <(python3 -I - "$config" <<'PY'
+import json, re, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+kit = data.get("kit") or {}
+version = kit.get("version", "")
+sha256 = kit.get("sha256", "")
+repo = kit.get("repo", "Sz3yan/szejo-build")
+if not re.match(r"^kit-v[0-9]+\.[0-9]+\.[0-9]+$", version):
+    raise SystemExit("invalid kit.version")
+if not re.match(r"^[0-9a-f]{64}$", sha256):
+    raise SystemExit("invalid kit.sha256")
+if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+    raise SystemExit("invalid kit.repo")
+print(version, sha256, repo)
+PY
+)
+
+hash_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    echo "kit-bootstrap: neither sha256sum nor shasum is on PATH" >&2
+    return 1
+  fi
+}
+
+cache_root="${SZEJO_KIT_CACHE:-$root/.szejo/kit}"
+target="$cache_root/$version"
+cached="$cache_root/szejo-kit-${version}.tar.gz"
+
+if [ ! -f "$cached" ] || [ "$(hash_of "$cached")" != "$sha256" ]; then
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  tarball="$work/kit.tar.gz"
+  if [ -n "${SZEJO_KIT_TARBALL:-}" ]; then
+    cp "$SZEJO_KIT_TARBALL" "$tarball"
+  else
+    url="https://github.com/${repo}/releases/download/${version}/szejo-kit-${version}.tar.gz"
+    curl -fsSL -o "$tarball" "$url"
+  fi
+  got=$(hash_of "$tarball")
+  if [ "$got" != "$sha256" ]; then
+    echo "kit-bootstrap: sha256 mismatch for $version (expected $sha256, got $got)" >&2
+    exit 1
+  fi
+  mkdir -p "$cache_root"
+  mv "$tarball" "$cached"
+  trap - EXIT
+  rm -rf "$work"
+fi
+
+python3 -I - "$cached" "$sha256" "$target" <<'PY'
+import hashlib, io, os, pathlib, re, shutil, sys, tarfile, tempfile
+
+
+def refuse(reason):
+    raise SystemExit(f"kit-bootstrap: {reason}")
+
+
+raw = pathlib.Path(sys.argv[1]).read_bytes()
+target = pathlib.Path(sys.argv[3])
+if hashlib.sha256(raw).hexdigest() != sys.argv[2]:
+    refuse("sha256 mismatch for the cached tarball")
+
+contents, modes = {}, {}
+with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
+    for member in tar.getmembers():
+        if not member.isfile():
+            refuse(f"non-regular archive member refused: {member.name}")
+        if member.name.startswith("/") or ".." in pathlib.PurePosixPath(member.name).parts:
+            refuse(f"unsafe archive path refused: {member.name}")
+        contents[member.name] = tar.extractfile(member).read()
+        modes[member.name] = 0o755 if member.mode & 0o111 else 0o644
+
+if "kit.manifest" not in contents:
+    refuse("missing kit.manifest")
+lines = contents["kit.manifest"].decode("utf-8").splitlines()
+header = lines[0].split() if lines else []
+if len(header) != 3 or header[0] != "szejo-build" or not re.match(r"^kit-v[0-9]+\.[0-9]+\.[0-9]+$", header[1]):
+    refuse("invalid kit.manifest header")
+declared = {}
+for line in lines[1:]:
+    parts = line.split("  ", 1)
+    if len(parts) != 2 or not re.match(r"^[0-9a-f]{64}$", parts[0]):
+        refuse(f"malformed kit.manifest entry: {line!r}")
+    declared[parts[1]] = parts[0]
+files = set(contents) - {"kit.manifest"}
+if files != set(declared):
+    refuse(
+        f"tarball files differ from kit.manifest: extra={sorted(files - set(declared))} "
+        f"missing={sorted(set(declared) - files)}"
+    )
+for name, expected in declared.items():
+    if hashlib.sha256(contents[name]).hexdigest() != expected:
+        refuse(f"manifest mismatch for {name}")
+
+
+def cache_is_exact():
+    if target.is_symlink() or not target.is_dir():
+        return False
+    parents = {p.as_posix() for name in contents for p in pathlib.PurePosixPath(name).parents}
+    seen = set()
+    for folder, folders, names in os.walk(target):
+        for entry in folders + names:
+            path = pathlib.Path(folder) / entry
+            name = path.relative_to(target).as_posix()
+            if path.is_symlink():
+                return False
+            if path.is_dir():
+                if name not in parents:
+                    return False
+                continue
+            if name not in contents or not path.is_file() or path.read_bytes() != contents[name]:
+                return False
+            if bool(path.stat().st_mode & 0o111) != (modes[name] == 0o755):
+                return False
+            seen.add(name)
+    return seen == set(contents)
+
+
+if not cache_is_exact():
+    staging = pathlib.Path(tempfile.mkdtemp(dir=target.parent))
+    staging.chmod(0o755)
+    for name, data in contents.items():
+        path = staging / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        path.chmod(modes[name])
+    if target.is_symlink() or target.is_file():
+        target.unlink()
+    elif target.is_dir():
+        shutil.rmtree(target)
+    staging.rename(target)
+PY
+
+script="$target/scripts/$cmd"
+if [ ! -x "$script" ]; then
+  echo "kit-bootstrap: $cmd is not an executable script in kit $version" >&2
+  exit 1
+fi
+
+export SZEJO_KIT_ROOT="$target"
+exec "$script" "$@"

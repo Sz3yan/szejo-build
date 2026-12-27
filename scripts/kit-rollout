@@ -1,0 +1,185 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+VERSION_RE = re.compile(r"^kit-v[0-9]+\.[0-9]+\.[0-9]+$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+KIT_PATH = ".szejo/kit.json"
+RETIRED_REPOS = frozenset({"szejo-ui", "Sz3yan/szejo-ui"})
+
+
+class RolloutError(Exception):
+    pass
+
+
+def git(repo_dir: Path, *args: str) -> str:
+    done = subprocess.run(["git", "-C", str(repo_dir), *args], capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise RolloutError(f"git {' '.join(args)} failed in {repo_dir}: {done.stderr.strip()}")
+    return done.stdout.strip()
+
+
+def uncommitted(repo_dir: Path) -> bool:
+    if not any((folder / ".git").exists() for folder in (repo_dir, *repo_dir.parents)):
+        return False
+    return bool(git(repo_dir, "status", "--porcelain", "--untracked-files=all", "--ignored", "--", KIT_PATH))
+
+
+def pinned(text: str, version: str, sha256: str) -> bool:
+    data = json.loads(text)
+    kit = data.get("kit") if isinstance(data, dict) else None
+    return isinstance(kit, dict) and kit.get("version") == version and kit.get("sha256") == sha256
+
+
+def validate_pin(version: str, sha256: str) -> None:
+    if not VERSION_RE.match(version):
+        raise RolloutError(f"version must match kit-vX.Y.Z: {version!r}")
+    if not HEX64_RE.match(sha256):
+        raise RolloutError("sha256 must be a 64-character lowercase hex digest")
+
+
+def repo_state(repo_dir: Path, version: str, sha256: str) -> dict[str, Any]:
+    name = repo_dir.name
+    if name in RETIRED_REPOS:
+        return {"repo": str(repo_dir), "name": name, "state": "retired-skipped"}
+    cfg_path = repo_dir / ".szejo" / "kit.json"
+    if not cfg_path.is_file():
+        return {"repo": str(repo_dir), "name": name, "state": "unconfigured"}
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    kit = data.get("kit") if isinstance(data, dict) else None
+    if not isinstance(kit, dict):
+        return {"repo": str(repo_dir), "name": name, "state": "unpinned"}
+    cur_v = kit.get("version", "")
+    cur_sha = kit.get("sha256", "")
+    if uncommitted(repo_dir):
+        return {"repo": str(repo_dir), "name": name, "state": "uncommitted", "target_version": version}
+    if cur_v == version and cur_sha == sha256:
+        return {"repo": str(repo_dir), "name": name, "state": "up-to-date", "version": cur_v}
+    return {
+        "repo": str(repo_dir),
+        "name": name,
+        "state": "behind",
+        "current_version": cur_v,
+        "target_version": version,
+    }
+
+
+def write_pin(repo_dir: Path, version: str, sha256: str) -> None:
+    cfg_path = repo_dir / KIT_PATH
+    data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    kit = dict(data.get("kit") or {})
+    kit["version"] = version
+    kit["sha256"] = sha256
+    kit.setdefault("repo", "Sz3yan/szejo-build")
+    data["kit"] = kit
+    cfg_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def bump_already_committed(repo_dir: Path, branch: str, version: str, sha256: str) -> bool:
+    if not git(repo_dir, "branch", "--list", branch):
+        return False
+    if git(repo_dir, "rev-parse", f"{branch}^") != git(repo_dir, "rev-parse", "HEAD"):
+        return False
+    return pinned(git(repo_dir, "show", f"{branch}:{KIT_PATH}"), version, sha256)
+
+
+def commit_bump(repo_dir: Path, branch: str, version: str, sha256: str) -> None:
+    cfg_path = repo_dir / KIT_PATH
+    previous = cfg_path.read_bytes()
+    git(repo_dir, "checkout", "-q", "--detach")
+    try:
+        write_pin(repo_dir, version, sha256)
+        git(repo_dir, "add", "--", KIT_PATH)
+        git(repo_dir, "commit", "-q", "-m", f"gate: bump shared kit to {version}", "--", KIT_PATH)
+    except BaseException:
+        cfg_path.write_bytes(previous)
+        git(repo_dir, "reset", "-q", "--", KIT_PATH)
+        raise
+    git(repo_dir, "checkout", "-q", "-B", branch)
+
+
+def open_bump_pr(repo_dir: Path, version: str, sha256: str) -> str:
+    if uncommitted(repo_dir):
+        raise RolloutError(f"{repo_dir}: {KIT_PATH} has uncommitted changes; commit or restore it, then rerun")
+    git(repo_dir, "var", "GIT_AUTHOR_IDENT")
+    git(repo_dir, "var", "GIT_COMMITTER_IDENT")
+    original = git(repo_dir, "branch", "--show-current") or git(repo_dir, "rev-parse", "HEAD")
+    branch = f"kit/bump-{version}"
+    try:
+        if bump_already_committed(repo_dir, branch, version, sha256):
+            git(repo_dir, "checkout", "-q", branch)
+        else:
+            commit_bump(repo_dir, branch, version, sha256)
+        git(repo_dir, "push", "-u", "origin", branch)
+        body = f"Automated kit rollout to {version} (sha256:{sha256})."
+        pr = subprocess.run(
+            [
+                "gh",
+                "pr",
+                "create",
+                "--title",
+                f"gate: bump shared kit to {version}",
+                "--body",
+                body,
+            ],
+            cwd=repo_dir,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if pr.returncode != 0:
+            raise RolloutError(f"gh pr create failed in {repo_dir}: {pr.stderr.strip()}")
+    except BaseException:
+        git(repo_dir, "checkout", "-q", original)
+        raise
+    return pr.stdout.strip()
+
+
+def apply_bump(repo_dir: Path, version: str, sha256: str, open_pr: bool) -> dict[str, Any]:
+    info = repo_state(repo_dir, version, sha256)
+    if info["state"] in ("retired-skipped", "up-to-date", "unconfigured"):
+        return info
+    if open_pr:
+        info["pr_url"] = open_bump_pr(repo_dir, version, sha256)
+    else:
+        write_pin(repo_dir, version, sha256)
+    info["updated"] = True
+    return info
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="kit-rollout", description="Check or bump .szejo/kit.json across consumer repos.")
+    sub = parser.add_subparsers(dest="action", required=True)
+    for name in ("status", "bump"):
+        cmd = sub.add_parser(name)
+        cmd.add_argument("--version", required=True)
+        cmd.add_argument("--sha256", required=True)
+        cmd.add_argument("--repo", action="append", required=True)
+        if name == "bump":
+            cmd.add_argument("--apply", action="store_true")
+            cmd.add_argument("--open-pr", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        validate_pin(args.version, args.sha256)
+        repos = [Path(p).resolve() for p in args.repo]
+        if args.action == "status" or not args.apply:
+            results = [repo_state(r, args.version, args.sha256) for r in repos]
+            print(json.dumps({"dry_run": args.action == "bump", "results": results}, indent=2))
+            return 0
+        results = [apply_bump(r, args.version, args.sha256, args.open_pr) for r in repos]
+        print(json.dumps({"dry_run": False, "results": results}, indent=2))
+        return 0
+    except (RolloutError, OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f"kit-rollout: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

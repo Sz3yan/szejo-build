@@ -20,7 +20,9 @@ Verify with `.szejo/verify/szb check [base]` or `.szejo/bin/szejo check`, from a
 | No secrets | gitleaks in `scripts/gate` |
 | No environment drift | `make check-environment` |
 | Guards have teeth | `scripts/probe`, `probes.json` |
-| Machine-readable evidence | `scripts/verdict` writes `verdict.json` |
+| Machine-readable evidence | `scripts/verdict` writes `verdict.json`; `scripts/merge-verdict` combines gate, checks, and review per HEAD SHA |
+| Versioned shared kit | `scripts/kit-release`, `scripts/kit-bootstrap`, `scripts/kit-rollout`, `.szejo/kit.json` |
+| Post-merge deploy smoke | `scripts/deploy-smoke`, `.szejo/smoke.json` |
 | Gate machinery and `tests/**` | `scripts/gate-protected` |
 | Sy-only paths wait for sy | `scripts/merge-class`, `.szejo/merge-class.json` |
 | Verification is harness-agnostic | `.szejo/verify/`; `tests/test_agent_text.py` bans `.claude/skills/` |
