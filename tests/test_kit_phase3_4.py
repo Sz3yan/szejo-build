@@ -253,8 +253,14 @@ def test_merge_verdict_enforces_strict_success_exact_head_and_zero_skips(tmp_pat
                     {
                         "name": "Cursor Bugbot",
                         "status": "completed",
-                        "conclusion": "neutral",
+                        "conclusion": "success",
                         "app": {"slug": "cursor"},
+                    },
+                    {
+                        "name": "Graphify",
+                        "status": "completed",
+                        "conclusion": "neutral",
+                        "app": {"slug": "graphify"},
                     },
                     {
                         "name": "Cursor Security Agent: Security Reviewer",
