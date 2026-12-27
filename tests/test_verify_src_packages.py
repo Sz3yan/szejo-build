@@ -1,19 +1,42 @@
 from __future__ import annotations
 
 import os
+import shutil
 import subprocess
+import sys
+from collections.abc import Sequence
+from pathlib import Path
 
 import pytest
 
 from test_gate_probes import MergeRun, commit, git, write
 
+GATE_PROTECTED = Path(__file__).resolve().parents[1] / "scripts" / "gate-protected"
 REFUSED = "adds to src/ outside the packages main already has"
+PACKAGE = ("src/szejo_bot/__init__.py",)
 
 
-def verify(tmp_path, package: str, added: str) -> subprocess.CompletedProcess[str]:
+def failing_git(folder: Path, pattern: str, once: bool = False) -> Path:
+    real = shutil.which("git")
+    fired = folder / "git-failed"
+    due = f'[ ! -e "{fired}" ]' if once else "true"
+    write(
+        folder,
+        "git",
+        f'#!/bin/sh\ncase "$*" in {pattern}) if {due}; then : > "{fired}"; exit 128; fi ;; esac\n'
+        f'exec "{real}" "$@"\n',
+    )
+    (folder / "git").chmod(0o755)
+    return fired
+
+
+def verify(
+    tmp_path: Path, added: str, base: Sequence[str] = PACKAGE, fail: str | None = None
+) -> subprocess.CompletedProcess[str]:
     merge = MergeRun(tmp_path, added)
     git(merge.work, "checkout", "-q", "main")
-    write(merge.work, f"src/{package}/__init__.py", "")
+    for name in base:
+        write(merge.work, name, "")
     write(merge.work, "scripts/gate-protected", "raise SystemExit(0)\n")
     commit(merge.work, "package")
     git(merge.work, "push", "-q", "origin", "main")
@@ -26,7 +49,8 @@ def verify(tmp_path, package: str, added: str) -> subprocess.CompletedProcess[st
         "PATH": f"{merge.bin}{os.pathsep}{os.environ['PATH']}",
         "GH_STUB_STATE": str(merge.state),
     }
-    return subprocess.run(
+    fired = failing_git(merge.bin, fail, once=True) if fail else None
+    result = subprocess.run(
         ["scripts/gate", "verify", "7"],
         cwd=merge.work,
         env=inherited | stubs,
@@ -34,23 +58,108 @@ def verify(tmp_path, package: str, added: str) -> subprocess.CompletedProcess[st
         text=True,
         check=False,
     )
+    assert fired is None or fired.exists(), result.stdout + result.stderr
+    return result
+
+
+def assert_refused(result: subprocess.CompletedProcess[str], added: str) -> None:
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert f"{REFUSED}, where Python would import it: {added}" in result.stderr
+    assert "verify: PASS" not in result.stdout
 
 
 @pytest.mark.parametrize(
-    ("package", "added"),
-    [("szejo", "src/szejo/builder.py"), ("szejo_bot", "src/szejo_bot/mainframe/new.py")],
+    ("base", "added"),
+    [
+        (("src/szejo/__init__.py",), "src/szejo/builder.py"),
+        (PACKAGE, "src/szejo_bot/mainframe/new.py"),
+        (("src/szejo_bot/mainframe/old.py",), "src/szejo_bot/mainframe/new.py"),
+        (("src/space/deep/module.py",), "src/space/new.py"),
+        (("src/caf\u00e9/module.py",), "src/caf\u00e9/new.py"),
+    ],
 )
-def test_a_new_file_inside_a_package_main_has_is_verified(tmp_path, package, added):
-    result = verify(tmp_path, package, added)
+def test_a_new_file_inside_a_package_main_has_is_verified(tmp_path, base, added):
+    result = verify(tmp_path, added, base)
     assert REFUSED not in result.stderr, result.stderr
     assert result.returncode == 0, result.stdout + result.stderr
 
 
 @pytest.mark.parametrize(
     "added",
-    ["src/json.py", "src/requests/__init__.py", "src/Szejo_bot/x.py", "src/szejo_botx/x.py"],
+    [
+        "src/sitecustomize.py",
+        "src/brand_new/__init__.py",
+        "src/json.py",
+        "src/requests/__init__.py",
+        "src/Szejo_bot/x.py",
+        "src/szejo_botx/x.py",
+        "src/szejo\nszejo_bot/x.py",
+        "src/brand_new\nszejo_bot/x.py",
+    ],
 )
 def test_a_new_import_name_under_src_waits_for_sy(tmp_path, added):
-    result = verify(tmp_path, "szejo_bot", added)
+    assert_refused(verify(tmp_path, added), added)
+
+
+@pytest.mark.parametrize(
+    ("base", "added"),
+    [
+        ("src/sitecustomize/note.txt", "src/sitecustomize/__init__.py"),
+        ("src/data/readme.txt", "src/data/payload.py"),
+        ("src/data/deep/readme.txt", "src/data/deep/payload.py"),
+        ("src/data/module.PY", "src/data/payload.py"),
+        ("src/data/module.py.txt", "src/data/payload.py"),
+        ("src/data.py", "src/data/__init__.py"),
+    ],
+)
+def test_a_directory_without_python_code_is_not_a_package(tmp_path, base, added):
+    assert_refused(verify(tmp_path, added, (*PACKAGE, base)), added)
+
+
+@pytest.mark.parametrize(
+    ("added", "fail"),
+    [
+        ("src/json.py", '"diff "*"--diff-filter=A"*'),
+        ("conftest.py", '"diff "*"--diff-filter=A"*'),
+        ("src/szejo_bot/x.py", '"ls-tree -r "*'),
+        ("src/szejo_bot/x.py", '"ls-tree "*" -- scripts/gate-protected"'),
+        ("src/szejo_bot/x.py", '"ls-tree "*" -- scripts/gate"'),
+    ],
+)
+def test_a_failed_git_listing_fails_verify(tmp_path, added, fail):
+    result = verify(tmp_path, added, fail=fail)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "verify: FAIL" in result.stderr
+    assert "verify: PASS" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "added", ["d\u00e9/conftest.py", "d\u00e9/pyproject.toml", "d\u00e9/pytest.ini"]
+)
+def test_test_configuration_under_a_quoted_path_is_refused(tmp_path, added):
+    result = verify(tmp_path, added)
     assert result.returncode == 3, result.stdout + result.stderr
-    assert f"{REFUSED}, where Python would import it: {added}" in result.stderr
+    assert f"test configuration that main lacks: {added}" in result.stderr
+
+
+@pytest.mark.parametrize("fail", ['"show "*', '"ls-tree "*'])
+def test_gate_protected_fails_when_it_cannot_read_pyproject(tmp_path, fail):
+    repo, stubs = tmp_path / "repo", tmp_path / "bin"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    write(repo, "pyproject.toml", '[tool.ruff.lint]\nselect = ["E", "BLE"]\n')
+    commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "pr")
+    write(repo, "pyproject.toml", '[tool.ruff.lint]\nselect = ["E"]\n')
+    commit(repo, "change")
+    fired = failing_git(stubs, fail)
+    result = subprocess.run(
+        [sys.executable, str(GATE_PROTECTED), "main", "pr"],
+        cwd=repo,
+        env=os.environ | {"PATH": f"{stubs}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert fired.exists()
+    assert result.returncode != 0, result.stdout + result.stderr

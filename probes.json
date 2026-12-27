@@ -636,8 +636,8 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "grep -iE -e \"$configs\"",
-          "new": "grep -E -e \"$configs\""
+          "old": "grep -ziE -e \"$configs\"",
+          "new": "grep -zE -e \"$configs\""
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_verify_refuses_test_configuration_the_base_branch_does_not_have"
@@ -669,11 +669,88 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "grep -qxF -- \"${rest%%/*}\" <<<\"$packages\"",
-          "new": "grep -qxF -- \"szejo\" <<<\"${rest%%/*}\""
+          "old": "has_python_under \"src/${rest%%/*}/\"",
+          "new": "has_python_under \"src/szejo/\""
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py"
+    },
+    {
+      "name": "a directory without Python code counts as a package",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "if [[ $entry == \"$dir\"*.py ]]; then",
+          "new": "if [[ $entry == \"$dir\"* ]]; then"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_a_directory_without_python_code_is_not_a_package"
+    },
+    {
+      "name": "a failed added-file listing is read as empty",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "|| { echo \"verify: could not list the files the PR head adds\" >&2; return 1; }",
+          "new": "|| :"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_a_failed_git_listing_fails_verify"
+    },
+    {
+      "name": "a failed base listing is read as empty",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "|| { echo \"verify: could not list the files on ${default_branch}\" >&2; return 1; }",
+          "new": "|| :"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_a_failed_git_listing_fails_verify"
+    },
+    {
+      "name": "a failed lookup of the base verifier is read as absent",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "present=$(git ls-tree --name-only \"$base\" -- scripts/gate-protected) || return 1",
+          "new": "present=$(git ls-tree --name-only \"$base\" -- scripts/gate-protected) || :"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_a_failed_git_listing_fails_verify"
+    },
+    {
+      "name": "a failed lookup of a trusted gate file is read as absent",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "present=$(git ls-tree --name-only \"$base\" -- \"$path\") || return 1",
+          "new": "present=$(git ls-tree --name-only \"$base\" -- \"$path\") || :"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_a_failed_git_listing_fails_verify"
+    },
+    {
+      "name": "verify reads quoted paths for new test configuration",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "git diff -z --name-only --no-renames --diff-filter=A \"$base\" HEAD > \"$work/added-files\"",
+          "new": "git diff --name-only --no-renames --diff-filter=A \"$base\" HEAD | tr '\\n' '\\0' > \"$work/added-files\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_test_configuration_under_a_quoted_path_is_refused"
+    },
+    {
+      "name": "gate-protected reads a failed git show as a missing file",
+      "edits": [
+        {
+          "file": "scripts/gate-protected",
+          "old": "    return git(\"show\", f\"{ref}:{path}\")\n",
+          "new": "    return subprocess.run([\"git\", \"show\", f\"{ref}:{path}\"], capture_output=True, text=True).stdout or None\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_gate_protected_fails_when_it_cannot_read_pyproject"
     }
   ]
 }

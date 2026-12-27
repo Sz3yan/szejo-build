@@ -249,6 +249,16 @@ verify_pr() {
   echo "verify: PASS for ${sha:0:7} in a clean clone with the trusted gate from ${default_branch}"
 }
 
+has_python_under() {
+  local dir=$1 listing=$2 entry
+  while IFS= read -r -d '' entry; do
+    if [[ $entry == "$dir"*.py ]]; then
+      return 0
+    fi
+  done < "$listing"
+  return 1
+}
+
 verify_in_clone() {
   local number=$1 sha=$2 work=$3 base changed=0 path
   git clone --quiet --depth 300 --no-single-branch "$(git remote get-url origin)" "$work/tree" || return 1
@@ -262,7 +272,9 @@ verify_in_clone() {
   no_stray_makefile || return 3
   base="origin/${default_branch}"
   git merge-base "$base" HEAD >/dev/null || { echo "verify: branch is too far behind ${default_branch}; rebase it" >&2; return 1; }
-  if git cat-file -e "${base}:scripts/gate-protected" 2>/dev/null; then
+  local present
+  present=$(git ls-tree --name-only "$base" -- scripts/gate-protected) || return 1
+  if [ -n "$present" ]; then
     git show "${base}:scripts/gate-protected" > "$work/gate-protected" || return 1
     python3 -I "$work/gate-protected" "$base" HEAD || changed=$?
     if [ "$changed" -ne 0 ]; then
@@ -273,32 +285,39 @@ verify_in_clone() {
     echo "verify: ${default_branch} has no gate-protected yet; this PR introduces the verifier" >&2
   fi
   for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/verify-smoke scripts/live-bot scripts/merge-class scripts/verdict scripts/probe probes.json .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile GNUmakefile makefile .githooks; do
-    if git cat-file -e "${base}:${path}" 2>/dev/null; then
+    present=$(git ls-tree --name-only "$base" -- "$path") || return 1
+    if [ -n "$present" ]; then
       git checkout --quiet "$base" -- "$path" || return 1
     fi
   done
-  local packages shadows="" file rest
-  packages=$(git ls-tree -d --name-only "$base" src/ | sed 's#^src/##')
+  git ls-tree -r -z --name-only "$base" > "$work/base-files" \
+    || { echo "verify: could not list the files on ${default_branch}" >&2; return 1; }
+  git diff -z --name-only --no-renames --diff-filter=A "$base" HEAD > "$work/added-files" \
+    || { echo "verify: could not list the files the PR head adds" >&2; return 1; }
+  local shadows="" file rest
   while IFS= read -r -d '' file; do
+    case "$file" in src|src/*) ;; *) continue ;; esac
     rest=${file#src/}
-    if [ "$rest" != "${rest#*/}" ] && grep -qxF -- "${rest%%/*}" <<<"$packages"; then
+    if [ "$rest" != "${rest#*/}" ] && has_python_under "src/${rest%%/*}/" "$work/base-files"; then
       continue
     fi
     shadows+="${shadows:+ }$file"
-  done < <(git diff -z --name-only --no-renames --diff-filter=A "$base" HEAD -- src)
+  done < "$work/added-files"
   if [ -n "$shadows" ]; then
     echo "verify: the PR head adds to src/ outside the packages ${default_branch} already has, where Python would import it: $shadows" >&2
     return 3
   fi
-  local configs='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|\.?ruff\.toml|\.?mypy\.ini)$' added
-  added=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD | { grep -iE -e "$configs" -e '(^|/)pyproject\.toml$' || true; })
-  if [ -n "$added" ]; then
-    echo "verify: the PR head has test configuration that ${default_branch} lacks: $(echo $added)" >&2
+  local configs='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|\.?ruff\.toml|\.?mypy\.ini)$'
+  grep -ziE -e "$configs" -e '(^|/)pyproject\.toml$' "$work/added-files" > "$work/added-configs" || [ $? -eq 1 ] || return 1
+  if [ -s "$work/added-configs" ]; then
+    echo "verify: the PR head has test configuration that ${default_branch} lacks: $(tr '\0' ' ' < "$work/added-configs")" >&2
     return 3
   fi
-  while IFS= read -r path; do
-    git checkout --quiet "$base" -- "$path" || return 1
-  done < <(git ls-tree -r --name-only "$base" | { grep -iE "$configs" || true; })
+  grep -ziE "$configs" "$work/base-files" > "$work/base-configs" || [ $? -eq 1 ] || return 1
+  local config
+  while IFS= read -r -d '' config; do
+    git checkout --quiet "$base" -- "$config" || return 1
+  done < "$work/base-configs"
   git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am "verify: trusted gate from ${default_branch}" || return 1
   unset PYTHONPATH PYTHONHOME
   scripts/verify-bootstrap "$work/venv" || return 1
