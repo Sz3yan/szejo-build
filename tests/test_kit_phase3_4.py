@@ -484,7 +484,7 @@ def test_gate_protected_respects_kit_json_sy_only_paths(tmp_path: Path) -> None:
     repo.mkdir()
     git(repo, "init", "-q")
     git(repo, "config", "user.name", "Test")
-    git(repo, "config", "user.email", "test@example.com")
+    git(repo, "config", "user.email", "test")
     (repo / ".szejo").mkdir()
     (repo / ".szejo" / "kit.json").write_text(
         json.dumps({"schema": "szejo.kit-config", "version": 1, "sy_only_dirs": ["auth"]}),
@@ -649,7 +649,7 @@ def test_kit_bootstrap_and_deploy_smoke_fail_closed_without_their_config(tmp_pat
 def test_kit_config_from_a_ref_defaults_only_when_that_ref_has_no_config(tmp_path: Path) -> None:
     git(tmp_path, "init", "-q", "-b", "main")
     git(tmp_path, "config", "user.name", "Test")
-    git(tmp_path, "config", "user.email", "test@example.com")
+    git(tmp_path, "config", "user.email", "test")
     git(tmp_path, "commit", "-q", "--allow-empty", "-m", "base")
     absent = run_script("kit-config", "get", "merge_policy", "--git-ref", "main", cwd=tmp_path)
     assert (absent.returncode, absent.stdout.strip()) == (0, "classify")
@@ -664,7 +664,7 @@ def set_base_kit_config(run: MergeRun, text: str) -> None:
     git(run.work, "checkout", "-q", "main")
     (run.work / ".szejo" / "kit.json").write_text(text, encoding="utf-8")
     git(run.work, "add", "-f", ".szejo/kit.json")
-    git(run.work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "kit")
+    git(run.work, "-c", "user.name=t", "-c", "user.email=t", "commit", "-qm", "kit")
     git(run.work, "push", "-q", "origin", "main")
     git(run.work, "checkout", "-q", "pr")
 
@@ -764,7 +764,7 @@ def written_verdict(tmp_path: Path, merge_class: str) -> tuple[Path, str]:
         "-c",
         "user.name=t",
         "-c",
-        "user.email=t@example.com",
+        "user.email=t",
         "commit",
         "-q",
         "--allow-empty",
@@ -1065,7 +1065,7 @@ def test_kit_rollout_commits_with_the_consumer_s_own_identity(tmp_path: Path) ->
     git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
     git(tmp_path, "clone", "-q", str(origin), str(repo))
     git(repo, "config", "user.name", "Consumer")
-    git(repo, "config", "user.email", "consumer@example.com")
+    git(repo, "config", "user.email", "consumer")
     pin = {"version": "kit-v0.1.0", "sha256": SHA_A}
     write(repo, ".szejo/kit.json", json.dumps({"kit": pin}))
     git(repo, "add", ".")
@@ -1087,7 +1087,7 @@ def test_kit_rollout_commits_with_the_consumer_s_own_identity(tmp_path: Path) ->
     )
     assert result.returncode == 0, result.stderr
     identity = git(repo, "log", "-1", "--format=%an <%ae>|%cn <%ce>", "kit/bump-kit-v0.2.0")
-    assert identity == "Consumer <consumer@example.com>|Consumer <consumer@example.com>"
+    assert identity == "Consumer <consumer>|Consumer <consumer>"
 
 
 def pinned_consumer(tmp_path: Path) -> tuple[Path, dict[str, str]]:
@@ -1096,7 +1096,7 @@ def pinned_consumer(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     git(tmp_path, "clone", "-q", str(origin), str(repo))
     write(repo, ".szejo/kit.json", json.dumps({"kit": {"version": "kit-v0.1.0", "sha256": SHA_A}}))
     git(repo, "add", ".")
-    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t", "commit", "-q", "-m", "base")
     git(repo, "config", "user.useConfigOnly", "true")
     write(bin_dir, "gh", "#!/bin/sh\necho https://example.com/pr/1\n")
     (bin_dir / "gh").chmod(0o755)
@@ -1113,7 +1113,7 @@ def pinned_consumer(tmp_path: Path) -> tuple[Path, dict[str, str]]:
 
 def give_identity(repo: Path) -> None:
     git(repo, "config", "user.name", "Consumer")
-    git(repo, "config", "user.email", "consumer@example.com")
+    git(repo, "config", "user.email", "consumer")
 
 
 def rollout(repo: Path, env: dict[str, str], *action: str) -> subprocess.CompletedProcess[str]:
