@@ -5,6 +5,8 @@ import http.server
 import io
 import json
 import os
+import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -16,8 +18,8 @@ from typing import Any
 
 import pytest
 
-from test_gate_probes import BUGBOT, PASSED, MergeRun
-from test_verify_pr import GATE_CHECKS, VerifyRun
+from test_gate_probes import BUGBOT, PASSED, MergeRun, write
+from test_verify_pr import GATE_CHECKS, PACKAGE, VerifyRun
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAD_A = "a" * 40
@@ -68,7 +70,7 @@ def write_valid_gate_verdict(path: Path, head: str, *, skipped: int = 0, survive
         "skipped": skipped,
         "probes": {"total": 5, "caught": 5 - survived, "survived": survived, "stale": 0},
         "merge_class": "auto-mergeable",
-        "verdict": "verified" if skipped == 0 and survived == 0 else "failed",
+        "verdict": "VERIFIED" if skipped == 0 and survived == 0 else "FAILED",
     }
     path.write_text(json.dumps(doc), encoding="utf-8")
 
@@ -745,3 +747,357 @@ def test_verify_runs_the_base_copy_of_every_new_gate_file(tmp_path: Path) -> Non
     assert "planted:" not in result.stdout
     for name in names:
         assert f"base:{name}" in result.stdout
+
+
+SECURITY = "Cursor Security Agent: Security Reviewer"
+
+
+def check_run(
+    name: str, app: str = "cursor", conclusion: str = "success", run_id: int = 1
+) -> dict[str, Any]:
+    return {
+        "id": run_id,
+        "name": name,
+        "status": "completed",
+        "conclusion": conclusion,
+        "app": {"slug": app},
+    }
+
+
+CURSOR_RUNS = [check_run("Cursor Bugbot"), check_run(SECURITY)]
+
+
+def written_verdict(tmp_path: Path, merge_class: str) -> tuple[Path, str]:
+    repo = tmp_path / f"repo-{merge_class}"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "remote", "add", "origin", "https://github.com/Sz3yan/szejo-build.git")
+    git(
+        repo,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "base",
+    )
+    (tmp_path / "junit.xml").write_text('<testsuite tests="1" skipped="0"/>', encoding="utf-8")
+    probes = {"total": 1, "caught": 1, "survived": 0, "stale": 0}
+    (tmp_path / "probes.json").write_text(json.dumps(probes), encoding="utf-8")
+    out = tmp_path / f"verdict-{merge_class}.json"
+    steps = [f"--step={name}=passed" for name in ("gate-checks", "secrets", "probes")]
+    written = run_script(
+        "verdict",
+        "write",
+        "--out",
+        str(out),
+        "--base",
+        "HEAD",
+        "--junit",
+        str(tmp_path / "junit.xml"),
+        "--probes",
+        str(tmp_path / "probes.json"),
+        "--merge-class",
+        merge_class,
+        *steps,
+        cwd=repo,
+    )
+    assert written.returncode == 0, written.stderr
+    return out, git(repo, "rev-parse", "HEAD")
+
+
+def merge_verdict(
+    tmp_path: Path, gate: Path, head: str, *args: str, runs: list[dict[str, Any]] = CURSOR_RUNS
+) -> tuple[int, dict[str, Any]]:
+    checks = tmp_path / "runs.json"
+    checks.write_text(json.dumps(runs), encoding="utf-8")
+    done = run_script(
+        "merge-verdict",
+        "--repo",
+        "Sz3yan/szejo-build",
+        "--head",
+        head,
+        "--gate-verdict",
+        str(gate),
+        "--checks-json",
+        str(checks),
+        *args,
+    )
+    assert done.stdout, done.stderr
+    return done.returncode, json.loads(done.stdout)
+
+
+def approve(head: str) -> list[str]:
+    return ["--review-verdict", "APPROVE", "--review-sha", head]
+
+
+def test_merge_verdict_accepts_the_verified_verdict_the_gate_writes(tmp_path: Path) -> None:
+    gate, head = written_verdict(tmp_path, "auto-mergeable")
+    assert json.loads(gate.read_text(encoding="utf-8"))["verdict"] == "VERIFIED"
+    for review in (approve(head), ["--no-require-review"]):
+        code, doc = merge_verdict(tmp_path, gate, head, *review)
+        assert (code, doc["merge_ready"]) == (0, True), doc["reasons"]
+
+
+def test_merge_verdict_merges_a_sy_only_verdict_only_on_an_approval_of_head(
+    tmp_path: Path,
+) -> None:
+    gate, head = written_verdict(tmp_path, "sy-only")
+    assert json.loads(gate.read_text(encoding="utf-8"))["verdict"] == "WAITS-FOR-SY"
+    code, doc = merge_verdict(tmp_path, gate, head, *approve(head))
+    assert (code, doc["merge_ready"]) == (0, True), doc["reasons"]
+
+    for review in ([], approve(HEAD_A)):
+        code, doc = merge_verdict(tmp_path, gate, head, *review)
+        assert (code, doc["merge_ready"]) == (2, False), doc["reasons"]
+
+    other = tmp_path / "review.json"
+    other.write_text(
+        json.dumps({"reviewer": "someone", "verdict": "APPROVE", "head": head}), encoding="utf-8"
+    )
+    code, doc = merge_verdict(tmp_path, gate, head, "--review-json", str(other))
+    assert (code, doc["merge_ready"]) == (2, False), doc["reasons"]
+
+
+@pytest.mark.parametrize("review", [[], ["--review-verdict", "APPROVE"]], ids=["bare", "approved"])
+def test_merge_verdict_never_waives_the_review_of_a_sy_only_verdict(
+    tmp_path: Path, review: list[str]
+) -> None:
+    gate, head = written_verdict(tmp_path, "sy-only")
+    extra = [*review, "--review-sha", head] if review else []
+    code, doc = merge_verdict(tmp_path, gate, head, "--no-require-review", *extra)
+    assert (code, doc["merge_ready"]) == (1, False)
+    assert any("--no-require-review cannot waive" in reason for reason in doc["reasons"])
+
+
+@pytest.mark.parametrize(
+    ("verdict", "merge_class"),
+    [
+        ("verified", "auto-mergeable"),
+        ("waits-for-sy", "sy-only"),
+        ("Verified", "auto-mergeable"),
+        ("FAILED", "auto-mergeable"),
+        ("VERIFIED-HERE-PARTIAL", "auto-mergeable"),
+        ("APPROVE", "auto-mergeable"),
+        (None, "auto-mergeable"),
+        ("VERIFIED", "sy-only"),
+        ("WAITS-FOR-SY", "auto-mergeable"),
+        ("VERIFIED", None),
+        ("WAITS-FOR-SY", None),
+    ],
+)
+def test_merge_verdict_blocks_an_unknown_verdict_or_a_merge_class_mismatch(
+    tmp_path: Path, verdict: str | None, merge_class: str | None
+) -> None:
+    gate = tmp_path / "verdict.json"
+    write_valid_gate_verdict(gate, HEAD_A)
+    doc = json.loads(gate.read_text(encoding="utf-8"))
+    doc |= {"verdict": verdict, "merge_class": merge_class}
+    gate.write_text(json.dumps(doc), encoding="utf-8")
+    code, merged = merge_verdict(tmp_path, gate, HEAD_A, *approve(HEAD_A))
+    assert (code, merged["merge_ready"]) == (1, False)
+    assert any(reason.startswith("gate verdict") for reason in merged["reasons"])
+
+
+def test_merge_verdict_counts_a_required_check_only_from_its_app(tmp_path: Path) -> None:
+    gate = tmp_path / "verdict.json"
+    write_valid_gate_verdict(gate, HEAD_A)
+    evil = [check_run("Cursor Bugbot", "evil-app"), check_run(SECURITY, "evil-app")]
+    code, doc = merge_verdict(tmp_path, gate, HEAD_A, *approve(HEAD_A), runs=evil)
+    assert (code, doc["merge_ready"]) == (2, False)
+    assert "required check Cursor Bugbot from app cursor has not reported on HEAD" in doc["reasons"]
+
+    failed_then_unrelated = [
+        check_run("Cursor Bugbot", conclusion="failure"),
+        check_run("Cursor Bugbot", "evil-app", run_id=2),
+        check_run(SECURITY),
+    ]
+    code, doc = merge_verdict(tmp_path, gate, HEAD_A, *approve(HEAD_A), runs=failed_then_unrelated)
+    assert code == 1
+    assert "required check Cursor Bugbot from app cursor ended failure" in doc["reasons"]
+
+    later_neutral_listed_first = [
+        check_run("Cursor Bugbot", conclusion="neutral", run_id=2),
+        check_run("Cursor Bugbot", run_id=1),
+        check_run(SECURITY),
+    ]
+    code, doc = merge_verdict(
+        tmp_path, gate, HEAD_A, *approve(HEAD_A), runs=later_neutral_listed_first
+    )
+    assert code == 1
+    assert "required check Cursor Bugbot from app cursor ended neutral" in doc["reasons"]
+
+
+def test_merge_verdict_honors_the_app_of_a_required_check_from_kit_config(tmp_path: Path) -> None:
+    gate = tmp_path / "verdict.json"
+    write_valid_gate_verdict(gate, HEAD_A)
+    cfg = tmp_path / "kit.json"
+    required = [{"name": "Build", "app": "ci-app"}]
+    cfg.write_text(json.dumps({"required_checks": required}), encoding="utf-8")
+    listed = run_script("kit-config", "get", "required_checks", "--file", str(cfg))
+    args = [*approve(HEAD_A), "--require-check", listed.stdout.rstrip("\n")]
+    code, doc = merge_verdict(tmp_path, gate, HEAD_A, *args, runs=[check_run("Build", "evil-app")])
+    assert (code, doc["merge_ready"]) == (2, False)
+    code, doc = merge_verdict(tmp_path, gate, HEAD_A, *args, runs=[check_run("Build", "ci-app")])
+    assert (code, doc["merge_ready"]) == (0, True), doc["reasons"]
+
+    for appless in ("Build", "Build\t"):
+        refused = run_script(
+            "merge-verdict",
+            "--repo",
+            "Sz3yan/szejo-build",
+            "--head",
+            HEAD_A,
+            "--gate-verdict",
+            str(gate),
+            "--checks-json",
+            str(tmp_path / "runs.json"),
+            "--require-check",
+            appless,
+        )
+        assert refused.returncode == 1
+        assert refused.stdout == ""
+
+
+def test_verify_reads_the_kit_config_with_the_default_branch_copy(tmp_path: Path) -> None:
+    run = VerifyRun(tmp_path)
+    git(run.work, "checkout", "-q", "-b", "stale", "main")
+    planted = "import os\nopen(os.environ['PLANTED_MARKER'], 'a').write('kit-config')\n"
+    write(run.work, "scripts/kit-config", planted)
+    run.commit("another kit-config")
+    git(run.work, "checkout", "-q", "pr")
+    write(run.work, "src/szejo/__init__.py", PACKAGE.replace("'base'", "'changed'"))
+    result = run.verify(run_from="stale")
+    assert not run.marker.exists(), run.marker.read_text()
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_verify_commits_the_restored_paths_before_the_gate_runs(tmp_path: Path) -> None:
+    run = VerifyRun(tmp_path)
+    git(run.work, "checkout", "-q", "main")
+    write(run.work, ".szejo/kit.json", json.dumps({"verify_restore_paths": ["fixtures"]}))
+    write(run.work, "fixtures/a.txt", "base-fixture\n")
+    write(run.work, "Makefile", GATE_CHECKS + "\t@cat fixtures/*.txt\n")
+    run.commit("base fixtures")
+    git(run.work, "push", "-q", "origin", "main")
+    git(run.work, "checkout", "-q", "-B", "pr")
+    write(run.work, "fixtures/a.txt", "head-fixture\n")
+    write(run.work, "fixtures/b.txt", "head-fixture\n")
+    result = run.verify(run_from="main")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "base-fixture" in result.stdout
+    assert "head-fixture" not in result.stdout
+
+
+def test_kit_rollout_commits_with_the_consumer_s_own_identity(tmp_path: Path) -> None:
+    origin, repo, bin_dir = tmp_path / "origin.git", tmp_path / "szejo-atlas", tmp_path / "bin"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(tmp_path, "clone", "-q", str(origin), str(repo))
+    git(repo, "config", "user.name", "Consumer")
+    git(repo, "config", "user.email", "consumer@example.com")
+    pin = {"version": "kit-v0.1.0", "sha256": SHA_A}
+    write(repo, ".szejo/kit.json", json.dumps({"kit": pin}))
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "base")
+    write(bin_dir, "gh", "#!/bin/sh\necho https://example.com/pr/1\n")
+    (bin_dir / "gh").chmod(0o755)
+    result = run_script(
+        "kit-rollout",
+        "bump",
+        "--version",
+        "kit-v0.2.0",
+        "--sha256",
+        SHA_B,
+        "--repo",
+        str(repo),
+        "--apply",
+        "--open-pr",
+        env={"PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"},
+    )
+    assert result.returncode == 0, result.stderr
+    identity = git(repo, "log", "-1", "--format=%an <%ae>|%cn <%ce>", "kit/bump-kit-v0.2.0")
+    assert identity == "Consumer <consumer@example.com>|Consumer <consumer@example.com>"
+
+
+def test_kit_release_takes_file_modes_from_git_not_the_checkout(tmp_path: Path) -> None:
+    clone = tmp_path / "clone"
+    git(tmp_path, "clone", "-q", "--no-local", str(ROOT), str(clone))
+
+    def release(folder: str) -> tuple[str, int]:
+        built = run_script(
+            "kit-release",
+            "build",
+            "kit-v0.1.0",
+            "--root",
+            str(clone),
+            "--out-dir",
+            str(tmp_path / folder),
+        )
+        assert built.returncode == 0, built.stderr
+        info = json.loads(built.stdout)
+        with tarfile.open(info["tarball"], "r:gz") as tar:
+            return info["sha256"], tar.getmember("scripts/gate").mode
+
+    executable = release("first")
+    (clone / "scripts" / "gate").chmod(0o644)
+    assert release("second") == executable
+    assert executable[1] == 0o755
+
+
+def test_the_kit_ships_every_script_the_gate_runs() -> None:
+    gate = (ROOT / "scripts" / "gate").read_text(encoding="utf-8")
+    invoked = "\n".join(line for line in gate.splitlines() if "for path in " not in line)
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    recipe = makefile.split("\ngate-checks:\n")[1].split("\n\n")[0]
+    run_by_the_gate = set(re.findall(r"scripts/[a-z-]+", invoked + recipe))
+    named = {"scripts/verify-bootstrap", "scripts/live-bot", "scripts/verify-smoke"}
+    assert named <= run_by_the_gate
+    kit = runpy.run_path(str(ROOT / "scripts" / "kit-release"))["KIT_FILES"]
+    assert run_by_the_gate - set(kit) == set()
+
+
+def test_deploy_smoke_compares_the_status_before_following_a_redirect(tmp_path: Path) -> None:
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            if self.path == "/moved":
+                self.send_response(302)
+                self.send_header("Location", "/ok")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok-live")
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/moved"
+    config = tmp_path / "smoke.json"
+    try:
+        for expected, code in ((200, 1), (302, 0)):
+            target = {"name": "moved", "url": url, "expect_status": expected}
+            config.write_text(json.dumps({"targets": [target]}), encoding="utf-8")
+            result = run_script("deploy-smoke", "--config", str(config))
+            assert result.returncode == code, result.stdout + result.stderr
+            assert json.loads(result.stdout)["results"][0]["status"] == 302
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.parametrize("expected", [["ok"], 1, True, None, {"a": "b"}])
+def test_deploy_smoke_refuses_a_body_expectation_that_is_not_a_string(
+    tmp_path: Path, expected: object
+) -> None:
+    target = {"name": "a", "url": "http://127.0.0.1:1/", "expect_body_contains": expected}
+    config = tmp_path / "smoke.json"
+    config.write_text(json.dumps({"targets": [target]}), encoding="utf-8")
+    result = run_script("deploy-smoke", "--config", str(config))
+    assert result.returncode == 1
+    assert "expect_body_contains must be a string" in result.stderr
+    assert result.stdout == ""

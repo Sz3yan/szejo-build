@@ -67,18 +67,7 @@ def apply_bump(repo_dir: Path, version: str, sha256: str, open_pr: bool) -> dict
         subprocess.run(["git", "-C", str(repo_dir), "checkout", "-B", branch], check=True)
         subprocess.run(["git", "-C", str(repo_dir), "add", ".szejo/kit.json"], check=True)
         subprocess.run(
-            [
-                "git",
-                "-C",
-                str(repo_dir),
-                "-c",
-                "user.name=Sze Yan",
-                "-c",
-                "user.email=dev@sz3yan.com",
-                "commit",
-                "-m",
-                f"gate: bump shared kit to {version}",
-            ],
+            ["git", "-C", str(repo_dir), "commit", "-m", f"gate: bump shared kit to {version}"],
             check=True,
         )
         subprocess.run(["git", "-C", str(repo_dir), "push", "-u", "origin", branch], check=True)

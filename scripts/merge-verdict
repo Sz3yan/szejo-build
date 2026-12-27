@@ -14,9 +14,15 @@ VERSION = 1
 HEX_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 REQUIRED_GATE_STEPS = ("gate-checks", "secrets", "probes")
 DEFAULT_REQUIRED_CHECKS = (
-    "Cursor Bugbot",
-    "Cursor Security Agent: Security Reviewer",
+    {"name": "Cursor Bugbot", "app": "cursor"},
+    {"name": "Cursor Security Agent: Security Reviewer", "app": "cursor"},
 )
+AUTO = "auto-mergeable"
+SY_ONLY = "sy-only"
+VERIFIED = "VERIFIED"
+WAITS = "WAITS-FOR-SY"
+CLASS_FOR_VERDICT = {VERIFIED: AUTO, WAITS: SY_ONLY}
+ADVERSARIAL_REVIEWER = "DR DOOM"
 MERGEABLE = 0
 BLOCKED = 1
 PENDING = 2
@@ -91,8 +97,13 @@ def evaluate_gate(doc: Any, head: str) -> tuple[str, list[str], dict[str, Any]]:
             reasons.append("gate probes.total must be > 0")
         if survived != 0 or stale != 0:
             reasons.append(f"gate probes had survived={survived}, stale={stale}")
-    if doc.get("verdict") not in ("verified", "waits-for-sy"):
-        reasons.append(f"gate verdict is {doc.get('verdict')!r}")
+    verdict = doc.get("verdict")
+    if not isinstance(verdict, str) or verdict not in CLASS_FOR_VERDICT:
+        reasons.append(f"gate verdict is {verdict!r}")
+    elif doc.get("merge_class") != CLASS_FOR_VERDICT[verdict]:
+        reasons.append(
+            f"gate verdict {verdict} needs merge_class {CLASS_FOR_VERDICT[verdict]}, got {doc.get('merge_class')!r}"
+        )
     summary = {
         "head": doc.get("head"),
         "verdict": doc.get("verdict"),
@@ -105,11 +116,11 @@ def evaluate_gate(doc: Any, head: str) -> tuple[str, list[str], dict[str, Any]]:
 
 def evaluate_checks(
     runs: list[dict[str, Any]],
-    required: list[str],
+    required: list[dict[str, str]],
 ) -> tuple[str, list[str], list[dict[str, str]]]:
     blocked_reasons: list[str] = []
     pending_reasons: list[str] = []
-    by_name: dict[str, dict[str, str]] = {}
+    latest: dict[tuple[str, str], tuple[int, dict[str, str]]] = {}
     normalized: list[dict[str, str]] = []
     for run in runs:
         if not isinstance(run, dict):
@@ -121,7 +132,10 @@ def evaluate_checks(
         app = str(app_obj.get("slug") if isinstance(app_obj, dict) else (app_obj or "-"))
         entry = {"name": name, "app": app, "status": status, "conclusion": conclusion}
         normalized.append(entry)
-        by_name[name] = entry
+        run_id = run.get("id")
+        order = run_id if isinstance(run_id, int) else 0
+        if (name, app) not in latest or order >= latest[(name, app)][0]:
+            latest[(name, app)] = (order, entry)
         if status != "completed":
             pending_reasons.append(f"check {name} is {status}")
         elif conclusion != "success":
@@ -129,13 +143,16 @@ def evaluate_checks(
     if not normalized:
         pending_reasons.append("no check runs reported yet for HEAD")
     for req in required:
-        entry = by_name.get(req)
-        if entry is None:
-            pending_reasons.append(f"required check {req} has not reported on HEAD")
-        elif entry["status"] != "completed":
-            pending_reasons.append(f"required check {req} is {entry['status']}")
+        label = f"required check {req['name']} from app {req['app']}"
+        found = latest.get((req["name"], req["app"]))
+        if found is None:
+            pending_reasons.append(f"{label} has not reported on HEAD")
+            continue
+        entry = found[1]
+        if entry["status"] != "completed":
+            pending_reasons.append(f"{label} is {entry['status']}")
         elif entry["conclusion"] != "success":
-            blocked_reasons.append(f"required check {req} ended {entry['conclusion']}")
+            blocked_reasons.append(f"{label} ended {entry['conclusion']}")
     if blocked_reasons:
         return "blocked", blocked_reasons + pending_reasons, normalized
     if pending_reasons:
@@ -147,14 +164,19 @@ def evaluate_review(
     review: dict[str, Any] | None,
     head: str,
     require_review: bool,
+    sy_only: bool,
 ) -> tuple[str, list[str], dict[str, Any]]:
     if not require_review:
-        return "passed", [], {"required": False, "verdict": "NOT_REQUIRED", "head": head}
+        summary = {"required": False, "verdict": "NOT_REQUIRED", "head": head}
+        if sy_only:
+            reason = f"a sy-only PR needs the {ADVERSARIAL_REVIEWER} review; --no-require-review cannot waive it"
+            return "blocked", [reason], summary
+        return "passed", [], summary
     if review is None:
         return "pending", ["adversarial review verdict not yet recorded for HEAD"], {"required": True, "verdict": "PENDING", "head": ""}
     verdict = str(review.get("verdict") or "").upper()
     rev_head = str(review.get("head") or "")
-    reviewer = str(review.get("reviewer") or "DR DOOM")
+    reviewer = str(review.get("reviewer") or ADVERSARIAL_REVIEWER)
     summary = {"required": True, "reviewer": reviewer, "verdict": verdict, "head": rev_head}
     if verdict == "BLOCK":
         return "blocked", [f"{reviewer} returned VERDICT: BLOCK on {rev_head[:7] or 'unknown'}"], summary
@@ -162,6 +184,8 @@ def evaluate_review(
         return "pending", [f"{reviewer} verdict is {verdict or 'PENDING'} (APPROVE required)"], summary
     if rev_head != head:
         return "pending", [f"{reviewer} APPROVE is for {rev_head[:7] or 'unknown'}, not live HEAD {head[:7]}"], summary
+    if sy_only and reviewer != ADVERSARIAL_REVIEWER:
+        return "pending", [f"a sy-only PR needs APPROVE from {ADVERSARIAL_REVIEWER}, not {reviewer}"], summary
     return "passed", [], summary
 
 
@@ -171,7 +195,7 @@ def evaluate(
     head: str,
     gate_doc: Any,
     checks: list[dict[str, Any]],
-    required_checks: list[str],
+    required_checks: list[dict[str, str]],
     review: dict[str, Any] | None,
     require_review: bool,
 ) -> tuple[dict[str, Any], int]:
@@ -179,7 +203,8 @@ def evaluate(
         raise MergeVerdictError(f"head must be a 40-char lowercase git SHA: {head!r}")
     gate_status, gate_reasons, gate_summary = evaluate_gate(gate_doc, head)
     checks_status, check_reasons, check_list = evaluate_checks(checks, required_checks)
-    review_status, review_reasons, review_summary = evaluate_review(review, head, require_review)
+    sy_only = gate_summary.get("verdict") == WAITS or gate_summary.get("merge_class") == SY_ONLY
+    review_status, review_reasons, review_summary = evaluate_review(review, head, require_review, sy_only)
     reasons = gate_reasons + check_reasons + review_reasons
     statuses = (gate_status, checks_status, review_status)
     if "blocked" in statuses:
@@ -207,6 +232,13 @@ def evaluate(
     return document, code
 
 
+def parse_required_check(text: str) -> dict[str, str]:
+    name, _, app = text.partition("\t")
+    if not name or not app:
+        raise MergeVerdictError(f"a required check is NAME<tab>APP, as kit-config prints it: {text!r}")
+    return {"name": name, "app": app}
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
         prog="merge-verdict",
@@ -216,7 +248,12 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--head", required=True)
     parser.add_argument("--gate-verdict", required=True)
     parser.add_argument("--checks-json", default=None)
-    parser.add_argument("--require-check", action="append", default=None)
+    parser.add_argument(
+        "--require-check",
+        action="append",
+        default=None,
+        help="NAME<tab>APP, one line of kit-config get required_checks; replaces the defaults",
+    )
     parser.add_argument("--review-json", default=None)
     parser.add_argument("--review-verdict", default=None)
     parser.add_argument("--review-sha", default=None)
@@ -232,7 +269,11 @@ def main(argv: list[str]) -> int:
                 raise MergeVerdictError("checks JSON must be a list or {check_runs: [...]}")
         else:
             checks = fetch_check_runs(args.repo, args.head)
-        required = args.require_check if args.require_check is not None else list(DEFAULT_REQUIRED_CHECKS)
+        required = (
+            [parse_required_check(text) for text in args.require_check]
+            if args.require_check is not None
+            else list(DEFAULT_REQUIRED_CHECKS)
+        )
         review: dict[str, Any] | None = None
         if args.review_json:
             loaded = load_json(Path(args.review_json))

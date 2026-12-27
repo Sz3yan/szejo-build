@@ -19,6 +19,14 @@ class SmokeConfigError(Exception):
     pass
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
 def validate_url(url: str) -> str:
     parsed = urllib.parse.urlsplit(url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
@@ -56,6 +64,8 @@ def load_targets(path: Path) -> list[dict[str, Any]]:
         timeout = item.get("timeout_seconds", 10)
         if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
             raise SmokeConfigError(f"target {name} timeout_seconds must be > 0")
+        if "expect_body_contains" in item and not isinstance(item["expect_body_contains"], str):
+            raise SmokeConfigError(f"target {name} expect_body_contains must be a string")
         targets.append(
             {
                 "name": name,
@@ -74,7 +84,7 @@ def load_targets(path: Path) -> list[dict[str, Any]]:
 def probe_once(target: dict[str, Any]) -> tuple[bool, int | None, str]:
     req = urllib.request.Request(target["url"], method="GET")
     try:
-        with urllib.request.urlopen(req, timeout=target["timeout_seconds"]) as resp:
+        with OPENER.open(req, timeout=target["timeout_seconds"]) as resp:
             code = int(resp.status)
             body = resp.read().decode("utf-8", errors="replace")
             headers = {k.lower(): v for k, v in resp.headers.items()}
@@ -87,7 +97,7 @@ def probe_once(target: dict[str, Any]) -> tuple[bool, int | None, str]:
     if code != target["expect_status"]:
         return False, code, f"expected status {target['expect_status']}, got {code}"
     needle = target["expect_body_contains"]
-    if isinstance(needle, str) and needle not in body:
+    if needle is not None and needle not in body:
         return False, code, f"response body did not contain {needle!r}"
     for key, want in target["expect_header"].items():
         got = headers.get(str(key).lower())

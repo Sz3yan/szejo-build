@@ -312,7 +312,10 @@ verify_in_clone() {
   while IFS= read -r path; do
     git checkout --quiet "$base" -- "$path" || return 1
   done < <(git ls-tree -r --name-only "$base" | { grep -iE "$configs" || true; })
-  git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am "verify: trusted gate from ${default_branch}" || return 1
+  if git cat-file -e "${base}:scripts/kit-config" 2>/dev/null; then
+    git show "${base}:scripts/kit-config" > "$work/kit-config" || return 1
+    kit_config=$work/kit-config
+  fi
   local restore_path restore_paths run_pins passes_venv needs_gitleaks
   restore_paths=$(kit_cfg verify_restore_paths "$base") || return 1
   run_pins=$(kit_cfg run_pins_before_bootstrap "$base") || return 1
@@ -325,6 +328,7 @@ verify_in_clone() {
       git checkout --quiet "$base" -- "$restore_path" || return 1
     fi
   done <<<"$restore_paths"
+  git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am "verify: trusted gate from ${default_branch}" || return 1
   unset PYTHONPATH PYTHONHOME
   if [ "$run_pins" = "true" ]; then
     make -f Makefile pins || return 1

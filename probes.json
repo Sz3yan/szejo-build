@@ -787,6 +787,176 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_verify_runs_the_base_copy_of_every_new_gate_file"
+    },
+    {
+      "name": "merge-verdict refuses the verdict words the gate writes",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "VERIFIED = \"VERIFIED\"",
+          "new": "VERIFIED = \"verified\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_accepts_the_verified_verdict_the_gate_writes"
+    },
+    {
+      "name": "merge-verdict refuses a real waits-for-sy verdict",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "WAITS = \"WAITS-FOR-SY\"",
+          "new": "WAITS = \"waits-for-sy\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_merges_a_sy_only_verdict_only_on_an_approval_of_head"
+    },
+    {
+      "name": "merge-verdict accepts lowercase verdicts",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "    verdict = doc.get(\"verdict\")\n",
+          "new": "    verdict = str(doc.get(\"verdict\")).upper()\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_blocks_an_unknown_verdict_or_a_merge_class_mismatch"
+    },
+    {
+      "name": "merge-verdict ignores merge_class",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "elif doc.get(\"merge_class\") != CLASS_FOR_VERDICT[verdict]:",
+          "new": "elif False:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_blocks_an_unknown_verdict_or_a_merge_class_mismatch"
+    },
+    {
+      "name": "merge-verdict lets the flag waive a sy-only review",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "        if sy_only:\n",
+          "new": "        if False:\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_never_waives_the_review_of_a_sy_only_verdict"
+    },
+    {
+      "name": "merge-verdict takes any reviewer for a sy-only PR",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "if sy_only and reviewer != ADVERSARIAL_REVIEWER:",
+          "new": "if False:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_merges_a_sy_only_verdict_only_on_an_approval_of_head"
+    },
+    {
+      "name": "merge-verdict matches a required check by name only",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "        found = latest.get((req[\"name\"], req[\"app\"]))\n",
+          "new": "        found = next((v for k, v in latest.items() if k[0] == req[\"name\"]), None)\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_counts_a_required_check_only_from_its_app"
+    },
+    {
+      "name": "merge-verdict takes a required check in list order",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "order >= latest[(name, app)][0]",
+          "new": "True"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_counts_a_required_check_only_from_its_app"
+    },
+    {
+      "name": "verify reads kit config with the invoking copy",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "    kit_config=$work/kit-config\n",
+          "new": "    :\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_verify_reads_the_kit_config_with_the_default_branch_copy"
+    },
+    {
+      "name": "verify leaves restored paths uncommitted",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "  git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am \"verify: trusted gate from ${default_branch}\" || return 1\n",
+          "new": ""
+        },
+        {
+          "file": "scripts/gate",
+          "old": "  while IFS= read -r restore_path; do\n",
+          "new": "  git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am \"verify: trusted gate from ${default_branch}\" || return 1\n  while IFS= read -r restore_path; do\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_verify_commits_the_restored_paths_before_the_gate_runs"
+    },
+    {
+      "name": "kit-rollout commits under a built-in identity",
+      "edits": [
+        {
+          "file": "scripts/kit-rollout",
+          "old": "\"git\", \"-C\", str(repo_dir), \"commit\",",
+          "new": "\"git\", \"-C\", str(repo_dir), \"-c\", \"user.name=kit\", \"commit\","
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_kit_rollout_commits_with_the_consumer_s_own_identity"
+    },
+    {
+      "name": "kit-release takes modes from the checkout",
+      "edits": [
+        {
+          "file": "scripts/kit-release",
+          "old": "        mode = git_mode(root, rel)\n",
+          "new": "        mode = 0o755 if path.stat().st_mode & 0o111 else 0o644\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_kit_release_takes_file_modes_from_git_not_the_checkout"
+    },
+    {
+      "name": "the kit drops a script the gate runs",
+      "edits": [
+        {
+          "file": "scripts/kit-release",
+          "old": "    \"scripts/live-bot\",\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_the_kit_ships_every_script_the_gate_runs"
+    },
+    {
+      "name": "deploy-smoke follows redirects",
+      "edits": [
+        {
+          "file": "scripts/deploy-smoke",
+          "old": "with OPENER.open(req,",
+          "new": "with urllib.request.urlopen(req,"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_deploy_smoke_compares_the_status_before_following_a_redirect"
+    },
+    {
+      "name": "deploy-smoke ignores a non-string body expectation",
+      "edits": [
+        {
+          "file": "scripts/deploy-smoke",
+          "old": "and not isinstance(item[\"expect_body_contains\"], str):",
+          "new": "and False:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_deploy_smoke_refuses_a_body_expectation_that_is_not_a_string"
     }
   ]
 }
