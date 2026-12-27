@@ -120,7 +120,7 @@ def evaluate_checks(
 ) -> tuple[str, list[str], list[dict[str, str]]]:
     blocked_reasons: list[str] = []
     pending_reasons: list[str] = []
-    latest: dict[tuple[str, str], tuple[int, dict[str, str]]] = {}
+    latest: dict[tuple[str, str], tuple[tuple[int, bool], dict[str, str]]] = {}
     normalized: list[dict[str, str]] = []
     for run in runs:
         if not isinstance(run, dict):
@@ -133,13 +133,9 @@ def evaluate_checks(
         entry = {"name": name, "app": app, "status": status, "conclusion": conclusion}
         normalized.append(entry)
         run_id = run.get("id")
-        order = run_id if isinstance(run_id, int) else 0
-        if (name, app) not in latest or order >= latest[(name, app)][0]:
-            latest[(name, app)] = (order, entry)
-        if status != "completed":
-            pending_reasons.append(f"check {name} is {status}")
-        elif conclusion != "success":
-            blocked_reasons.append(f"check {name} ended {conclusion} (strictly success required)")
+        rank = (run_id if isinstance(run_id, int) else 0, (status, conclusion) != ("completed", "success"))
+        if (name, app) not in latest or rank >= latest[(name, app)][0]:
+            latest[(name, app)] = (rank, entry)
     if not normalized:
         pending_reasons.append("no check runs reported yet for HEAD")
     for req in required:
@@ -176,16 +172,17 @@ def evaluate_review(
         return "pending", ["adversarial review verdict not yet recorded for HEAD"], {"required": True, "verdict": "PENDING", "head": ""}
     verdict = str(review.get("verdict") or "").upper()
     rev_head = str(review.get("head") or "")
-    reviewer = str(review.get("reviewer") or ADVERSARIAL_REVIEWER)
+    reviewer = str(review.get("reviewer") or "")
+    named = reviewer or "an unnamed reviewer"
     summary = {"required": True, "reviewer": reviewer, "verdict": verdict, "head": rev_head}
     if verdict == "BLOCK":
-        return "blocked", [f"{reviewer} returned VERDICT: BLOCK on {rev_head[:7] or 'unknown'}"], summary
+        return "blocked", [f"{named} returned VERDICT: BLOCK on {rev_head[:7] or 'unknown'}"], summary
     if verdict != "APPROVE":
-        return "pending", [f"{reviewer} verdict is {verdict or 'PENDING'} (APPROVE required)"], summary
+        return "pending", [f"{named} verdict is {verdict or 'PENDING'} (APPROVE required)"], summary
     if rev_head != head:
-        return "pending", [f"{reviewer} APPROVE is for {rev_head[:7] or 'unknown'}, not live HEAD {head[:7]}"], summary
-    if sy_only and reviewer != ADVERSARIAL_REVIEWER:
-        return "pending", [f"a sy-only PR needs APPROVE from {ADVERSARIAL_REVIEWER}, not {reviewer}"], summary
+        return "pending", [f"{named} APPROVE is for {rev_head[:7] or 'unknown'}, not live HEAD {head[:7]}"], summary
+    if reviewer != ADVERSARIAL_REVIEWER:
+        return "pending", [f"the review needs APPROVE from {ADVERSARIAL_REVIEWER}, not {named}"], summary
     return "passed", [], summary
 
 
@@ -257,6 +254,7 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--review-json", default=None)
     parser.add_argument("--review-verdict", default=None)
     parser.add_argument("--review-sha", default=None)
+    parser.add_argument("--reviewer", default=None, help="who gave --review-verdict; never assumed")
     parser.add_argument("--no-require-review", action="store_true")
     parser.add_argument("--out", default=None)
     args = parser.parse_args(argv)
@@ -281,7 +279,11 @@ def main(argv: list[str]) -> int:
                 raise MergeVerdictError("review JSON must be an object")
             review = loaded
         elif args.review_verdict:
-            review = {"verdict": args.review_verdict, "head": args.review_sha or ""}
+            review = {
+                "verdict": args.review_verdict,
+                "head": args.review_sha or "",
+                "reviewer": args.reviewer or "",
+            }
         doc, code = evaluate(
             repo=args.repo,
             head=args.head,

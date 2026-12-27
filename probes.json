@@ -672,8 +672,8 @@
       "edits": [
         {
           "file": "scripts/merge-verdict",
-          "old": "        elif conclusion != \"success\":",
-          "new": "        elif conclusion not in (\"success\", \"neutral\"):"
+          "old": "        elif entry[\"conclusion\"] != \"success\":",
+          "new": "        elif entry[\"conclusion\"] not in (\"success\", \"neutral\"):"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_enforces_strict_success_exact_head_and_zero_skips"
@@ -848,7 +848,7 @@
       "edits": [
         {
           "file": "scripts/merge-verdict",
-          "old": "if sy_only and reviewer != ADVERSARIAL_REVIEWER:",
+          "old": "if reviewer != ADVERSARIAL_REVIEWER:",
           "new": "if False:"
         }
       ],
@@ -870,7 +870,7 @@
       "edits": [
         {
           "file": "scripts/merge-verdict",
-          "old": "order >= latest[(name, app)][0]",
+          "old": "rank >= latest[(name, app)][0]",
           "new": "True"
         }
       ],
@@ -908,11 +908,110 @@
       "edits": [
         {
           "file": "scripts/kit-rollout",
-          "old": "\"git\", \"-C\", str(repo_dir), \"commit\",",
-          "new": "\"git\", \"-C\", str(repo_dir), \"-c\", \"user.name=kit\", \"commit\","
+          "old": "git(repo_dir, \"commit\", ",
+          "new": "git(repo_dir, \"-c\", \"user.name=kit\", \"commit\", "
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_kit_rollout_commits_with_the_consumer_s_own_identity"
+    },
+    {
+      "name": "merge-verdict lets a non-required check block",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "        normalized.append(entry)\n",
+          "new": "        normalized.append(entry)\n        if conclusion != \"success\":\n            blocked_reasons.append(name)\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_ignores_a_check_that_is_not_required"
+    },
+    {
+      "name": "merge-verdict lets a superseded run of a required check block",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "        normalized.append(entry)\n",
+          "new": "        normalized.append(entry)\n        if conclusion != \"success\":\n            blocked_reasons.append(name)\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_judges_the_latest_run_of_a_required_check"
+    },
+    {
+      "name": "merge-verdict guesses the latest of two unnumbered runs",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "(status, conclusion) != (\"completed\", \"success\"))",
+          "new": "False)"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_does_not_guess_which_of_two_unnumbered_runs_is_latest"
+    },
+    {
+      "name": "merge-verdict counts an omitted reviewer as DR DOOM",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "review.get(\"reviewer\") or \"\"",
+          "new": "review.get(\"reviewer\") or ADVERSARIAL_REVIEWER"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_needs_the_reviewer_named_as_dr_doom"
+    },
+    {
+      "name": "merge-verdict invents a reviewer for --review-verdict",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "\"reviewer\": args.reviewer or \"\",",
+          "new": "\"reviewer\": args.reviewer or ADVERSARIAL_REVIEWER,"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_needs_the_reviewer_named_as_dr_doom"
+    },
+    {
+      "name": "kit-rollout reports a failed bump as up-to-date",
+      "edits": [
+        {
+          "file": "scripts/kit-rollout",
+          "old": "    if uncommitted(repo_dir):\n        return {",
+          "new": "    if False:\n        return {"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_kit_rollout_never_calls_an_uncommitted_pin_up_to_date"
+    },
+    {
+      "name": "kit-rollout leaves a failed commit's pin staged",
+      "edits": [
+        {
+          "file": "scripts/kit-rollout",
+          "old": "        cfg_path.write_bytes(previous)\n        git(repo_dir, \"reset\", \"-q\", \"--\", KIT_PATH)\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_kit_rollout_restores_the_pin_when_the_commit_fails"
+    },
+    {
+      "name": "kit-rollout starts a bump it cannot commit",
+      "edits": [
+        {
+          "file": "scripts/kit-rollout",
+          "old": "    git(repo_dir, \"var\", \"GIT_AUTHOR_IDENT\")\n    git(repo_dir, \"var\", \"GIT_COMMITTER_IDENT\")\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_kit_rollout_refuses_before_writing_when_it_cannot_commit"
+    },
+    {
+      "name": "kit-rollout stays on an unpublished bump",
+      "edits": [
+        {
+          "file": "scripts/kit-rollout",
+          "old": "        git(repo_dir, \"checkout\", \"-q\", original)\n",
+          "new": "        pass\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_kit_rollout_stays_behind_until_the_bump_is_published"
     },
     {
       "name": "kit-release takes modes from the checkout",

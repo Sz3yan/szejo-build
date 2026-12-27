@@ -232,6 +232,8 @@ def test_merge_verdict_enforces_strict_success_exact_head_and_zero_skips(tmp_pat
         "APPROVE",
         "--review-sha",
         HEAD_A,
+        "--reviewer",
+        "DR DOOM",
     )
     assert ok.returncode == 0, ok.stderr
     assert json.loads(ok.stdout)["merge_ready"] is True
@@ -250,6 +252,8 @@ def test_merge_verdict_enforces_strict_success_exact_head_and_zero_skips(tmp_pat
         "APPROVE",
         "--review-sha",
         HEAD_B,
+        "--reviewer",
+        "DR DOOM",
     )
     assert stale_review.returncode == 2
     assert json.loads(stale_review.stdout)["status"] == "pending"
@@ -296,34 +300,15 @@ def test_merge_verdict_enforces_strict_success_exact_head_and_zero_skips(tmp_pat
         "APPROVE",
         "--review-sha",
         HEAD_A,
+        "--reviewer",
+        "DR DOOM",
     )
-    assert neutral.returncode == 1
-    assert json.loads(neutral.stdout)["status"] == "blocked"
+    assert neutral.returncode == 0, neutral.stdout
+    assert json.loads(neutral.stdout)["merge_ready"] is True
 
-    for reviewer in ("Graphify", "Approval Agent"):
-        for conclusion in ("neutral", "skipped"):
-            doc = json.loads(checks_f.read_text(encoding="utf-8"))
-            doc["check_runs"].append(
-                {"name": reviewer, "status": "completed", "conclusion": conclusion}
-            )
-            neutral_f.write_text(json.dumps(doc), encoding="utf-8")
-            optional = run_script(
-                "merge-verdict",
-                "--repo",
-                "Sz3yan/szejo-build",
-                "--head",
-                HEAD_A,
-                "--gate-verdict",
-                str(gate_v),
-                "--checks-json",
-                str(neutral_f),
-                "--review-verdict",
-                "APPROVE",
-                "--review-sha",
-                HEAD_A,
-            )
-            assert optional.returncode == 1, optional.stdout
-            assert f"check {reviewer} ended {conclusion}" in optional.stdout
+    required_neutral = [check_run("Cursor Bugbot", conclusion="neutral"), check_run(SECURITY)]
+    code, doc = merge_verdict(tmp_path, gate_v, HEAD_A, *approve(HEAD_A), runs=required_neutral)
+    assert (code, doc["status"]) == (1, "blocked")
 
     skipped_v = tmp_path / "skipped.json"
     write_valid_gate_verdict(skipped_v, HEAD_A, skipped=1)
@@ -341,6 +326,8 @@ def test_merge_verdict_enforces_strict_success_exact_head_and_zero_skips(tmp_pat
         "APPROVE",
         "--review-sha",
         HEAD_A,
+        "--reviewer",
+        "DR DOOM",
     )
     assert skipped.returncode == 1
     assert json.loads(skipped.stdout)["merge_ready"] is False
@@ -831,7 +818,7 @@ def merge_verdict(
 
 
 def approve(head: str) -> list[str]:
-    return ["--review-verdict", "APPROVE", "--review-sha", head]
+    return ["--review-verdict", "APPROVE", "--review-sha", head, "--reviewer", "DR DOOM"]
 
 
 def test_merge_verdict_accepts_the_verified_verdict_the_gate_writes(tmp_path: Path) -> None:
@@ -931,6 +918,87 @@ def test_merge_verdict_counts_a_required_check_only_from_its_app(tmp_path: Path)
     assert "required check Cursor Bugbot from app cursor ended neutral" in doc["reasons"]
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        check_run("Cursor Approval Agent", conclusion="neutral", run_id=9),
+        check_run("Graphify", "graphify", conclusion="failure", run_id=9),
+        check_run("Graphify", "graphify", conclusion="none", run_id=9) | {"status": "in_progress"},
+        check_run("Cursor Bugbot", "evil-app", conclusion="failure", run_id=9),
+    ],
+    ids=["approval-agent-neutral", "failed", "running", "evil-app"],
+)
+def test_merge_verdict_ignores_a_check_that_is_not_required(
+    tmp_path: Path, extra: dict[str, Any]
+) -> None:
+    gate = tmp_path / "verdict.json"
+    write_valid_gate_verdict(gate, HEAD_A)
+    runs = [*CURSOR_RUNS, extra]
+    code, doc = merge_verdict(tmp_path, gate, HEAD_A, *approve(HEAD_A), runs=runs)
+    assert (code, doc["merge_ready"]) == (0, True), doc["reasons"]
+
+
+@pytest.mark.parametrize("older", ["neutral", "failure", "cancelled"])
+def test_merge_verdict_judges_the_latest_run_of_a_required_check(
+    tmp_path: Path, older: str
+) -> None:
+    gate = tmp_path / "verdict.json"
+    write_valid_gate_verdict(gate, HEAD_A)
+    rerun = [
+        check_run("Cursor Bugbot", run_id=2),
+        check_run("Cursor Bugbot", conclusion=older, run_id=1),
+        check_run(SECURITY),
+    ]
+    for runs in (rerun, rerun[::-1]):
+        code, doc = merge_verdict(tmp_path, gate, HEAD_A, *approve(HEAD_A), runs=runs)
+        assert (code, doc["merge_ready"]) == (0, True), doc["reasons"]
+
+    running = [*CURSOR_RUNS, check_run("Cursor Bugbot", run_id=3) | {"status": "in_progress"}]
+    code, doc = merge_verdict(tmp_path, gate, HEAD_A, *approve(HEAD_A), runs=running)
+    assert (code, doc["merge_ready"]) == (2, False), doc["reasons"]
+
+
+def test_merge_verdict_does_not_guess_which_of_two_unnumbered_runs_is_latest(
+    tmp_path: Path,
+) -> None:
+    gate = tmp_path / "verdict.json"
+    write_valid_gate_verdict(gate, HEAD_A)
+    failed = check_run("Cursor Bugbot", conclusion="failure")
+    passed = check_run("Cursor Bugbot")
+    del failed["id"], passed["id"]
+    for pair in ([failed, passed], [passed, failed]):
+        runs = [*pair, check_run(SECURITY)]
+        code, doc = merge_verdict(tmp_path, gate, HEAD_A, *approve(HEAD_A), runs=runs)
+        assert (code, doc["merge_ready"]) == (1, False), doc["reasons"]
+
+
+@pytest.mark.parametrize("merge_class", ["auto-mergeable", "sy-only"])
+def test_merge_verdict_needs_the_reviewer_named_as_dr_doom(
+    tmp_path: Path, merge_class: str
+) -> None:
+    gate, head = written_verdict(tmp_path, merge_class)
+    review = tmp_path / "review.json"
+    nameless: list[dict[str, str]] = [{}, {"reviewer": ""}, {"reviewer": "Approval Agent"}]
+    for named in nameless:
+        review.write_text(
+            json.dumps({"verdict": "APPROVE", "head": head} | named), encoding="utf-8"
+        )
+        code, doc = merge_verdict(tmp_path, gate, head, "--review-json", str(review))
+        assert (code, doc["merge_ready"]) == (2, False), doc["reasons"]
+
+    review.write_text(
+        json.dumps({"verdict": "APPROVE", "head": head, "reviewer": "DR DOOM"}), encoding="utf-8"
+    )
+    code, doc = merge_verdict(tmp_path, gate, head, "--review-json", str(review))
+    assert (code, doc["merge_ready"]) == (0, True), doc["reasons"]
+
+    flags = ["--review-verdict", "APPROVE", "--review-sha", head]
+    for extra in ([], ["--reviewer", "someone"]):
+        code, doc = merge_verdict(tmp_path, gate, head, *flags, *extra)
+        assert (code, doc["merge_ready"]) == (2, False), doc["reasons"]
+        assert doc["review"]["reviewer"] == (extra[1] if extra else "")
+
+
 def test_merge_verdict_honors_the_app_of_a_required_check_from_kit_config(tmp_path: Path) -> None:
     gate = tmp_path / "verdict.json"
     write_valid_gate_verdict(gate, HEAD_A)
@@ -1020,6 +1088,121 @@ def test_kit_rollout_commits_with_the_consumer_s_own_identity(tmp_path: Path) ->
     assert result.returncode == 0, result.stderr
     identity = git(repo, "log", "-1", "--format=%an <%ae>|%cn <%ce>", "kit/bump-kit-v0.2.0")
     assert identity == "Consumer <consumer@example.com>|Consumer <consumer@example.com>"
+
+
+def pinned_consumer(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    origin, repo, bin_dir = tmp_path / "origin.git", tmp_path / "szejo-atlas", tmp_path / "bin"
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(tmp_path, "clone", "-q", str(origin), str(repo))
+    write(repo, ".szejo/kit.json", json.dumps({"kit": {"version": "kit-v0.1.0", "sha256": SHA_A}}))
+    git(repo, "add", ".")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "base")
+    git(repo, "config", "user.useConfigOnly", "true")
+    write(bin_dir, "gh", "#!/bin/sh\necho https://example.com/pr/1\n")
+    (bin_dir / "gh").chmod(0o755)
+    (tmp_path / "home").mkdir()
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "HOME": str(tmp_path / "home"),
+        "XDG_CONFIG_HOME": str(tmp_path / "home"),
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    return repo, env
+
+
+def give_identity(repo: Path) -> None:
+    git(repo, "config", "user.name", "Consumer")
+    git(repo, "config", "user.email", "consumer@example.com")
+
+
+def rollout(repo: Path, env: dict[str, str], *action: str) -> subprocess.CompletedProcess[str]:
+    pin = ["--version", "kit-v0.2.0", "--sha256", SHA_B, "--repo", str(repo)]
+    return run_script("kit-rollout", *action, *pin, env=env)
+
+
+def rollout_state(repo: Path, env: dict[str, str]) -> str:
+    done = rollout(repo, env, "status")
+    assert done.returncode == 0, done.stderr
+    return str(json.loads(done.stdout)["results"][0]["state"])
+
+
+def assert_untouched(repo: Path, before: str) -> None:
+    assert (repo / ".szejo" / "kit.json").read_text(encoding="utf-8") == before
+    assert git(repo, "status", "--porcelain") == ""
+    assert git(repo, "branch", "--show-current") == "main"
+
+
+@pytest.fixture
+def no_identity_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("AUTHOR_NAME", "AUTHOR_EMAIL", "COMMITTER_NAME", "COMMITTER_EMAIL"):
+        monkeypatch.delenv(f"GIT_{name}", raising=False)
+    monkeypatch.delenv("EMAIL", raising=False)
+
+
+@pytest.mark.usefixtures("no_identity_env")
+def test_kit_rollout_refuses_before_writing_when_it_cannot_commit(tmp_path: Path) -> None:
+    repo, env = pinned_consumer(tmp_path)
+    before = (repo / ".szejo" / "kit.json").read_text(encoding="utf-8")
+    history = git(repo, "reflog")
+    for _ in range(2):
+        failed = rollout(repo, env, "bump", "--apply", "--open-pr")
+        assert failed.returncode == 1, failed.stdout
+        assert_untouched(repo, before)
+        assert rollout_state(repo, env) == "behind"
+    assert git(repo, "reflog") == history
+
+
+def test_kit_rollout_restores_the_pin_when_the_commit_fails(tmp_path: Path) -> None:
+    repo, env = pinned_consumer(tmp_path)
+    give_identity(repo)
+    write(repo, ".git/hooks/pre-commit", "#!/bin/sh\nexit 1\n")
+    (repo / ".git" / "hooks" / "pre-commit").chmod(0o755)
+    before = (repo / ".szejo" / "kit.json").read_text(encoding="utf-8")
+    for _ in range(2):
+        failed = rollout(repo, env, "bump", "--apply", "--open-pr")
+        assert failed.returncode == 1, failed.stdout
+        assert_untouched(repo, before)
+        assert rollout_state(repo, env) == "behind"
+
+
+@pytest.mark.parametrize("staged", [True, False], ids=["staged", "unstaged"])
+def test_kit_rollout_never_calls_an_uncommitted_pin_up_to_date(
+    tmp_path: Path, staged: bool
+) -> None:
+    repo, env = pinned_consumer(tmp_path)
+    give_identity(repo)
+    write(repo, ".szejo/kit.json", json.dumps({"kit": {"version": "kit-v0.2.0", "sha256": SHA_B}}))
+    if staged:
+        git(repo, "add", ".szejo/kit.json")
+    assert rollout_state(repo, env) == "uncommitted"
+    failed = rollout(repo, env, "bump", "--apply", "--open-pr")
+    assert failed.returncode == 1, failed.stdout
+    assert "uncommitted changes" in failed.stderr
+
+
+@pytest.mark.parametrize("broken", ["push", "pr"])
+def test_kit_rollout_stays_behind_until_the_bump_is_published(tmp_path: Path, broken: str) -> None:
+    repo, env = pinned_consumer(tmp_path)
+    give_identity(repo)
+    before = (repo / ".szejo" / "kit.json").read_text(encoding="utf-8")
+    origin, gh = str(tmp_path / "origin.git"), tmp_path / "bin" / "gh"
+    working_gh = gh.read_text(encoding="utf-8")
+    if broken == "push":
+        git(repo, "remote", "set-url", "origin", str(tmp_path / "gone.git"))
+    else:
+        gh.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+    failed = rollout(repo, env, "bump", "--apply", "--open-pr")
+    assert failed.returncode == 1, failed.stdout
+    assert_untouched(repo, before)
+    assert rollout_state(repo, env) == "behind"
+
+    git(repo, "remote", "set-url", "origin", origin)
+    gh.write_text(working_gh, encoding="utf-8")
+    retried = rollout(repo, env, "bump", "--apply", "--open-pr")
+    assert retried.returncode == 0, retried.stderr
+    assert json.loads(retried.stdout)["results"][0]["pr_url"] == "https://example.com/pr/1"
+    assert rollout_state(repo, env) == "up-to-date"
 
 
 def test_kit_release_takes_file_modes_from_git_not_the_checkout(tmp_path: Path) -> None:
