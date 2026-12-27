@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -390,6 +391,15 @@ SY_ONLY_PATHS = (
     "scripts/live-bot",
     "scripts/kit-sync",
     "scripts/kit.manifest",
+    "scripts/kit-config",
+    "scripts/kit-release",
+    "scripts/kit-bootstrap",
+    "scripts/kit-rollout",
+    "scripts/merge-verdict",
+    "scripts/deploy-smoke",
+    ".szejo/kit.json",
+    ".szejo/smoke.json",
+    ".hygiene-allow-data",
     ".hygiene-allow",
     "Makefile",
     ".githooks/pre-push",
@@ -660,6 +670,7 @@ class MergeRun:
         for name in (
             "scripts/gate",
             "scripts/gate-protected",
+            "scripts/kit-config",
             "scripts/merge-class",
             "scripts/verdict",
         ):
@@ -692,6 +703,7 @@ class MergeRun:
         self,
         checks: list[list[str]] | None,
         sha_at_merge: str | None = None,
+        gate: str = "scripts/gate",
     ) -> subprocess.CompletedProcess[str]:
         world = {"sha": self.sha, "sha_at_merge": sha_at_merge or self.sha, "checks": checks}
         (self.state / "world.json").write_text(json.dumps(world))
@@ -699,7 +711,7 @@ class MergeRun:
             k: v for k, v in os.environ.items() if not k.startswith(("MAKE", "MFLAGS", "GIT_"))
         }
         return subprocess.run(
-            ["scripts/gate", "merge", "7"],
+            [gate, "merge", "7"],
             cwd=self.work,
             env=inherited
             | {
@@ -818,3 +830,11 @@ def test_gate_merge_classifies_with_the_default_branch_s_path_list(tmp_path: Pat
     assert result.returncode == 3, result.stdout + result.stderr
     assert "src/szejo/auth.py" in result.stdout
     assert run.merge_calls() == []
+
+
+def test_every_gate_protected_file_is_also_sy_only_for_merge_class() -> None:
+    protected = runpy.run_path(str(GATE_PROTECTED))["PROTECTED_FILES"]
+    merge = runpy.run_path(str(MERGE_CLASS))
+    categories = merge["load_categories"](MERGE_CONFIG)
+    waiting = {path for _, path, _ in merge["classify"](sorted(protected), categories)}
+    assert sorted(protected - waiting) == []

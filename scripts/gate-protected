@@ -33,6 +33,7 @@ PROTECTED_FILES = {
     "tests/test_kit.py",
     "tests/test_locks.py",
     ".hygiene-allow",
+    ".hygiene-allow-data",
     ".hygiene-roots",
     "scripts/kit-sync",
     "scripts/kit.manifest",

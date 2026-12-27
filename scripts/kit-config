@@ -170,17 +170,24 @@ def parse_config(raw: Any) -> dict[str, Any]:
     return cfg
 
 
+def git_output(*args: str) -> str:
+    result = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise KitConfigError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def read_from_ref(git_ref: str) -> str | None:
+    git_output("rev-parse", "--verify", "--end-of-options", f"{git_ref}^{{commit}}")
+    if not git_output("ls-tree", "--full-tree", "--name-only", git_ref, "--", ".szejo/kit.json"):
+        return None
+    return git_output("show", f"{git_ref}:.szejo/kit.json")
+
+
 def load_config(file_path: str | None, git_ref: str | None) -> dict[str, Any]:
     text: str | None = None
-    if git_ref:
-        result = subprocess.run(
-            ["git", "show", f"{git_ref}:.szejo/kit.json"],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode == 0:
-            text = result.stdout
+    if git_ref is not None:
+        text = read_from_ref(git_ref)
     else:
         path = Path(file_path or ".szejo/kit.json")
         if path.is_file():

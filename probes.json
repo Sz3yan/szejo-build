@@ -39,7 +39,8 @@
     "*mypy.ini",
     "*[Mm]akefile",
     "scripts/merge-verdict",
-    "scripts/deploy-smoke"
+    "scripts/deploy-smoke",
+    ".hygiene-allow-data"
   ],
   "probes": [
     {
@@ -698,6 +699,94 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_deploy_smoke_checks_http_targets_and_fails_on_mismatch"
+    },
+    {
+      "name": "merge-class lets a merge-verdict change auto-merge",
+      "edits": [
+        {
+          "file": ".szejo/merge-class.json",
+          "old": "      \"scripts/merge-verdict\",\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider 'tests/test_gate_probes.py::test_merge_class_waits_for_sy_on_a_sy_only_path[scripts/merge-verdict]'"
+    },
+    {
+      "name": "the gate carries on without kit-config",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "cannot be read\" >&2\n    return 1\n",
+          "new": "cannot be read\" >&2\n    return 0\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_gate_merge_refuses_when_kit_config_is_missing"
+    },
+    {
+      "name": "merge ignores a kit-config failure",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "  local policy\n  policy=$(kit_cfg merge_policy \"origin/${default_branch}\") || exit 1\n  if [ \"$policy\" = \"sy-only\" ]; then\n    echo \"gate: refused. Every pull request in this repo waits for sy to merge it on GitHub.\" >&2\n    exit 3\n  fi\n  local number",
+          "new": "  local policy\n  policy=$(kit_cfg merge_policy \"origin/${default_branch}\") || true\n  if [ \"$policy\" = \"sy-only\" ]; then\n    echo \"gate: refused. Every pull request in this repo waits for sy to merge it on GitHub.\" >&2\n    exit 3\n  fi\n  local number"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_gate_merge_refuses_an_unreadable_kit_config"
+    },
+    {
+      "name": "kit-config defaults when the ref cannot be read",
+      "edits": [
+        {
+          "file": "scripts/kit-config",
+          "old": "    git_output(\"rev-parse\", \"--verify\", \"--end-of-options\", f\"{git_ref}^{{commit}}\")\n    if not git_output(\"ls-tree\", \"--full-tree\", \"--name-only\", git_ref, \"--\", \".szejo/kit.json\"):\n",
+          "new": "    if subprocess.run([\"git\", \"show\", f\"{git_ref}:.szejo/kit.json\"], capture_output=True).returncode:\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_kit_config_from_a_ref_defaults_only_when_that_ref_has_no_config"
+    },
+    {
+      "name": "kit-bootstrap accepts a file outside the manifest",
+      "edits": [
+        {
+          "file": "scripts/kit-bootstrap",
+          "old": "if files != set(declared):",
+          "new": "if set(declared) - files:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider 'tests/test_kit_phase3_4.py::test_kit_bootstrap_refuses_every_archive_that_release_verify_refuses[extra-file]'"
+    },
+    {
+      "name": "kit-bootstrap accepts a symlink member",
+      "edits": [
+        {
+          "file": "scripts/kit-bootstrap",
+          "old": "        if not member.isfile():\n",
+          "new": "        if not member.isfile() and not member.issym():\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider 'tests/test_kit_phase3_4.py::test_kit_bootstrap_refuses_every_archive_that_release_verify_refuses[symlink]'"
+    },
+    {
+      "name": "kit-bootstrap trusts a warm cache",
+      "edits": [
+        {
+          "file": "scripts/kit-bootstrap",
+          "old": "if not cache_is_exact():",
+          "new": "if not target.is_dir():"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_kit_bootstrap_rebuilds_a_cache_that_no_longer_matches_the_pinned_tarball"
+    },
+    {
+      "name": "verify runs the PR head's merge-verdict",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "scripts/merge-verdict scripts/deploy-smoke",
+          "new": "scripts/deploy-smoke"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_verify_runs_the_base_copy_of_every_new_gate_file"
     }
   ]
 }

@@ -2,15 +2,22 @@ from __future__ import annotations
 
 import hashlib
 import http.server
+import io
 import json
 import os
+import shutil
 import subprocess
 import sys
+import tarfile
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
+
+from test_gate_probes import BUGBOT, PASSED, MergeRun
+from test_verify_pr import GATE_CHECKS, VerifyRun
 
 ROOT = Path(__file__).resolve().parents[1]
 HEAD_A = "a" * 40
@@ -291,6 +298,31 @@ def test_merge_verdict_enforces_strict_success_exact_head_and_zero_skips(tmp_pat
     assert neutral.returncode == 1
     assert json.loads(neutral.stdout)["status"] == "blocked"
 
+    for reviewer in ("Graphify", "Approval Agent"):
+        for conclusion in ("neutral", "skipped"):
+            doc = json.loads(checks_f.read_text(encoding="utf-8"))
+            doc["check_runs"].append(
+                {"name": reviewer, "status": "completed", "conclusion": conclusion}
+            )
+            neutral_f.write_text(json.dumps(doc), encoding="utf-8")
+            optional = run_script(
+                "merge-verdict",
+                "--repo",
+                "Sz3yan/szejo-build",
+                "--head",
+                HEAD_A,
+                "--gate-verdict",
+                str(gate_v),
+                "--checks-json",
+                str(neutral_f),
+                "--review-verdict",
+                "APPROVE",
+                "--review-sha",
+                HEAD_A,
+            )
+            assert optional.returncode == 1, optional.stdout
+            assert f"check {reviewer} ended {conclusion}" in optional.stdout
+
     skipped_v = tmp_path / "skipped.json"
     write_valid_gate_verdict(skipped_v, HEAD_A, skipped=1)
     skipped = run_script(
@@ -487,3 +519,229 @@ def test_gate_protected_respects_kit_json_sy_only_paths(tmp_path: Path) -> None:
     assert res.returncode == 3
     assert "sy-only path changed: src/auth/login.py" in res.stdout
     assert hashlib.sha256(b"ok").hexdigest()
+
+
+Member = tuple[tarfile.TarInfo, bytes]
+
+
+def build_kit(tmp_path: Path) -> Path:
+    out = tmp_path / "dist"
+    built = run_script(
+        "kit-release", "build", "kit-v0.1.0", "--root", str(ROOT), "--out-dir", str(out)
+    )
+    assert built.returncode == 0, built.stderr
+    return Path(json.loads(built.stdout)["tarball"])
+
+
+def member(name: str, data: bytes = b"", kind: bytes = tarfile.REGTYPE, link: str = "") -> Member:
+    info = tarfile.TarInfo(name)
+    info.type = kind
+    info.linkname = link
+    info.size = len(data)
+    info.mode = 0o755
+    return info, data
+
+
+def repack(source: Path, target: Path, change: Callable[[list[Member]], list[Member]]) -> str:
+    with tarfile.open(source, "r:gz") as tar:
+        members = []
+        for info in tar.getmembers():
+            stream = tar.extractfile(info)
+            assert stream is not None
+            members.append((info, stream.read()))
+    with tarfile.open(target, "w:gz") as tar:
+        for info, data in change(members):
+            tar.addfile(info, io.BytesIO(data) if info.isfile() else None)
+    return hashlib.sha256(target.read_bytes()).hexdigest()
+
+
+def consumer_repo(tmp_path: Path, sha256: str) -> Path:
+    consumer = tmp_path / "consumer"
+    consumer.mkdir(exist_ok=True)
+    git(consumer, "init", "-q")
+    (consumer / ".szejo").mkdir(exist_ok=True)
+    pin = {"version": "kit-v0.1.0", "sha256": sha256}
+    (consumer / ".szejo" / "kit.json").write_text(json.dumps({"kit": pin}), encoding="utf-8")
+    return consumer
+
+
+def bootstrap(consumer: Path, tarball: Path) -> subprocess.CompletedProcess[str]:
+    return run_script(
+        "kit-bootstrap",
+        "kit-config",
+        "get",
+        "merge_policy",
+        cwd=consumer,
+        env={"SZEJO_KIT_TARBALL": str(tarball)},
+    )
+
+
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        (
+            lambda m: [*m, member("scripts/extra.sh", b"#!/bin/sh\n")],
+            "extra=['scripts/extra.sh']",
+        ),
+        (
+            lambda m: [*m, member("scripts/pwn", kind=tarfile.SYMTYPE, link="/bin/sh")],
+            "non-regular archive member refused: scripts/pwn",
+        ),
+        (
+            lambda m: [*m, member("scripts/pwn", kind=tarfile.LNKTYPE, link="scripts/gate")],
+            "non-regular archive member refused: scripts/pwn",
+        ),
+        (lambda m: [*m, member("../escape", b"x")], "unsafe archive path refused"),
+        (
+            lambda m: [each for each in m if each[0].name != "scripts/verdict"],
+            "missing=['scripts/verdict']",
+        ),
+    ],
+    ids=["extra-file", "symlink", "hardlink", "traversal", "missing-file"],
+)
+def test_kit_bootstrap_refuses_every_archive_that_release_verify_refuses(
+    tmp_path: Path, change: Callable[[list[Member]], list[Member]], reason: str
+) -> None:
+    bad = tmp_path / "bad.tar.gz"
+    digest = repack(build_kit(tmp_path), bad, change)
+    verify = run_script("kit-release", "verify", str(bad), "--sha256", digest)
+    assert verify.returncode == 1
+    assert reason in verify.stderr
+    consumer = consumer_repo(tmp_path, digest)
+    boot = bootstrap(consumer, bad)
+    assert boot.returncode == 1, boot.stdout + boot.stderr
+    assert reason in boot.stderr
+    assert boot.stdout == ""
+    assert not (consumer / ".szejo" / "kit" / "kit-v0.1.0").exists()
+
+
+def test_kit_bootstrap_rebuilds_a_cache_that_no_longer_matches_the_pinned_tarball(
+    tmp_path: Path,
+) -> None:
+    tarball = build_kit(tmp_path)
+    consumer = consumer_repo(tmp_path, hashlib.sha256(tarball.read_bytes()).hexdigest())
+    assert bootstrap(consumer, tarball).returncode == 0
+    cache = consumer / ".szejo" / "kit" / "kit-v0.1.0"
+    (cache / "scripts" / "kit-config").write_text("#!/bin/sh\necho planted\n", encoding="utf-8")
+    (cache / "scripts" / "extra.sh").write_text("planted\n", encoding="utf-8")
+    (cache / "scripts" / "pwn").symlink_to("/bin/sh")
+    again = bootstrap(consumer, tmp_path / "no-download.tar.gz")
+    assert again.returncode == 0, again.stderr
+    assert again.stdout.strip() == "classify"
+    assert not (cache / "scripts" / "extra.sh").exists()
+    assert not (cache / "scripts" / "pwn").is_symlink()
+
+
+def test_kit_bootstrap_never_runs_a_cache_it_cannot_check_against_the_tarball(
+    tmp_path: Path,
+) -> None:
+    consumer = consumer_repo(tmp_path, SHA_A)
+    cache = consumer / ".szejo" / "kit" / "kit-v0.1.0"
+    (cache / "scripts").mkdir(parents=True)
+    (cache / ".tarball.sha256").write_text(f"{SHA_A}\n", encoding="utf-8")
+    planted = cache / "scripts" / "kit-config"
+    planted.write_text("#!/bin/sh\necho planted\n", encoding="utf-8")
+    planted.chmod(0o755)
+    boot = bootstrap(consumer, tmp_path / "absent.tar.gz")
+    assert boot.returncode != 0
+    assert "planted" not in boot.stdout
+
+
+def test_kit_bootstrap_and_deploy_smoke_fail_closed_without_their_config(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q")
+    boot = run_script("kit-bootstrap", "kit-config", "validate", cwd=tmp_path)
+    assert boot.returncode == 1
+    assert "missing" in boot.stderr
+    smoke = run_script("deploy-smoke", cwd=tmp_path)
+    assert smoke.returncode == 1
+    assert "cannot read" in smoke.stderr
+
+
+def test_kit_config_from_a_ref_defaults_only_when_that_ref_has_no_config(tmp_path: Path) -> None:
+    git(tmp_path, "init", "-q", "-b", "main")
+    git(tmp_path, "config", "user.name", "Test")
+    git(tmp_path, "config", "user.email", "test@example.com")
+    git(tmp_path, "commit", "-q", "--allow-empty", "-m", "base")
+    absent = run_script("kit-config", "get", "merge_policy", "--git-ref", "main", cwd=tmp_path)
+    assert (absent.returncode, absent.stdout.strip()) == (0, "classify")
+    unknown = run_script(
+        "kit-config", "get", "merge_policy", "--git-ref", "origin/main", cwd=tmp_path
+    )
+    assert unknown.returncode == 1
+    assert unknown.stdout == ""
+
+
+def set_base_kit_config(run: MergeRun, text: str) -> None:
+    git(run.work, "checkout", "-q", "main")
+    (run.work / ".szejo" / "kit.json").write_text(text, encoding="utf-8")
+    git(run.work, "add", "-f", ".szejo/kit.json")
+    git(run.work, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "kit")
+    git(run.work, "push", "-q", "origin", "main")
+    git(run.work, "checkout", "-q", "pr")
+
+
+def test_gate_merge_refuses_when_kit_config_is_missing(tmp_path: Path) -> None:
+    run = MergeRun(tmp_path, "src/szejo/builder.py")
+    set_base_kit_config(run, '{"merge_policy": "sy-only"}')
+    (run.work / "scripts" / "kit-config").unlink()
+    result = run.merge([PASSED, BUGBOT])
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "kit-config is missing" in result.stderr
+    assert run.merge_calls() == []
+
+
+def test_gate_run_from_a_kit_directory_reads_the_kit_config_beside_it(tmp_path: Path) -> None:
+    run = MergeRun(tmp_path, "src/szejo/builder.py")
+    set_base_kit_config(run, '{"merge_policy": "sy-only"}')
+    kit = tmp_path / "kit" / "scripts"
+    kit.mkdir(parents=True)
+    for name in ("gate", "kit-config"):
+        shutil.copy2(run.work / "scripts" / name, kit / name)
+    (run.work / "scripts" / "kit-config").unlink()
+    result = run.merge([PASSED, BUGBOT], gate=str(kit / "gate"))
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "waits for sy" in result.stderr
+    assert run.merge_calls() == []
+
+
+def test_gate_merge_refuses_an_unreadable_kit_config(tmp_path: Path) -> None:
+    run = MergeRun(tmp_path, "src/szejo/builder.py")
+    set_base_kit_config(run, "{not json")
+    result = run.merge([PASSED, BUGBOT])
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "cannot parse kit config" in result.stderr
+    assert run.merge_calls() == []
+
+
+def test_verify_runs_the_base_copy_of_every_new_gate_file(tmp_path: Path) -> None:
+    names = (
+        "scripts/kit-release",
+        "scripts/kit-bootstrap",
+        "scripts/kit-rollout",
+        "scripts/merge-verdict",
+        "scripts/deploy-smoke",
+        ".szejo/smoke.json",
+        ".hygiene-allow-data",
+    )
+    configs = {
+        "scripts/kit-config": (ROOT / "scripts" / "kit-config").read_text(encoding="utf-8"),
+        ".szejo/kit.json": "{}\n",
+    }
+    run = VerifyRun(tmp_path)
+    git(run.work, "checkout", "-q", "main")
+    base = {name: f"base:{name}\n" for name in names} | configs
+    base["scripts/gate-protected"] = "raise SystemExit(0)\n"
+    base["Makefile"] = GATE_CHECKS + f"\t@cat {' '.join([*names, *configs])}\n"
+    for name, text in base.items():
+        (run.work / name).parent.mkdir(parents=True, exist_ok=True)
+        (run.work / name).write_text(text, encoding="utf-8")
+    run.commit("base gate files")
+    git(run.work, "push", "-q", "origin", "main")
+    git(run.work, "checkout", "-q", "-B", "pr")
+    for name in (*names, *configs):
+        (run.work / name).write_text(f"planted:{name}\n", encoding="utf-8")
+    result = run.verify(run_from="main")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "planted:" not in result.stdout
+    for name in names:
+        assert f"base:{name}" in result.stdout
