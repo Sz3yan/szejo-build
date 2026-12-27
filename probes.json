@@ -37,7 +37,9 @@
     "*setup.cfg",
     "*ruff.toml",
     "*mypy.ini",
-    "*[Mm]akefile"
+    "*[Mm]akefile",
+    "scripts/merge-verdict",
+    "scripts/deploy-smoke"
   ],
   "probes": [
     {
@@ -652,6 +654,50 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_the_gate_and_the_bootstrap_pin_the_same_gitleaks"
+    },
+    {
+      "name": "kit-release accepts a tampered tarball",
+      "edits": [
+        {
+          "file": "scripts/kit-release",
+          "old": "        if actual != want:\n            raise KitReleaseError(f\"tarball sha256 mismatch: expected {want}, got {actual}\")",
+          "new": "        if False:\n            raise KitReleaseError(f\"tarball sha256 mismatch: expected {want}, got {actual}\")"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_kit_release_builds_deterministic_tarball_and_bootstrap_verifies_sha256"
+    },
+    {
+      "name": "merge-verdict accepts a neutral check run",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "        elif conclusion != \"success\":",
+          "new": "        elif conclusion not in (\"success\", \"neutral\"):"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_enforces_strict_success_exact_head_and_zero_skips"
+    },
+    {
+      "name": "merge-verdict accepts a stale review SHA",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "    if rev_head != head:",
+          "new": "    if False and rev_head != head:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_enforces_strict_success_exact_head_and_zero_skips"
+    },
+    {
+      "name": "deploy-smoke passes a wrong status code",
+      "edits": [
+        {
+          "file": "scripts/deploy-smoke",
+          "old": "    if code != target[\"expect_status\"]:",
+          "new": "    if False and code != target[\"expect_status\"]:"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_deploy_smoke_checks_http_targets_and_fails_on_mismatch"
     }
   ]
 }

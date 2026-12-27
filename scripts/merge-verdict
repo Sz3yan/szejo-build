@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+SCHEMA = "szejo.merge-verdict"
+VERSION = 1
+HEX_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+REQUIRED_GATE_STEPS = ("gate-checks", "secrets", "probes")
+DEFAULT_REQUIRED_CHECKS = (
+    "Cursor Bugbot",
+    "Cursor Security Agent: Security Reviewer",
+)
+MERGEABLE = 0
+BLOCKED = 1
+PENDING = 2
+
+
+class MergeVerdictError(Exception):
+    pass
+
+
+def load_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise MergeVerdictError(f"cannot read {path}: {exc}") from exc
+
+
+def fetch_check_runs(repo: str, head: str) -> list[dict[str, Any]]:
+    result = subprocess.run(
+        [
+            "gh",
+            "api",
+            "--paginate",
+            f"repos/{repo}/commits/{head}/check-runs?per_page=100",
+            "--jq",
+            ".check_runs",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise MergeVerdictError(f"cannot fetch check runs for {repo}@{head[:7]}: {result.stderr.strip()}")
+    runs: list[dict[str, Any]] = []
+    for line in result.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        chunk = json.loads(line)
+        if isinstance(chunk, list):
+            runs.extend(chunk)
+    return runs
+
+
+def evaluate_gate(doc: Any, head: str) -> tuple[str, list[str], dict[str, Any]]:
+    reasons: list[str] = []
+    if not isinstance(doc, dict):
+        return "blocked", ["gate verdict is not a JSON object"], {}
+    if doc.get("schema") != "szejo.verdict" or doc.get("kind") != "gate":
+        reasons.append("gate verdict is not a valid szejo.verdict of kind gate")
+    if doc.get("head") != head:
+        reasons.append(f"gate verdict head {doc.get('head')!r} does not match live HEAD {head}")
+    skipped = doc.get("skipped")
+    if not isinstance(skipped, int) or isinstance(skipped, bool) or skipped != 0:
+        reasons.append(f"gate skipped count must be 0, got {skipped!r}")
+    steps = doc.get("steps")
+    step_map: dict[str, str] = {}
+    if isinstance(steps, list):
+        for item in steps:
+            if isinstance(item, dict) and isinstance(item.get("name"), str) and isinstance(item.get("result"), str):
+                step_map[item["name"]] = item["result"]
+    for req in REQUIRED_GATE_STEPS:
+        if step_map.get(req) != "passed":
+            reasons.append(f"gate step {req} did not pass ({step_map.get(req, 'missing')})")
+    probes = doc.get("probes")
+    if not isinstance(probes, dict):
+        reasons.append("gate verdict is missing probes summary")
+    else:
+        total = probes.get("total", 0)
+        survived = probes.get("survived", 0)
+        stale = probes.get("stale", 0)
+        if not isinstance(total, int) or total <= 0:
+            reasons.append("gate probes.total must be > 0")
+        if survived != 0 or stale != 0:
+            reasons.append(f"gate probes had survived={survived}, stale={stale}")
+    if doc.get("verdict") not in ("verified", "waits-for-sy"):
+        reasons.append(f"gate verdict is {doc.get('verdict')!r}")
+    summary = {
+        "head": doc.get("head"),
+        "verdict": doc.get("verdict"),
+        "merge_class": doc.get("merge_class"),
+        "skipped": skipped,
+        "probes": probes if isinstance(probes, dict) else {},
+    }
+    return ("passed" if not reasons else "blocked"), reasons, summary
+
+
+def evaluate_checks(
+    runs: list[dict[str, Any]],
+    required: list[str],
+) -> tuple[str, list[str], list[dict[str, str]]]:
+    blocked_reasons: list[str] = []
+    pending_reasons: list[str] = []
+    by_name: dict[str, dict[str, str]] = {}
+    normalized: list[dict[str, str]] = []
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        name = str(run.get("name") or "")
+        status = str(run.get("status") or "")
+        conclusion = str(run.get("conclusion") or "none")
+        app_obj = run.get("app")
+        app = str(app_obj.get("slug") if isinstance(app_obj, dict) else (app_obj or "-"))
+        entry = {"name": name, "app": app, "status": status, "conclusion": conclusion}
+        normalized.append(entry)
+        by_name[name] = entry
+        if status != "completed":
+            pending_reasons.append(f"check {name} is {status}")
+        elif conclusion != "success":
+            blocked_reasons.append(f"check {name} ended {conclusion} (strictly success required)")
+    if not normalized:
+        pending_reasons.append("no check runs reported yet for HEAD")
+    for req in required:
+        entry = by_name.get(req)
+        if entry is None:
+            pending_reasons.append(f"required check {req} has not reported on HEAD")
+        elif entry["status"] != "completed":
+            pending_reasons.append(f"required check {req} is {entry['status']}")
+        elif entry["conclusion"] != "success":
+            blocked_reasons.append(f"required check {req} ended {entry['conclusion']}")
+    if blocked_reasons:
+        return "blocked", blocked_reasons + pending_reasons, normalized
+    if pending_reasons:
+        return "pending", pending_reasons, normalized
+    return "passed", [], normalized
+
+
+def evaluate_review(
+    review: dict[str, Any] | None,
+    head: str,
+    require_review: bool,
+) -> tuple[str, list[str], dict[str, Any]]:
+    if not require_review:
+        return "passed", [], {"required": False, "verdict": "NOT_REQUIRED", "head": head}
+    if review is None:
+        return "pending", ["adversarial review verdict not yet recorded for HEAD"], {"required": True, "verdict": "PENDING", "head": ""}
+    verdict = str(review.get("verdict") or "").upper()
+    rev_head = str(review.get("head") or "")
+    reviewer = str(review.get("reviewer") or "DR DOOM")
+    summary = {"required": True, "reviewer": reviewer, "verdict": verdict, "head": rev_head}
+    if verdict == "BLOCK":
+        return "blocked", [f"{reviewer} returned VERDICT: BLOCK on {rev_head[:7] or 'unknown'}"], summary
+    if verdict != "APPROVE":
+        return "pending", [f"{reviewer} verdict is {verdict or 'PENDING'} (APPROVE required)"], summary
+    if rev_head != head:
+        return "pending", [f"{reviewer} APPROVE is for {rev_head[:7] or 'unknown'}, not live HEAD {head[:7]}"], summary
+    return "passed", [], summary
+
+
+def evaluate(
+    *,
+    repo: str,
+    head: str,
+    gate_doc: Any,
+    checks: list[dict[str, Any]],
+    required_checks: list[str],
+    review: dict[str, Any] | None,
+    require_review: bool,
+) -> tuple[dict[str, Any], int]:
+    if not HEX_SHA_RE.match(head):
+        raise MergeVerdictError(f"head must be a 40-char lowercase git SHA: {head!r}")
+    gate_status, gate_reasons, gate_summary = evaluate_gate(gate_doc, head)
+    checks_status, check_reasons, check_list = evaluate_checks(checks, required_checks)
+    review_status, review_reasons, review_summary = evaluate_review(review, head, require_review)
+    reasons = gate_reasons + check_reasons + review_reasons
+    statuses = (gate_status, checks_status, review_status)
+    if "blocked" in statuses:
+        overall = "blocked"
+        code = BLOCKED
+    elif "pending" in statuses:
+        overall = "pending"
+        code = PENDING
+    else:
+        overall = "mergeable"
+        code = MERGEABLE
+    document = {
+        "schema": SCHEMA,
+        "version": VERSION,
+        "repo": repo,
+        "head": head,
+        "status": overall,
+        "merge_ready": overall == "mergeable",
+        "reasons": reasons,
+        "gate": gate_summary,
+        "checks": check_list,
+        "required_checks": required_checks,
+        "review": review_summary,
+    }
+    return document, code
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        prog="merge-verdict",
+        description="Compute one machine-readable merge verdict per live HEAD SHA.",
+    )
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--head", required=True)
+    parser.add_argument("--gate-verdict", required=True)
+    parser.add_argument("--checks-json", default=None)
+    parser.add_argument("--require-check", action="append", default=None)
+    parser.add_argument("--review-json", default=None)
+    parser.add_argument("--review-verdict", default=None)
+    parser.add_argument("--review-sha", default=None)
+    parser.add_argument("--no-require-review", action="store_true")
+    parser.add_argument("--out", default=None)
+    args = parser.parse_args(argv)
+    try:
+        gate_doc = load_json(Path(args.gate_verdict))
+        if args.checks_json:
+            raw_checks = load_json(Path(args.checks_json))
+            checks = raw_checks.get("check_runs", raw_checks) if isinstance(raw_checks, dict) else raw_checks
+            if not isinstance(checks, list):
+                raise MergeVerdictError("checks JSON must be a list or {check_runs: [...]}")
+        else:
+            checks = fetch_check_runs(args.repo, args.head)
+        required = args.require_check if args.require_check is not None else list(DEFAULT_REQUIRED_CHECKS)
+        review: dict[str, Any] | None = None
+        if args.review_json:
+            loaded = load_json(Path(args.review_json))
+            if not isinstance(loaded, dict):
+                raise MergeVerdictError("review JSON must be an object")
+            review = loaded
+        elif args.review_verdict:
+            review = {"verdict": args.review_verdict, "head": args.review_sha or ""}
+        doc, code = evaluate(
+            repo=args.repo,
+            head=args.head,
+            gate_doc=gate_doc,
+            checks=checks,
+            required_checks=required,
+            review=review,
+            require_review=not args.no_require_review,
+        )
+        rendered = json.dumps(doc, indent=2) + "\n"
+        if args.out:
+            Path(args.out).write_text(rendered, encoding="utf-8")
+        sys.stdout.write(rendered)
+        return code
+    except (MergeVerdictError, OSError, ValueError) as exc:
+        print(f"merge-verdict: {exc}", file=sys.stderr)
+        return BLOCKED
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

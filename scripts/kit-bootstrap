@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cmd="${1:?usage: kit-bootstrap <script-name> [args...]}"
+shift
+
+case "$cmd" in
+  */*|*..*|"")
+    echo "kit-bootstrap: invalid command name: $cmd" >&2
+    exit 2
+    ;;
+esac
+
+root=$(git rev-parse --show-toplevel)
+config="$root/.szejo/kit.json"
+if [ ! -f "$config" ]; then
+  echo "kit-bootstrap: missing $config" >&2
+  exit 1
+fi
+
+read -r version sha256 repo < <(python3 -I - "$config" <<'PY'
+import json, re, sys
+data = json.load(open(sys.argv[1], encoding="utf-8"))
+kit = data.get("kit") or {}
+version = kit.get("version", "")
+sha256 = kit.get("sha256", "")
+repo = kit.get("repo", "Sz3yan/szejo-build")
+if not re.match(r"^kit-v[0-9]+\.[0-9]+\.[0-9]+$", version):
+    raise SystemExit("invalid kit.version")
+if not re.match(r"^[0-9a-f]{64}$", sha256):
+    raise SystemExit("invalid kit.sha256")
+if not re.match(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", repo):
+    raise SystemExit("invalid kit.repo")
+print(version, sha256, repo)
+PY
+)
+
+hash_of() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then
+    shasum -a 256 "$1" | cut -d' ' -f1
+  else
+    echo "kit-bootstrap: neither sha256sum nor shasum is on PATH" >&2
+    return 1
+  fi
+}
+
+cache_root="${SZEJO_KIT_CACHE:-$root/.szejo/kit}"
+target="$cache_root/$version"
+marker="$target/.tarball.sha256"
+
+if [ ! -f "$marker" ] || [ "$(cat "$marker" 2>/dev/null || true)" != "$sha256" ]; then
+  work=$(mktemp -d)
+  trap 'rm -rf "$work"' EXIT
+  tarball="$work/kit.tar.gz"
+  if [ -n "${SZEJO_KIT_TARBALL:-}" ]; then
+    cp "$SZEJO_KIT_TARBALL" "$tarball"
+  else
+    url="https://github.com/${repo}/releases/download/${version}/szejo-kit-${version}.tar.gz"
+    curl -fsSL -o "$tarball" "$url"
+  fi
+  got=$(hash_of "$tarball")
+  if [ "$got" != "$sha256" ]; then
+    echo "kit-bootstrap: sha256 mismatch for $version (expected $sha256, got $got)" >&2
+    exit 1
+  fi
+  mkdir -p "$work/unpacked"
+  tar -xzf "$tarball" -C "$work/unpacked"
+  python3 -I - "$work/unpacked" <<'PY'
+import hashlib, pathlib, sys
+base = pathlib.Path(sys.argv[1])
+manifest = base / "kit.manifest"
+if not manifest.is_file():
+    raise SystemExit("kit-bootstrap: missing kit.manifest")
+for line in manifest.read_text(encoding="utf-8").splitlines()[1:]:
+    expected, rel = line.split("  ", 1)
+    p = base / rel
+    if not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != expected:
+        raise SystemExit(f"kit-bootstrap: manifest mismatch for {rel}")
+PY
+  printf '%s\n' "$sha256" > "$work/unpacked/.tarball.sha256"
+  mkdir -p "$cache_root"
+  rm -rf "$target"
+  mv "$work/unpacked" "$target"
+  trap - EXIT
+  rm -rf "$work"
+fi
+
+script="$target/scripts/$cmd"
+if [ ! -x "$script" ]; then
+  echo "kit-bootstrap: $cmd is not an executable script in kit $version" >&2
+  exit 1
+fi
+
+export SZEJO_KIT_ROOT="$target"
+exec "$script" "$@"

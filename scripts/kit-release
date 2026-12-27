@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+import re
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+
+VERSION_RE = re.compile(r"^kit-v[0-9]+\.[0-9]+\.[0-9]+$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+KIT_FILES = (
+    "scripts/gate",
+    "scripts/gate-protected",
+    "scripts/kit-config",
+    "scripts/kit-bootstrap",
+    "scripts/merge-class",
+    "scripts/merge-verdict",
+    "scripts/verdict",
+    "scripts/probe",
+    "scripts/hygiene",
+    "scripts/mypy-ratchet",
+    "scripts/edit-check",
+    "scripts/cloud-docker-build",
+    "scripts/deploy-smoke",
+    "tests/boundaries.py",
+)
+
+
+class KitReleaseError(Exception):
+    pass
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def head_commit(root: Path) -> str:
+    result = subprocess.run(
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise KitReleaseError(f"cannot resolve HEAD commit: {result.stderr.strip()}")
+    return result.stdout.strip()
+
+
+def add_bytes(tar: tarfile.TarFile, arcname: str, data: bytes, mode: int) -> None:
+    info = tarfile.TarInfo(name=arcname)
+    info.size = len(data)
+    info.mode = mode
+    info.mtime = 0
+    info.uid = 0
+    info.gid = 0
+    info.uname = ""
+    info.gname = ""
+    tar.addfile(info, io.BytesIO(data))
+
+
+def build_release(version: str, root: Path, out_dir: Path) -> dict[str, object]:
+    if not VERSION_RE.match(version):
+        raise KitReleaseError(f"version must match kit-vX.Y.Z: {version!r}")
+    commit = head_commit(root)
+    manifest_lines = [f"szejo-build {version} {commit}"]
+    entries: list[tuple[str, bytes, int]] = []
+    for rel in sorted(KIT_FILES):
+        path = root / rel
+        if not path.is_file():
+            raise KitReleaseError(f"missing kit file: {rel}")
+        data = path.read_bytes()
+        mode = 0o755 if os.access(path, os.X_OK) else 0o644
+        manifest_lines.append(f"{sha256_bytes(data)}  {rel}")
+        entries.append((rel, data, mode))
+    manifest_bytes = ("\n".join(manifest_lines) + "\n").encode("utf-8")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tarball_name = f"szejo-kit-{version}.tar.gz"
+    tarball_path = out_dir / tarball_name
+    buf = io.BytesIO()
+    with gzip.GzipFile(filename="", mode="wb", fileobj=buf, mtime=0) as gz:
+        with tarfile.open(fileobj=gz, mode="w", format=tarfile.PAX_FORMAT) as tar:
+            add_bytes(tar, "kit.manifest", manifest_bytes, 0o644)
+            for rel, data, mode in entries:
+                add_bytes(tar, rel, data, mode)
+    tar_bytes = buf.getvalue()
+    tarball_path.write_bytes(tar_bytes)
+    digest = sha256_bytes(tar_bytes)
+    sha_path = out_dir / f"{tarball_name}.sha256"
+    sha_path.write_text(f"{digest}  {tarball_name}\n", encoding="utf-8")
+    return {
+        "version": version,
+        "commit": commit,
+        "tarball": str(tarball_path),
+        "sha256_file": str(sha_path),
+        "sha256": digest,
+        "files": len(entries),
+    }
+
+
+def verify_release(tarball: Path, expected_sha256: str | None) -> dict[str, object]:
+    if not tarball.is_file():
+        raise KitReleaseError(f"tarball not found: {tarball}")
+    raw = tarball.read_bytes()
+    actual = sha256_bytes(raw)
+    want = expected_sha256
+    if want is None:
+        sidecar = tarball.with_name(f"{tarball.name}.sha256")
+        if sidecar.is_file():
+            want = sidecar.read_text(encoding="utf-8").strip().split()[0]
+    if want is not None:
+        if not HEX64_RE.match(want):
+            raise KitReleaseError(f"invalid expected sha256: {want!r}")
+        if actual != want:
+            raise KitReleaseError(f"tarball sha256 mismatch: expected {want}, got {actual}")
+    contents: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as tar:
+        for member in tar.getmembers():
+            if not member.isfile():
+                raise KitReleaseError(f"non-regular archive member refused: {member.name}")
+            if member.name.startswith("/") or ".." in Path(member.name).parts:
+                raise KitReleaseError(f"unsafe archive path refused: {member.name}")
+            extracted = tar.extractfile(member)
+            if extracted is None:
+                raise KitReleaseError(f"cannot read member: {member.name}")
+            contents[member.name] = extracted.read()
+    if "kit.manifest" not in contents:
+        raise KitReleaseError("kit.manifest is missing from tarball")
+    lines = contents["kit.manifest"].decode("utf-8").splitlines()
+    if not lines:
+        raise KitReleaseError("kit.manifest is empty")
+    header = lines[0].split()
+    if len(header) != 3 or header[0] != "szejo-build" or not VERSION_RE.match(header[1]):
+        raise KitReleaseError(f"invalid kit.manifest header: {lines[0]!r}")
+    declared: dict[str, str] = {}
+    for line in lines[1:]:
+        parts = line.split("  ", 1)
+        if len(parts) != 2 or not HEX64_RE.match(parts[0]):
+            raise KitReleaseError(f"malformed kit.manifest entry: {line!r}")
+        declared[parts[1]] = parts[0]
+    actual_files = set(contents) - {"kit.manifest"}
+    if actual_files != set(declared):
+        raise KitReleaseError(
+            f"tarball files differ from kit.manifest: extra={sorted(actual_files - set(declared))} "
+            f"missing={sorted(set(declared) - actual_files)}"
+        )
+    for rel, expected in declared.items():
+        got = sha256_bytes(contents[rel])
+        if got != expected:
+            raise KitReleaseError(f"{rel} sha256 mismatch: expected {expected}, got {got}")
+    return {
+        "version": header[1],
+        "commit": header[2],
+        "sha256": actual,
+        "files": len(declared),
+    }
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="kit-release", description="Build and verify versioned szejo kit tarballs.")
+    sub = parser.add_subparsers(dest="action", required=True)
+    builder = sub.add_parser("build")
+    builder.add_argument("version")
+    builder.add_argument("--root", default=".")
+    builder.add_argument("--out-dir", default="dist")
+    verifier = sub.add_parser("verify")
+    verifier.add_argument("tarball")
+    verifier.add_argument("--sha256", default=None)
+    args = parser.parse_args(argv)
+    try:
+        if args.action == "build":
+            result = build_release(args.version, Path(args.root).resolve(), Path(args.out_dir))
+        else:
+            result = verify_release(Path(args.tarball), args.sha256)
+        print(json.dumps(result, indent=2))
+        return 0
+    except (KitReleaseError, OSError, tarfile.TarError, UnicodeDecodeError) as exc:
+        print(f"kit-release: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import tomllib
@@ -35,6 +36,14 @@ PROTECTED_FILES = {
     ".hygiene-roots",
     "scripts/kit-sync",
     "scripts/kit.manifest",
+    "scripts/kit-config",
+    "scripts/kit-release",
+    "scripts/kit-bootstrap",
+    "scripts/merge-verdict",
+    "scripts/kit-rollout",
+    "scripts/deploy-smoke",
+    ".szejo/kit.json",
+    ".szejo/smoke.json",
     "Makefile",
     ".gitleaksignore",
     ".gitleaks.toml",
@@ -91,12 +100,31 @@ def protected(path: str) -> bool:
     )
 
 
+def kit_extras(base: str) -> tuple[set[str], tuple[str, ...], set[str], str]:
+    raw = show(base, ".szejo/kit.json")
+    if not raw:
+        return set(), (), set(), ""
+    data = json.loads(raw)
+    if not isinstance(data, dict):
+        return set(), (), set(), ""
+    files = {str(p).lower() for p in data.get("protected_files", []) if isinstance(p, str)}
+    prefixes = tuple(str(p).lower() for p in data.get("protected_prefixes", []) if isinstance(p, str))
+    sy_dirs = {str(d).lower() for d in data.get("sy_only_dirs", []) if isinstance(d, str)}
+    sy_word = str(data.get("sy_only_word", "")).lower()
+    return files, prefixes, sy_dirs, sy_word
+
+
 def findings(base: str, head: str) -> list[str]:
     found: list[str] = []
+    extra_files, extra_prefixes, sy_dirs, sy_word = kit_extras(base)
     fields = git("diff", "--name-status", "--no-renames", "-z", f"{base}...{head}").split("\0")
     for status, path in zip(fields[::2], fields[1::2]):
-        if protected(path):
+        lowered = path.lower()
+        if protected(path) or lowered in extra_files or (extra_prefixes and lowered.startswith(extra_prefixes)):
             found.append(f"gate machinery changed: {path}")
+        directories = set(lowered.split("/")[:-1])
+        if (sy_dirs and directories & sy_dirs) or (sy_word and sy_word in lowered):
+            found.append(f"sy-only path changed: {path}")
         if path.lower().startswith("tests/"):
             change = "deleted" if status == "D" else "changed"
             found.append(f"test {change}: {path}")

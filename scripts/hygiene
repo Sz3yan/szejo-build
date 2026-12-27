@@ -42,6 +42,7 @@ MARKUP_FIX = (
 LEX_FIX = "fix the syntax so comments can be checked, or list a third-party file in .hygiene-allow"
 ALLOW_FILE = ".hygiene-allow"
 ROOTS_FILE = ".hygiene-roots"
+DATA_ALLOW_FILE = ".hygiene-allow-data"
 JS_SUFFIXES = {".js", ".mjs", ".cjs", ".jsx", ".tsx"}
 TS_SUFFIXES = {".ts", ".mts", ".cts", ".jsonc"}
 RULES = r"[@A-Za-z0-9_/-]+(?:\s*,\s*[@A-Za-z0-9_/-]+)*"
@@ -62,6 +63,7 @@ DIRECTIVES = tuple(
         r"@jsx(?:ImportSource|Runtime|Frag)?\s+[A-Za-z0-9_@./-]+",
         r"@(?:vitest|jest)-environment\s+[A-Za-z0-9_-]+",
         r"webpack[A-Za-z]+:\s*(?:\"[^\"]*\"|true|false|\d+)",
+        r"turbopack[A-Za-z]+:\s*(?:\"[^\"]*\"|true|false|\d+)",
         r"# source(?:Mapping)?URL=\S+",
     )
 )
@@ -699,8 +701,8 @@ def markup_findings(path: str, text: str, mode: str) -> list[str]:
     return found + broken
 
 
-def allow_patterns(root: Path) -> list[str]:
-    source = root / ALLOW_FILE
+def allow_patterns(root: Path, name: str = ALLOW_FILE) -> list[str]:
+    source = root / name
     if not source.is_file():
         return []
     return [line.strip() for line in source.read_text("utf-8").splitlines() if line.strip()]
@@ -889,6 +891,7 @@ def scan(root: Path) -> list[str]:
     suffix = property_list_suffix()
     python, texts = scanned_files(root)
     patterns = allow_patterns(root)
+    data = allow_patterns(root, DATA_ALLOW_FILE)
     roots = python_roots(root)
     for path in python:
         rel = relative(root, path)
@@ -911,6 +914,8 @@ def scan(root: Path) -> list[str]:
         elif mode != "text":
             found.extend(markup_findings(rel, text, mode))
         found.extend(marker_findings(rel, text, markers, PLATFORM_FIX))
+        if kind_of(path, text) == "text" and third_party(rel, data):
+            continue
         found.extend(marker_findings(rel, text, phrases, WORDING_FIX))
         found.extend(host_findings(rel, text))
         found.extend(address_findings(rel, text))
