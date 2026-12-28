@@ -1199,6 +1199,28 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_merge_class_waits_when_init_in_another_letter_case_is_added"
+    },
+    {
+      "name": "verify skips an src directory spelled in another letter case",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "sys.argv[1].casefold() == \"src\"",
+          "new": "False"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_an_src_directory_in_another_letter_case_waits_for_sy"
+    },
+    {
+      "name": "merge-class lets an src directory spelled in another letter case auto-merge",
+      "edits": [
+        {
+          "file": "scripts/merge-class",
+          "old": "top != \"src\" and top.casefold() == \"src\"",
+          "new": "False"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_merge_class_waits_for_an_src_directory_in_another_letter_case"
     }
   ]
 }

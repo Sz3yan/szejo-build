@@ -303,3 +303,57 @@ def test_merge_class_waits_when_init_in_another_letter_case_is_added(tmp_path, n
     assert "WAITS-FOR-SY" in result.stdout
     assert f"src/sitecustomize/{name}" in result.stdout
     assert "AUTO-MERGE" not in result.stdout
+
+
+SRC_CASE_PATHS = [
+    "SRC/json.py",
+    "Src/json.py",
+    "SRC/sitecustomize.py",
+    "SRC/requests/__init__.py",
+    "SRC/szejo_bot/foo.py",
+    "SRC",
+    "ſrc/json.py",
+]
+
+
+@pytest.mark.parametrize("added", SRC_CASE_PATHS)
+def test_an_src_directory_in_another_letter_case_waits_for_sy(tmp_path, added):
+    assert_refused(verify(tmp_path, added), added)
+
+
+def merge_class_for(tmp_path: Path, added: str) -> subprocess.CompletedProcess[str]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    write(repo, "src/szejo_bot/__init__.py", "")
+    write(
+        repo,
+        ".szejo/merge-class.json",
+        (Path(__file__).resolve().parents[1] / ".szejo/merge-class.json").read_text(),
+    )
+    commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "pr")
+    write(repo, added, "")
+    commit(repo, "added")
+    return subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).resolve().parents[1] / "scripts" / "merge-class"),
+            "main",
+            "pr",
+            ".szejo/merge-class.json",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("added", SRC_CASE_PATHS)
+def test_merge_class_waits_for_an_src_directory_in_another_letter_case(tmp_path, added):
+    result = merge_class_for(tmp_path, added)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "WAITS-FOR-SY" in result.stdout
+    assert ascii(added)[1:-1] in result.stdout
+    assert "AUTO-MERGE" not in result.stdout

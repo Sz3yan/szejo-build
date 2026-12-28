@@ -327,9 +327,21 @@ verify_in_clone() {
     || { echo "verify: could not list the files on ${default_branch}" >&2; return 1; }
   git diff -z --name-only --no-renames --diff-filter=A "$base" HEAD > "$work/added-files" \
     || { echo "verify: could not list the files the PR head adds" >&2; return 1; }
-  local shadows="" file rest
+  local shadows="" file rest top folded
   while IFS= read -r -d '' file; do
-    case "$file" in src|src/*) ;; *) continue ;; esac
+    case "$file" in src|src/*) ;; *)
+      top=${file%%/*}
+      folded=0
+      python3 -I -c 'import sys; raise SystemExit(0 if sys.argv[1].casefold() == "src" else 1)' "$top" || folded=$?
+      if [ "$folded" -eq 0 ]; then
+        shadows+="${shadows:+ }$file"
+      elif [ "$folded" -ne 1 ]; then
+        echo "verify: could not compare an added path with src/" >&2
+        return 1
+      fi
+      continue
+      ;;
+    esac
     rest=${file#src/}
     if [ "$rest" != "${rest#*/}" ] && has_python_under "src/${rest%%/*}/" "$work/base-files"; then
       case "$file" in
