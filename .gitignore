@@ -17,13 +17,16 @@ build/
 !.szejo/*.example.sops.json
 !.szejo/config.json
 !.szejo/environment.json
+!.szejo/kit.json
 !.szejo/merge-class.json
+!.szejo/smoke.json
 .szejo/*.sops.yaml
 !.szejo/*.example.sops.yaml
 .szejo/envoy/
 .szejo/deploys/
 .szejo/apps/
 .szejo/state/
+.szejo/kit/
 .szejo/*.lock
 .szejo/*.jsonl
 

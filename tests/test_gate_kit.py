@@ -25,7 +25,8 @@ DROP_PLANTED = (
 @pytest.fixture
 def planted(tmp_path):
     repo = tmp_path / "repo"
-    for name in ("Makefile", "scripts/gate", "scripts/verdict", SZEJO, "tests/conftest.py"):
+    copied = ("Makefile", "scripts/gate", "scripts/kit-config", "scripts/verdict", SZEJO)
+    for name in (*copied, "tests/conftest.py"):
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT / name, repo / name)
     tools = {

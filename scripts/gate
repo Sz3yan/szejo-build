@@ -8,6 +8,7 @@ CONTEXT=local-gate
 CHECK_SETTLE_POLLS=4
 
 root=$(git rev-parse --show-toplevel)
+kit_config=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/kit-config
 cd "$root"
 export SZEJO_BOT_CHECKOUT=${SZEJO_BOT_CHECKOUT:-$root/../szejo-bot}
 stamp=$(git rev-parse --git-path local-gate-pass)
@@ -25,6 +26,15 @@ if [ -z "$default_branch" ]; then
   default_branch=$(git symbolic-ref --quiet --short refs/remotes/origin/HEAD 2>/dev/null | sed 's#^origin/##' || true)
 fi
 default_branch=${default_branch:-main}
+
+kit_cfg() {
+  local field=$1 ref=$2
+  if [ ! -f "$kit_config" ]; then
+    echo "gate: ${kit_config} is missing, so .szejo/kit.json on ${ref} cannot be read" >&2
+    return 1
+  fi
+  python3 -I "$kit_config" get --git-ref "$ref" "$field"
+}
 
 sha256() {
   if command -v sha256sum >/dev/null 2>&1; then
@@ -102,7 +112,14 @@ scan_secrets() {
     echo "gate: ${base} is missing, so the history cannot be scanned; fetch it" >&2
     return 1
   fi
-  if [ -e .gitleaks.toml ]; then
+  local pinned_toml=""
+  pinned_toml=$(kit_cfg gitleaks_toml_sha256 "origin/${default_branch}") || return 1
+  if [ -n "$pinned_toml" ]; then
+    if [ -L .gitleaks.toml ] || [ ! -f .gitleaks.toml ] || [ "$(sha256 < .gitleaks.toml | cut -d' ' -f1)" != "$pinned_toml" ]; then
+      echo "gate: .gitleaks.toml is missing or differs from gitleaks_toml_sha256 in .szejo/kit.json" >&2
+      return 1
+    fi
+  elif [ -e .gitleaks.toml ]; then
     echo "gate: remove .gitleaks.toml, it can turn gitleaks rules off" >&2
     return 1
   fi
@@ -118,6 +135,7 @@ scan_secrets() {
   only_the_base_gitleaksignore "$work/ignore" "$work/found" || { rm -rf "$work"; return 1; }
   mkdir "$work/snap" || return 1
   args=(--no-banner --redact --ignore-gitleaks-allow --gitleaks-ignore-path "$work/ignore")
+  if [ -n "$pinned_toml" ]; then args+=(--config "$root/.gitleaks.toml"); fi
   git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' f; do
     if [ -e "$f" ]; then printf '%s\0' "$f"; fi
   done | tar --null -T - -cf - | tar -xf - -C "$work/snap" || return 1
@@ -172,7 +190,9 @@ require_clean() {
 }
 
 merge_class_of_head() {
-  local work code=3 base="origin/${default_branch}"
+  local work code=3 base="origin/${default_branch}" policy
+  policy=$(kit_cfg merge_policy "$base") || return 1
+  if [ "$policy" = "sy-only" ]; then echo sy-only; return 0; fi
   work=$(mktemp -d) || return 1
   if git show "${base}:scripts/merge-class" > "$work/merge-class" 2>/dev/null \
     && git show "${base}:.szejo/merge-class.json" > "$work/merge-class.json" 2>/dev/null; then
@@ -284,7 +304,7 @@ verify_in_clone() {
   else
     echo "verify: ${default_branch} has no gate-protected yet; this PR introduces the verifier" >&2
   fi
-  for path in scripts/gate scripts/gate-protected scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/verify-smoke scripts/live-bot scripts/merge-class scripts/verdict scripts/probe probes.json .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile GNUmakefile makefile .githooks; do
+  for path in scripts/gate scripts/gate-protected scripts/kit-config scripts/kit-release scripts/kit-bootstrap scripts/kit-rollout scripts/merge-verdict scripts/deploy-smoke .szejo/kit.json .szejo/smoke.json .hygiene-allow-data scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/verify-smoke scripts/live-bot scripts/merge-class scripts/verdict scripts/probe probes.json .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile GNUmakefile makefile .githooks; do
     present=$(git ls-tree --name-only "$base" -- "$path") || return 1
     if [ -n "$present" ]; then
       git checkout --quiet "$base" -- "$path" || return 1
@@ -318,10 +338,38 @@ verify_in_clone() {
   while IFS= read -r -d '' config; do
     git checkout --quiet "$base" -- "$config" || return 1
   done < "$work/base-configs"
+  present=$(git ls-tree --name-only "$base" -- scripts/kit-config) || return 1
+  if [ -n "$present" ]; then
+    git show "${base}:scripts/kit-config" > "$work/kit-config" || return 1
+    kit_config=$work/kit-config
+  fi
+  local restore_path restore_paths run_pins passes_venv needs_gitleaks
+  restore_paths=$(kit_cfg verify_restore_paths "$base") || return 1
+  run_pins=$(kit_cfg run_pins_before_bootstrap "$base") || return 1
+  passes_venv=$(kit_cfg bootstrap_passes_venv "$base") || return 1
+  needs_gitleaks=$(kit_cfg ensure_gitleaks_in_verify "$base") || return 1
+  while IFS= read -r restore_path; do
+    [ -n "$restore_path" ] || continue
+    git rm -r --quiet --ignore-unmatch -- "$restore_path" || return 1
+    present=$(git ls-tree --name-only "$base" -- "$restore_path") || return 1
+    if [ -n "$present" ]; then
+      git checkout --quiet "$base" -- "$restore_path" || return 1
+    fi
+  done <<<"$restore_paths"
   git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am "verify: trusted gate from ${default_branch}" || return 1
   unset PYTHONPATH PYTHONHOME
-  scripts/verify-bootstrap "$work/venv" || return 1
-  export PATH="$work/venv/bin:$PATH" PYTHON="$work/venv/bin/python" UV_PROJECT_ENVIRONMENT="$work/venv"
+  if [ "$run_pins" = "true" ]; then
+    make -f Makefile pins || return 1
+  fi
+  if [ "$passes_venv" = "false" ]; then
+    scripts/verify-bootstrap || return 1
+  else
+    scripts/verify-bootstrap "$work/venv" || return 1
+    export PATH="$work/venv/bin:$PATH" PYTHON="$work/venv/bin/python" UV_PROJECT_ENVIRONMENT="$work/venv"
+  fi
+  if [ "$needs_gitleaks" = "true" ]; then
+    ensure_gitleaks || return 1
+  fi
   scripts/gate run || return $?
 }
 
@@ -394,6 +442,12 @@ classify_pr() {
 }
 
 merge_pr() {
+  local policy
+  policy=$(kit_cfg merge_policy "origin/${default_branch}") || exit 1
+  if [ "$policy" = "sy-only" ]; then
+    echo "gate: refused. Every pull request in this repo waits for sy to merge it on GitHub." >&2
+    exit 3
+  fi
   local number=$1 sha draft state base_ref
   local here_sha tries=0
   here_sha=$(git rev-parse HEAD)
@@ -437,6 +491,12 @@ merge_pr() {
 }
 
 ship_pr() {
+  local policy
+  policy=$(kit_cfg merge_policy "origin/${default_branch}") || exit 1
+  if [ "$policy" = "sy-only" ]; then
+    echo "gate: refused. Every pull request in this repo waits for sy to merge it on GitHub." >&2
+    exit 3
+  fi
   local branch number owner
   branch=$(git branch --show-current)
   if [ -z "$branch" ] || [ "$branch" = "$default_branch" ]; then

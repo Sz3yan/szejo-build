@@ -89,3 +89,6 @@ merge:
 
 ship:
 	scripts/gate ship $(PR)
+
+kit-release:
+	scripts/kit-release build $(VERSION)

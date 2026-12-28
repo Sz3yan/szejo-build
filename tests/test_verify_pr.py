@@ -260,6 +260,7 @@ class VerifyRun:
         for name in (
             "scripts/gate",
             "scripts/gate-protected",
+            "scripts/kit-config",
             "scripts/merge-class",
             "scripts/verdict",
             "scripts/verify-bootstrap",
@@ -281,10 +282,11 @@ class VerifyRun:
         git(self.work, "add", "-A", "-f")
         git(self.work, "commit", "-q", "-m", message)
 
-    def verify(self, **env: str) -> subprocess.CompletedProcess[str]:
+    def verify(self, run_from: str = "pr", **env: str) -> subprocess.CompletedProcess[str]:
         self.commit("change")
         git(self.work, "push", "-q", "origin", "HEAD:refs/pull/7/head")
         world = {"sha": git(self.work, "rev-parse", "HEAD").strip()}
+        git(self.work, "checkout", "-q", run_from)
         (self.state / "world.json").write_text(json.dumps(world))
         return subprocess.run(
             ["scripts/gate", "verify", "7"],

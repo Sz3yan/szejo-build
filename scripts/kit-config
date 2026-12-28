@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+SCHEMA = "szejo.kit-config"
+VERSION = 1
+VERSION_RE = re.compile(r"^kit-v[0-9]+\.[0-9]+\.[0-9]+$")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+BRANCH_RE = re.compile(r"^[A-Za-z0-9._/-]+$")
+REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+WORD_RE = re.compile(r"^[a-z0-9_-]+$")
+SAFE_PATH_RE = re.compile(r"^[A-Za-z0-9._/*-]+$")
+MERGE_POLICIES = ("classify", "sy-only")
+ALLOWED_KEYS = {
+    "schema",
+    "version",
+    "kit",
+    "default_branch",
+    "merge_policy",
+    "gitleaks_toml_sha256",
+    "required_checks",
+    "verify_restore_paths",
+    "protected_files",
+    "protected_prefixes",
+    "sy_only_dirs",
+    "sy_only_word",
+    "run_pins_before_bootstrap",
+    "bootstrap_passes_venv",
+    "ensure_gitleaks_in_verify",
+}
+DEFAULTS: dict[str, Any] = {
+    "schema": SCHEMA,
+    "version": VERSION,
+    "kit": None,
+    "default_branch": "",
+    "merge_policy": "classify",
+    "gitleaks_toml_sha256": "",
+    "required_checks": [],
+    "verify_restore_paths": [],
+    "protected_files": [],
+    "protected_prefixes": [],
+    "sy_only_dirs": [],
+    "sy_only_word": "",
+    "run_pins_before_bootstrap": False,
+    "bootstrap_passes_venv": True,
+    "ensure_gitleaks_in_verify": False,
+}
+
+
+class KitConfigError(Exception):
+    pass
+
+
+def safe_rel_path(value: Any, label: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise KitConfigError(f"{label} must be a non-empty string")
+    if value.startswith("/") or ".." in value.split("/") or not SAFE_PATH_RE.match(value):
+        raise KitConfigError(f"{label} has an unsafe path: {value!r}")
+    return value
+
+
+def string_list(value: Any, label: str, *, path: bool = True) -> list[str]:
+    if not isinstance(value, list):
+        raise KitConfigError(f"{label} must be a list")
+    out: list[str] = []
+    for item in value:
+        if path:
+            out.append(safe_rel_path(item, label))
+        elif isinstance(item, str) and WORD_RE.match(item):
+            out.append(item)
+        else:
+            raise KitConfigError(f"{label} has an invalid entry: {item!r}")
+    return out
+
+
+def validate_kit_pin(value: Any) -> dict[str, str]:
+    if not isinstance(value, dict):
+        raise KitConfigError("kit must be an object")
+    unknown = set(value) - {"version", "sha256", "repo"}
+    if unknown:
+        raise KitConfigError(f"kit has unknown keys: {sorted(unknown)}")
+    version = value.get("version")
+    sha256 = value.get("sha256")
+    repo = value.get("repo", "Sz3yan/szejo-build")
+    if not isinstance(version, str) or not VERSION_RE.match(version):
+        raise KitConfigError(f"kit.version must match kit-vX.Y.Z: {version!r}")
+    if not isinstance(sha256, str) or not HEX64_RE.match(sha256):
+        raise KitConfigError("kit.sha256 must be a 64-character lowercase hex digest")
+    if not isinstance(repo, str) or not REPO_RE.match(repo):
+        raise KitConfigError(f"kit.repo must be owner/name: {repo!r}")
+    return {"version": version, "sha256": sha256, "repo": repo}
+
+
+def validate_required_checks(value: Any) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        raise KitConfigError("required_checks must be a list")
+    out: list[dict[str, str]] = []
+    for item in value:
+        if not isinstance(item, dict):
+            raise KitConfigError("each required_checks entry must be an object")
+        unknown = set(item) - {"name", "app"}
+        if unknown:
+            raise KitConfigError(f"required_checks entry has unknown keys: {sorted(unknown)}")
+        name = item.get("name")
+        app = item.get("app", "")
+        if not isinstance(name, str) or not name or "\t" in name or "\n" in name:
+            raise KitConfigError("required_checks.name must be a clean non-empty string")
+        if not isinstance(app, str) or "\t" in app or "\n" in app:
+            raise KitConfigError("required_checks.app must be a clean string")
+        out.append({"name": name, "app": app})
+    return out
+
+
+def parse_config(raw: Any) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise KitConfigError("kit config must be a JSON object")
+    unknown = set(raw) - ALLOWED_KEYS
+    if unknown:
+        raise KitConfigError(f"unknown kit config keys: {sorted(unknown)}")
+    cfg = dict(DEFAULTS)
+    if "schema" in raw and raw["schema"] != SCHEMA:
+        raise KitConfigError(f"schema must be {SCHEMA}")
+    if "version" in raw and (isinstance(raw["version"], bool) or raw["version"] != VERSION):
+        raise KitConfigError(f"version must be {VERSION}")
+    if "kit" in raw and raw["kit"] is not None:
+        cfg["kit"] = validate_kit_pin(raw["kit"])
+    if "default_branch" in raw and raw["default_branch"] is not None:
+        branch = raw["default_branch"]
+        if not isinstance(branch, str) or not BRANCH_RE.match(branch) or branch == "null":
+            raise KitConfigError(f"invalid default_branch: {branch!r}")
+        cfg["default_branch"] = branch
+    if "merge_policy" in raw:
+        policy = raw["merge_policy"]
+        if policy not in MERGE_POLICIES:
+            raise KitConfigError(f"merge_policy must be one of {MERGE_POLICIES}")
+        cfg["merge_policy"] = policy
+    if "gitleaks_toml_sha256" in raw and raw["gitleaks_toml_sha256"] is not None:
+        digest = raw["gitleaks_toml_sha256"]
+        if not isinstance(digest, str) or not HEX64_RE.match(digest):
+            raise KitConfigError("gitleaks_toml_sha256 must be a 64-char lowercase hex string")
+        cfg["gitleaks_toml_sha256"] = digest
+    if "required_checks" in raw:
+        cfg["required_checks"] = validate_required_checks(raw["required_checks"])
+    for key in ("verify_restore_paths", "protected_files", "protected_prefixes"):
+        if key in raw:
+            cfg[key] = string_list(raw[key], key, path=True)
+    if "sy_only_dirs" in raw:
+        cfg["sy_only_dirs"] = string_list(raw["sy_only_dirs"], "sy_only_dirs", path=False)
+    if "sy_only_word" in raw and raw["sy_only_word"] is not None:
+        word = raw["sy_only_word"]
+        if not isinstance(word, str) or (word and not WORD_RE.match(word)):
+            raise KitConfigError(f"invalid sy_only_word: {word!r}")
+        cfg["sy_only_word"] = word
+    for key in (
+        "run_pins_before_bootstrap",
+        "bootstrap_passes_venv",
+        "ensure_gitleaks_in_verify",
+    ):
+        if key in raw:
+            if not isinstance(raw[key], bool):
+                raise KitConfigError(f"{key} must be a boolean")
+            cfg[key] = raw[key]
+    return cfg
+
+
+def git_output(*args: str) -> str:
+    result = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
+    if result.returncode != 0:
+        raise KitConfigError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+    return result.stdout
+
+
+def read_from_ref(git_ref: str) -> str | None:
+    git_output("rev-parse", "--verify", "--end-of-options", f"{git_ref}^{{commit}}")
+    if not git_output("ls-tree", "--full-tree", "--name-only", git_ref, "--", ".szejo/kit.json"):
+        return None
+    return git_output("show", f"{git_ref}:.szejo/kit.json")
+
+
+def load_config(file_path: str | None, git_ref: str | None) -> dict[str, Any]:
+    text: str | None = None
+    if git_ref is not None:
+        text = read_from_ref(git_ref)
+    else:
+        path = Path(file_path or ".szejo/kit.json")
+        if path.is_file():
+            text = path.read_text(encoding="utf-8")
+    if text is None:
+        return dict(DEFAULTS)
+    try:
+        raw = json.loads(text)
+    except ValueError as exc:
+        raise KitConfigError(f"cannot parse kit config: {exc}") from exc
+    return parse_config(raw)
+
+
+def format_field(cfg: dict[str, Any], field: str) -> str:
+    if field not in cfg:
+        raise KitConfigError(f"unknown field: {field}")
+    value = cfg[field]
+    if field == "required_checks":
+        return "\n".join(f"{item['name']}\t{item['app']}" for item in value)
+    if field == "kit":
+        return json.dumps(value) if value is not None else ""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, list):
+        return "\n".join(str(item) for item in value)
+    return "" if value is None else str(value)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="kit-config", description="Read and validate .szejo/kit.json.")
+    sub = parser.add_subparsers(dest="action", required=True)
+    for name in ("validate", "get", "dump"):
+        cmd = sub.add_parser(name)
+        cmd.add_argument("--file", default=None)
+        cmd.add_argument("--git-ref", default=None)
+        if name == "get":
+            cmd.add_argument("field")
+    args = parser.parse_args(argv)
+    try:
+        cfg = load_config(args.file, args.git_ref)
+        if args.action == "validate":
+            return 0
+        if args.action == "dump":
+            print(json.dumps(cfg, indent=2))
+            return 0
+        output = format_field(cfg, args.field)
+        if output:
+            print(output)
+        return 0
+    except KitConfigError as exc:
+        print(f"kit-config: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

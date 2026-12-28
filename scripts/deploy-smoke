@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+SCHEMA = "szejo.smoke-verdict"
+VERSION = 1
+
+
+class SmokeConfigError(Exception):
+    pass
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> None:
+        return None
+
+
+OPENER = urllib.request.build_opener(NoRedirect)
+
+
+def validate_url(url: str) -> str:
+    parsed = urllib.parse.urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise SmokeConfigError(f"smoke target url must be http(s): {url!r}")
+    return url
+
+
+def load_targets(path: Path) -> list[dict[str, Any]]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise SmokeConfigError(f"cannot read {path}: {exc}") from exc
+    if not isinstance(raw, dict) or not isinstance(raw.get("targets"), list) or not raw["targets"]:
+        raise SmokeConfigError("smoke config must have a non-empty targets list")
+    targets: list[dict[str, Any]] = []
+    for item in raw["targets"]:
+        if not isinstance(item, dict):
+            raise SmokeConfigError("each smoke target must be an object")
+        name = item.get("name")
+        url = item.get("url")
+        if not isinstance(name, str) or not name:
+            raise SmokeConfigError("each smoke target needs a non-empty name")
+        if not isinstance(url, str):
+            raise SmokeConfigError(f"target {name} needs a string url")
+        validate_url(url)
+        status = item.get("expect_status", 200)
+        if not isinstance(status, int) or isinstance(status, bool):
+            raise SmokeConfigError(f"target {name} expect_status must be an int")
+        retries = item.get("retries", 1)
+        if not isinstance(retries, int) or isinstance(retries, bool) or retries < 1:
+            raise SmokeConfigError(f"target {name} retries must be >= 1")
+        delay = item.get("retry_delay_seconds", 2)
+        if not isinstance(delay, (int, float)) or isinstance(delay, bool) or delay < 0:
+            raise SmokeConfigError(f"target {name} retry_delay_seconds must be >= 0")
+        timeout = item.get("timeout_seconds", 10)
+        if not isinstance(timeout, (int, float)) or isinstance(timeout, bool) or timeout <= 0:
+            raise SmokeConfigError(f"target {name} timeout_seconds must be > 0")
+        if "expect_body_contains" in item and not isinstance(item["expect_body_contains"], str):
+            raise SmokeConfigError(f"target {name} expect_body_contains must be a string")
+        targets.append(
+            {
+                "name": name,
+                "url": url,
+                "expect_status": status,
+                "expect_body_contains": item.get("expect_body_contains"),
+                "expect_header": item.get("expect_header") or {},
+                "retries": retries,
+                "retry_delay_seconds": float(delay),
+                "timeout_seconds": float(timeout),
+            }
+        )
+    return targets
+
+
+def probe_once(target: dict[str, Any]) -> tuple[bool, int | None, str]:
+    req = urllib.request.Request(target["url"], method="GET")
+    try:
+        with OPENER.open(req, timeout=target["timeout_seconds"]) as resp:
+            code = int(resp.status)
+            body = resp.read().decode("utf-8", errors="replace")
+            headers = {k.lower(): v for k, v in resp.headers.items()}
+    except urllib.error.HTTPError as exc:
+        code = int(exc.code)
+        body = exc.read().decode("utf-8", errors="replace") if exc.fp else ""
+        headers = {k.lower(): v for k, v in exc.headers.items()} if exc.headers else {}
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return False, None, str(exc)
+    if code != target["expect_status"]:
+        return False, code, f"expected status {target['expect_status']}, got {code}"
+    needle = target["expect_body_contains"]
+    if needle is not None and needle not in body:
+        return False, code, f"response body did not contain {needle!r}"
+    for key, want in target["expect_header"].items():
+        got = headers.get(str(key).lower())
+        if got != str(want):
+            return False, code, f"header {key} expected {want!r}, got {got!r}"
+    return True, code, ""
+
+
+def run_target(target: dict[str, Any]) -> dict[str, Any]:
+    attempts = 0
+    started = time.monotonic()
+    last_code: int | None = None
+    last_err = ""
+    passed = False
+    for attempt in range(1, target["retries"] + 1):
+        attempts = attempt
+        passed, last_code, last_err = probe_once(target)
+        if passed:
+            break
+        if attempt < target["retries"] and target["retry_delay_seconds"] > 0:
+            time.sleep(target["retry_delay_seconds"])
+    elapsed_ms = int((time.monotonic() - started) * 1000)
+    return {
+        "name": target["name"],
+        "url": target["url"],
+        "passed": passed,
+        "status": last_code,
+        "attempts": attempts,
+        "elapsed_ms": elapsed_ms,
+        "error": last_err,
+    }
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="deploy-smoke", description="Run post-merge deploy smoke checks from .szejo/smoke.json.")
+    parser.add_argument("--config", default=".szejo/smoke.json")
+    parser.add_argument("--out", default=None)
+    args = parser.parse_args(argv)
+    try:
+        targets = load_targets(Path(args.config))
+    except SmokeConfigError as exc:
+        print(f"deploy-smoke: {exc}", file=sys.stderr)
+        return 1
+    results = [run_target(t) for t in targets]
+    passed = all(r["passed"] for r in results)
+    doc = {
+        "schema": SCHEMA,
+        "version": VERSION,
+        "passed": passed,
+        "results": results,
+    }
+    rendered = json.dumps(doc, indent=2) + "\n"
+    if args.out:
+        Path(args.out).write_text(rendered, encoding="utf-8")
+    sys.stdout.write(rendered)
+    return 0 if passed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
