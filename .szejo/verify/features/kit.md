@@ -8,7 +8,7 @@ The gate scripts that every SZEJO repo uses, packed as a versioned kit. `scripts
 - `kit-release verify <tarball> --sha256 <hex>`: exit 0 when the tarball matches; otherwise `tarball sha256 mismatch`, exit non-zero.
 - `.szejo/kit.json` in a consumer: `{"kit": {"version": "kit-vX.Y.Z", "sha256": "<64 hex>", "repo": "Sz3yan/szejo-build"}}`.
 - `kit-bootstrap <script> [args]`: refuses a name with `/` or `..`, reads `.szejo/kit.json`, and runs that script from the pinned, checksummed kit.
-- `kit-rollout status|bump --version --sha256 --repo <checkout>`: reports each repo's state (`unconfigured` with no `.szejo/kit.json`). `bump --apply` rewrites an existing pin and commits it on a branch; `--open-pr` opens the PR.
+- `kit-rollout status|bump --version --sha256 --repo <checkout>`: reports each repo's state (`unconfigured` with no `.szejo/kit.json`). `bump --apply` rewrites an existing pin in the working tree only, with no branch and no commit; committing on `kit/bump-<version>`, pushing, and opening the PR all require `--apply --open-pr`.
 - `merge-verdict --repo --head <sha> --gate-verdict <file> [--checks-json F] [--review-json F]`: one `szejo.merge-verdict` JSON per head: `status`, `merge_ready`, `reasons`, and the gate, checks and review parts.
 - `deploy-smoke [--config .szejo/smoke.json]`: each target has `name`, `url` (http or https), optional `expect_status` (200), `expect_body_contains`, `expect_header`, `retries`, `timeout_seconds`. Redirects are not followed. Prints a `szejo.smoke-verdict`; exit 0 only when every target passed.
 
@@ -29,5 +29,5 @@ Run these in a separate clone (`git clone <repo> /tmp/kitclone`), never in the w
 ## Gotchas
 
 - `kit-bootstrap` is bash, not Python: `python3 scripts/kit-bootstrap` is a syntax error.
-- In a repo without `.szejo/kit.json`, `kit-bootstrap` exits 1 with `missing .szejo/kit.json`; szejo-build has none itself.
+- In a repo without `.szejo/kit.json`, `kit-bootstrap` exits 1 with `kit-bootstrap: missing <abs repo root>/.szejo/kit.json`; szejo-build has none itself.
 - Every kit script and the merge-class list are sy-only, so a PR touching them shows `WAITS-FOR-SY`.
