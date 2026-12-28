@@ -279,6 +279,19 @@ has_python_under() {
   return 1
 }
 
+nul_match_i() {
+  python3 -I -c '
+import re, sys
+rx = re.compile(sys.argv[1], re.IGNORECASE)
+data = open(sys.argv[2], "rb").read()
+out = bytearray()
+for record in data.split(b"\0"):
+    if record and rx.search(record.decode("utf-8", "surrogateescape")):
+        out += record + b"\0"
+sys.stdout.buffer.write(out)
+' "$1" "$2"
+}
+
 verify_in_clone() {
   local number=$1 sha=$2 work=$3 base changed=0 path
   git clone --quiet --depth 300 --no-single-branch "$(git remote get-url origin)" "$work/tree" || return 1
@@ -319,7 +332,10 @@ verify_in_clone() {
     case "$file" in src|src/*) ;; *) continue ;; esac
     rest=${file#src/}
     if [ "$rest" != "${rest#*/}" ] && has_python_under "src/${rest%%/*}/" "$work/base-files"; then
-      continue
+      case "$file" in
+        */__init__.py) ;;
+        *) continue ;;
+      esac
     fi
     shadows+="${shadows:+ }$file"
   done < "$work/added-files"
@@ -328,12 +344,12 @@ verify_in_clone() {
     return 3
   fi
   local configs='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|\.?ruff\.toml|\.?mypy\.ini)$'
-  grep -ziE -e "$configs" -e '(^|/)pyproject\.toml$' "$work/added-files" > "$work/added-configs" || [ $? -eq 1 ] || return 1
+  nul_match_i "$configs|(^|/)pyproject\.toml$" "$work/added-files" > "$work/added-configs" || return 1
   if [ -s "$work/added-configs" ]; then
     echo "verify: the PR head has test configuration that ${default_branch} lacks: $(tr '\0' ' ' < "$work/added-configs")" >&2
     return 3
   fi
-  grep -ziE "$configs" "$work/base-files" > "$work/base-configs" || [ $? -eq 1 ] || return 1
+  nul_match_i "$configs" "$work/base-files" > "$work/base-configs" || return 1
   local config
   while IFS= read -r -d '' config; do
     git checkout --quiet "$base" -- "$config" || return 1

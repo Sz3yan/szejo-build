@@ -639,8 +639,8 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "grep -ziE -e \"$configs\"",
-          "new": "grep -zE -e \"$configs\""
+          "old": "re.compile(sys.argv[1], re.IGNORECASE)",
+          "new": "re.compile(sys.argv[1])"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_verify_refuses_test_configuration_the_base_branch_does_not_have"
@@ -1155,6 +1155,28 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_gate_protected_fails_when_it_cannot_read_pyproject"
+    },
+    {
+      "name": "adding __init__.py to a namespace package is verified",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "        */__init__.py) ;;",
+          "new": "        */__init__.py) continue ;;"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_adding_init_to_a_namespace_package_waits_for_sy"
+    },
+    {
+      "name": "merge-class lets an added src __init__.py auto-merge",
+      "edits": [
+        {
+          "file": "scripts/merge-class",
+          "old": "    inits = [path for path in added if adds_package_init(path)]",
+          "new": "    inits = []"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_merge_class_waits_when_init_is_added_to_a_namespace_package"
     }
   ]
 }

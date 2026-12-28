@@ -163,3 +163,99 @@ def test_gate_protected_fails_when_it_cannot_read_pyproject(tmp_path, fail):
     )
     assert fired.exists()
     assert result.returncode != 0, result.stdout + result.stderr
+
+
+def test_adding_init_to_a_namespace_package_waits_for_sy(tmp_path):
+    added = "src/sitecustomize/__init__.py"
+    result = verify(tmp_path, added, (*PACKAGE, "src/sitecustomize/helper.py"))
+    assert_refused(result, added)
+
+
+def test_adding_init_to_a_nested_namespace_waits_for_sy(tmp_path):
+    added = "src/szejo_bot/plugin/__init__.py"
+    result = verify(tmp_path, added, (*PACKAGE, "src/szejo_bot/plugin/hook.py"))
+    assert_refused(result, added)
+
+
+def test_adding_a_module_beside_namespace_code_is_still_verified(tmp_path):
+    result = verify(
+        tmp_path,
+        "src/sitecustomize/other.py",
+        (*PACKAGE, "src/sitecustomize/helper.py"),
+    )
+    assert REFUSED not in result.stderr, result.stderr
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_verify_in_clone_filters_nul_paths_without_grep_z():
+    text = (Path(__file__).resolve().parents[1] / "scripts" / "gate").read_text()
+    start = text.index("verify_in_clone() {")
+    body = text[start:]
+    assert "grep -z" not in body
+    assert "grep -ziE" not in body
+    assert "nul_match_i" in body
+
+
+def test_merge_class_waits_when_init_is_added_to_a_namespace_package(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    write(repo, "src/szejo_bot/__init__.py", "")
+    write(repo, "src/sitecustomize/helper.py", "")
+    write(
+        repo,
+        ".szejo/merge-class.json",
+        (Path(__file__).resolve().parents[1] / ".szejo/merge-class.json").read_text(),
+    )
+    commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "pr")
+    write(repo, "src/sitecustomize/__init__.py", "")
+    commit(repo, "init")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).resolve().parents[1] / "scripts" / "merge-class"),
+            "main",
+            "pr",
+            ".szejo/merge-class.json",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "WAITS-FOR-SY" in result.stdout
+    assert "src/sitecustomize/__init__.py" in result.stdout
+    assert "AUTO-MERGE" not in result.stdout
+
+
+def test_merge_class_still_auto_merges_a_module_inside_a_package(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    write(repo, "src/szejo_bot/__init__.py", "")
+    write(
+        repo,
+        ".szejo/merge-class.json",
+        (Path(__file__).resolve().parents[1] / ".szejo/merge-class.json").read_text(),
+    )
+    commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "pr")
+    write(repo, "src/szejo_bot/builder.py", "")
+    commit(repo, "module")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).resolve().parents[1] / "scripts" / "merge-class"),
+            "main",
+            "pr",
+            ".szejo/merge-class.json",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.startswith("AUTO-MERGE")
