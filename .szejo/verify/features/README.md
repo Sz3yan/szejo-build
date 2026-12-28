@@ -35,3 +35,4 @@ Each file has an H1, one paragraph, then `Sub-features`, `How to get to it (user
 - [Sandbox](./sandbox.md): `szejo sandbox` create, exec, limits, egress and down.
 - [Secrets](./secrets.md): `szejo secrets` init, check, decrypt and the plaintext refusal, with a throwaway key.
 - [Console](./console.md): the page szejod serves from `ui/`, `GET /v1/build/apps`, the Security part's bot reads, and the synced szejo-ui look.
+- [Shared gate kit](./kit.md): `kit-release`, `.szejo/kit.json`, `kit-bootstrap`, `kit-rollout`, `merge-verdict` and `deploy-smoke`.
