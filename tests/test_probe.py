@@ -662,3 +662,29 @@ def test_a_shell_wrapper_or_non_test_command_is_refused(command: str) -> None:
 @pytest.mark.parametrize("command", CHECKER_TARGETS)
 def test_a_checker_or_repo_script_naming_a_test_is_accepted(command: str) -> None:
     assert load_probe_script().is_targeted(command)
+
+
+LAUNCHER_FLAG_AND_RUNNER_NAME_BYPASSES = [
+    'npx -p foo bash -c "pytest" tests/x.py',
+    'stdbuf -o L bash -c "pytest" tests/x.py',
+    'exec -a foo python3 -c "pass" tests/x.py',
+    "echo pytest tests/x.py",
+    "cat pytest tests/x.py",
+    "printf pytest tests/x.py",
+]
+
+PREFIXED_TARGETS = [
+    "env -u FOO pytest -q tests/x.py",
+    "uv run --locked --all-extras python -m pytest -q -x -p no:cacheprovider tests/test_apps.py",
+    "npx vitest run atlas-ui/tests/foo.test.ts::renders",
+]
+
+
+@pytest.mark.parametrize("command", LAUNCHER_FLAG_AND_RUNNER_NAME_BYPASSES)
+def test_a_launcher_flag_or_a_runner_name_argument_is_refused(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", PREFIXED_TARGETS)
+def test_a_known_prefix_before_a_targeted_runner_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)

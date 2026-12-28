@@ -240,22 +240,26 @@ def shell_tokens(command: str) -> list[str] | None:
 
 
 def runs_tests(tokens: list[str]) -> bool:
-    words = [Path(token).name for token in tokens if not token.startswith("-")]
-    names = set(words)
-    if RUNNERS & names:
-        return True
-    if "node" in names and "--test" in tokens:
-        return True
-    if TEST_COMMANDS & names and "test" in tokens:
-        return True
-    if not any(PYTHON.fullmatch(word) or word == "{python}" for word in words):
+    start = invoked_command(tokens)
+    if start is None:
         return False
-    if "-m" in tokens and ({"pytest", "unittest"} & names):
+    name = Path(tokens[start]).name
+    rest = tokens[start + 1 :]
+    if name in RUNNERS:
         return True
+    if name == "node":
+        return "--test" in rest
+    if name in TEST_COMMANDS:
+        return "test" in rest
+    if not (PYTHON.fullmatch(name) or name == "{python}"):
+        return False
+    for position, token in enumerate(rest):
+        if token == "-m" and position + 1 < len(rest):
+            return Path(rest[position + 1]).name in {"pytest", "unittest"}
+        if token.startswith("-m") and len(token) > 2:
+            return token[2:] in {"pytest", "unittest"}
     return any(
-        Path(token.split("::", 1)[0]).suffix == ".py"
-        for token in tokens
-        if not token.startswith("-")
+        Path(token.split("::", 1)[0]).suffix == ".py" for token in rest if not token.startswith("-")
     )
 
 
@@ -298,9 +302,10 @@ def short_cluster(token: str) -> tuple[bool, bool] | None:
 
 
 def segment_is_targeted(tokens: list[str]) -> bool | None:
-    index = 0
-    while index < len(tokens) and "=" in tokens[index] and not tokens[index].startswith("-"):
-        index += 1
+    start = invoked_command(tokens)
+    if start is None:
+        return None
+    index = start
     options_done = False
     targeted = False
     while index < len(tokens):
@@ -373,41 +378,52 @@ SHELLS = {
     "ash",
     "busybox",
 }
-PREFIXES = {"env", "command", "exec", "nohup", "nice", "stdbuf", "time", "builtin"}
-PREFIX_VALUES = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-n", "--adjustment"}
-LAUNCHERS = {"uv", "uvx", "npx", "bunx", "pipx"}
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+ENV_UNSET = {"-u", "--unset"}
+UV_RUN_FLAGS = {"--locked", "--all-extras"}
+PACKAGE_RUNNERS = {"npx"}
 CHECKERS = {"grep", "egrep", "fgrep", "ruff", "mypy", "tsc", "eslint", "pyright", "biome"}
-DURATION = re.compile(r"\d+(\.\d+)?[smhd]?")
 NODE_INLINE = {"-e", "--eval", "-p", "--print"}
+
+
+def is_assignment(token: str) -> bool:
+    return ASSIGNMENT.match(token) is not None
 
 
 def invoked_command(tokens: list[str]) -> int | None:
     index = 0
-    while index < len(tokens) and "=" in tokens[index] and not tokens[index].startswith("-"):
+    while index < len(tokens) and is_assignment(tokens[index]):
         index += 1
     while index < len(tokens):
         name = Path(tokens[index]).name
-        if name in PREFIXES:
+        if name == "env":
             index += 1
-            while index < len(tokens) and (
-                tokens[index].startswith("-")
-                or ("=" in tokens[index] and not tokens[index].startswith("-"))
-            ):
-                index += 2 if tokens[index] in PREFIX_VALUES else 1
+            while index < len(tokens):
+                token = tokens[index]
+                if is_assignment(token):
+                    index += 1
+                elif token in ENV_UNSET:
+                    if index + 1 >= len(tokens):
+                        return None
+                    index += 2
+                elif token.startswith("--unset="):
+                    index += 1
+                elif token.startswith("-"):
+                    return None
+                else:
+                    break
             continue
-        if name == "timeout":
-            index += 1
+        if name == "uv" and index + 1 < len(tokens) and tokens[index + 1] == "run":
+            index += 2
             while index < len(tokens) and tokens[index].startswith("-"):
-                index += 2 if tokens[index] in {"-s", "--signal", "-k", "--kill-after"} else 1
-            if index < len(tokens) and DURATION.fullmatch(tokens[index]):
+                if tokens[index] not in UV_RUN_FLAGS:
+                    return None
                 index += 1
             continue
-        if name in LAUNCHERS:
+        if name in PACKAGE_RUNNERS:
+            if index + 1 >= len(tokens) or tokens[index + 1].startswith("-"):
+                return None
             index += 1
-            if index < len(tokens) and tokens[index] == "run":
-                index += 1
-            while index < len(tokens) and tokens[index].startswith("-"):
-                index += 1
             continue
         return index
     return None
@@ -475,6 +491,8 @@ def is_targeted(command: str) -> bool:
         else:
             segments[-1].append(token)
     segments = [segment for segment in segments if segment]
+    if any(invoked_command(segment) is None for segment in segments):
+        return False
     if any(runs_inline_code(segment) for segment in segments):
         return False
     judged = [segment_is_targeted(segment) for segment in segments]
