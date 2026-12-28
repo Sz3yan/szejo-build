@@ -269,6 +269,29 @@ verify_pr() {
   echo "verify: PASS for ${sha:0:7} in a clean clone with the trusted gate from ${default_branch}"
 }
 
+has_python_under() {
+  local dir=$1 listing=$2 entry
+  while IFS= read -r -d '' entry; do
+    if [[ $entry == "$dir"*.py ]]; then
+      return 0
+    fi
+  done < "$listing"
+  return 1
+}
+
+nul_match_i() {
+  python3 -I -c '
+import re, sys
+rx = re.compile(sys.argv[1], re.IGNORECASE)
+data = open(sys.argv[2], "rb").read()
+out = bytearray()
+for record in data.split(b"\0"):
+    if record and rx.search(record.decode("utf-8", "surrogateescape")):
+        out += record + b"\0"
+sys.stdout.buffer.write(out)
+' "$1" "$2"
+}
+
 verify_in_clone() {
   local number=$1 sha=$2 work=$3 base changed=0 path
   git clone --quiet --depth 300 --no-single-branch "$(git remote get-url origin)" "$work/tree" || return 1
@@ -282,7 +305,9 @@ verify_in_clone() {
   no_stray_makefile || return 3
   base="origin/${default_branch}"
   git merge-base "$base" HEAD >/dev/null || { echo "verify: branch is too far behind ${default_branch}; rebase it" >&2; return 1; }
-  if git cat-file -e "${base}:scripts/gate-protected" 2>/dev/null; then
+  local present
+  present=$(git ls-tree --name-only "$base" -- scripts/gate-protected) || return 1
+  if [ -n "$present" ]; then
     git show "${base}:scripts/gate-protected" > "$work/gate-protected" || return 1
     python3 -I "$work/gate-protected" "$base" HEAD || changed=$?
     if [ "$changed" -ne 0 ]; then
@@ -293,26 +318,56 @@ verify_in_clone() {
     echo "verify: ${default_branch} has no gate-protected yet; this PR introduces the verifier" >&2
   fi
   for path in scripts/gate scripts/gate-protected scripts/kit-config scripts/kit-release scripts/kit-bootstrap scripts/kit-rollout scripts/merge-verdict scripts/deploy-smoke .szejo/kit.json .szejo/smoke.json .hygiene-allow-data scripts/verify-bootstrap scripts/mypy-ratchet scripts/edit-check scripts/hygiene scripts/verify-smoke scripts/live-bot scripts/merge-class scripts/verdict scripts/probe probes.json .szejo/merge-class.json .hygiene-allow .hygiene-roots Makefile GNUmakefile makefile .githooks; do
-    if git cat-file -e "${base}:${path}" 2>/dev/null; then
+    present=$(git ls-tree --name-only "$base" -- "$path") || return 1
+    if [ -n "$present" ]; then
       git checkout --quiet "$base" -- "$path" || return 1
     fi
   done
-  local shadows
-  shadows=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD -- src | { grep -v '^src/szejo/' || true; })
+  git ls-tree -r -z --name-only "$base" > "$work/base-files" \
+    || { echo "verify: could not list the files on ${default_branch}" >&2; return 1; }
+  git diff -z --name-only --no-renames --diff-filter=A "$base" HEAD > "$work/added-files" \
+    || { echo "verify: could not list the files the PR head adds" >&2; return 1; }
+  local shadows="" file rest top folded
+  while IFS= read -r -d '' file; do
+    case "$file" in src|src/*) ;; *)
+      top=${file%%/*}
+      folded=0
+      python3 -I -c 'import sys; raise SystemExit(0 if sys.argv[1].casefold() == "src" else 1)' "$top" || folded=$?
+      if [ "$folded" -eq 0 ]; then
+        shadows="${shadows}${shadows:+ }$file"
+      elif [ "$folded" -ne 1 ]; then
+        echo "verify: could not compare an added path with src/" >&2
+        return 1
+      fi
+      continue
+      ;;
+    esac
+    rest=${file#src/}
+    if [ "$rest" != "${rest#*/}" ] && has_python_under "src/${rest%%/*}/" "$work/base-files"; then
+      case "$file" in
+        */__[Ii][Nn][Ii][Tt]__.*) ;;
+        *) continue ;;
+      esac
+    fi
+    shadows+="${shadows:+ }$file"
+  done < "$work/added-files"
   if [ -n "$shadows" ]; then
-    echo "verify: the PR head adds to src/ outside src/szejo/, where Python would import it: $(echo $shadows)" >&2
+    echo "verify: the PR head adds to src/ outside the packages ${default_branch} already has, where Python would import it: $shadows" >&2
     return 3
   fi
-  local configs='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|\.?ruff\.toml|\.?mypy\.ini)$' added
-  added=$(git diff --name-only --no-renames --diff-filter=A "$base" HEAD | { grep -iE -e "$configs" -e '(^|/)pyproject\.toml$' || true; })
-  if [ -n "$added" ]; then
-    echo "verify: the PR head has test configuration that ${default_branch} lacks: $(echo $added)" >&2
+  local configs='(^|/)(conftest\.py|\.?pytest\.(ini|toml)|tox\.ini|setup\.cfg|\.?ruff\.toml|\.?mypy\.ini)$'
+  nul_match_i "$configs|(^|/)pyproject\.toml$" "$work/added-files" > "$work/added-configs" || return 1
+  if [ -s "$work/added-configs" ]; then
+    echo "verify: the PR head has test configuration that ${default_branch} lacks: $(tr '\0' ' ' < "$work/added-configs")" >&2
     return 3
   fi
-  while IFS= read -r path; do
-    git checkout --quiet "$base" -- "$path" || return 1
-  done < <(git ls-tree -r --name-only "$base" | { grep -iE "$configs" || true; })
-  if git cat-file -e "${base}:scripts/kit-config" 2>/dev/null; then
+  nul_match_i "$configs" "$work/base-files" > "$work/base-configs" || return 1
+  local config
+  while IFS= read -r -d '' config; do
+    git checkout --quiet "$base" -- "$config" || return 1
+  done < "$work/base-configs"
+  present=$(git ls-tree --name-only "$base" -- scripts/kit-config) || return 1
+  if [ -n "$present" ]; then
     git show "${base}:scripts/kit-config" > "$work/kit-config" || return 1
     kit_config=$work/kit-config
   fi
@@ -324,7 +379,8 @@ verify_in_clone() {
   while IFS= read -r restore_path; do
     [ -n "$restore_path" ] || continue
     git rm -r --quiet --ignore-unmatch -- "$restore_path" || return 1
-    if git cat-file -e "${base}:${restore_path}" 2>/dev/null; then
+    present=$(git ls-tree --name-only "$base" -- "$restore_path") || return 1
+    if [ -n "$present" ]; then
       git checkout --quiet "$base" -- "$restore_path" || return 1
     fi
   done <<<"$restore_paths"

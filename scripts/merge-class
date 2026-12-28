@@ -81,6 +81,37 @@ def classify(paths: list[str], categories: dict[str, list[str]]) -> list[tuple[s
     return found
 
 
+def added_paths(base: str, head: str) -> list[str]:
+    result = subprocess.run(
+        [
+            "git",
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--no-relative",
+            "--ignore-submodules=none",
+            "--diff-filter=A",
+            "-z",
+            "--end-of-options",
+            f"{base}...{head}",
+            "--",
+        ],
+        capture_output=True,
+        check=True,
+    )
+    return [name.decode("utf-8", "surrogateescape") for name in result.stdout.split(b"\0") if name]
+
+
+def spells_src_differently(path: str) -> bool:
+    top = path.split("/", 1)[0]
+    return top != "src" and top.casefold() == "src"
+
+
+def adds_package_init(path: str) -> bool:
+    folded = path.casefold()
+    return folded.startswith("src/") and folded.rsplit("/", 1)[-1].startswith("__init__.")
+
+
 def main(argv: list[str]) -> int:
     if len(argv) not in (2, 3):
         print("usage: merge-class <base-ref> <head-ref> [config-path]", file=sys.stderr)
@@ -90,6 +121,7 @@ def main(argv: list[str]) -> int:
     try:
         categories = load_categories(config)
         paths = changed_paths(base, head)
+        added = added_paths(base, head)
     except ConfigError as exc:
         print(f"merge-class: {exc}", file=sys.stderr)
         return ERROR
@@ -98,13 +130,19 @@ def main(argv: list[str]) -> int:
         print(f"merge-class: git diff {base}...{head} failed: {detail}", file=sys.stderr)
         return ERROR
     found = classify(paths, categories)
-    if not found:
+    inits = [path for path in added if adds_package_init(path)]
+    variants = [path for path in paths if spells_src_differently(path)]
+    if not found and not inits and not variants:
         print(f"AUTO-MERGE: none of the {len(paths)} changed paths is sy-only")
         return SAFE
-    waiting = len({path for _, path, _ in found})
+    waiting = len({path for _, path, _ in found} | set(inits) | set(variants))
     print(f"WAITS-FOR-SY: {waiting} of {len(paths)} changed paths are sy-only")
     for category, path, pattern in sorted(found):
         print(f"  {category}: {ascii(path)[1:-1]} (matches {pattern})")
+    for path in sorted(inits):
+        print(f"  src package init: {ascii(path)[1:-1]} (adds __init__.py under src/)")
+    for path in sorted(variants):
+        print(f"  src directory in another letter case: {ascii(path)[1:-1]}")
     return WAITS
 
 
