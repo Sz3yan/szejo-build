@@ -479,3 +479,57 @@ def test_every_probe_in_this_repo_is_targeted() -> None:
     script = load_probe_script()
     probes, _ = script.load(ROOT)
     assert probes
+
+
+BOOLEAN_FLAG_BYPASSES = [
+    "pytest --pdb --log-file tests/test_probe.py",
+    "pytest -qx --ignore tests/test_probe.py",
+    "{python} -m pytest --pdb --log-file tests/test_probe.py",
+    "{python} -m pytest -qx --deselect tests/test_probe.py",
+    "pytest -rf --junitxml tests/a.py",
+    "pytest --pdb --html tests/a.py",
+]
+
+CHAIN_BYPASSES = [
+    "grep -q x guard.py && pytest",
+    "{python} guard.py && pytest",
+    "pytest && pytest tests/test_a.py",
+    "pytest tests/test_a.py && pytest",
+    "{python} -m pytest tests/test_a.py && {python} -m pytest -q -p no:cacheprovider",
+    "grep -qx 'X = 1' third.py && {python} -m pytest -q",
+]
+
+FLAGGED_TARGETS = [
+    "pytest -qx tests/test_guard.py",
+    "pytest -rf tests/test_guard.py",
+    "pytest --pdb tests/test_guard.py",
+    "{python} -m pytest -qx -p no:cacheprovider tests/test_guard.py",
+    "pytest --pdb --maxfail 2 > out.txt tests/test_guard.py",
+    "pytest --maxfail 2 > out.txt tests/test_guard.py",
+    "pytest --maxfail 2 >out.txt tests/test_guard.py",
+    "pytest --maxfail 2 >> out.txt tests/test_guard.py",
+    "pytest --maxfail 2 2> err.txt tests/test_guard.py",
+    "pytest --durations 10 > out.txt tests/test_guard.py",
+    "pytest tests/test_guard.py && pytest tests/test_other.py",
+    "npm ci --silent && node --test src/core.test.ts && node --test src/other.test.ts",
+]
+
+
+@pytest.mark.parametrize("command", BOOLEAN_FLAG_BYPASSES + CHAIN_BYPASSES)
+def test_a_boolean_flag_or_chain_cannot_disguise_the_whole_suite(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", FLAGGED_TARGETS)
+def test_a_target_after_a_flag_or_a_spaced_number_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+def test_a_spaced_number_before_a_redirect_stays_an_argument() -> None:
+    script = load_probe_script()
+    assert script.without_redirects(script.shell_tokens("pytest --maxfail 2 > out.txt x")) == [
+        "pytest",
+        "--maxfail",
+        "2",
+        "x",
+    ]

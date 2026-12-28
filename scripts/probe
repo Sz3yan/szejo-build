@@ -146,9 +146,6 @@ def without_redirects(tokens: list[str]) -> list[str]:
         if token in REDIRECTS:
             index += 2
             continue
-        if token.isdigit() and index + 1 < len(tokens) and tokens[index + 1] in REDIRECTS:
-            index += 1
-            continue
         kept.append(token)
         index += 1
     return kept
@@ -217,7 +214,7 @@ def segment_is_targeted(tokens: list[str]) -> bool:
             index += 1
             continue
         if token.startswith("-"):
-            index += 2
+            index += 1
             continue
         if names_a_test(token):
             return True
@@ -235,9 +232,8 @@ def is_targeted(command: str) -> bool:
             segments.append([])
         else:
             segments[-1].append(token)
-    return any(
-        runs_tests(segment) and segment_is_targeted(segment) for segment in segments if segment
-    )
+    runners = [segment for segment in segments if segment and runs_tests(segment)]
+    return bool(runners) and all(segment_is_targeted(segment) for segment in runners)
 
 
 def load(repo: Path) -> tuple[list[dict[str, Any]], list[str]]:
