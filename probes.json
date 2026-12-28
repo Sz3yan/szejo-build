@@ -639,8 +639,8 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "grep -iE -e \"$configs\"",
-          "new": "grep -E -e \"$configs\""
+          "old": "re.compile(sys.argv[1], re.IGNORECASE)",
+          "new": "re.compile(sys.argv[1])"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_verify_refuses_test_configuration_the_base_branch_does_not_have"
@@ -1056,6 +1056,193 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_deploy_smoke_refuses_a_body_expectation_that_is_not_a_string"
+    },
+    {
+      "name": "a new import name under src/ is verified",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "    shadows+=\"${shadows:+ }$file\"",
+          "new": "    :"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py"
+    },
+    {
+      "name": "a new file inside a package main has waits for sy",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "has_python_under \"src/${rest%%/*}/\"",
+          "new": "has_python_under \"src/szejo/\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py"
+    },
+    {
+      "name": "a directory without Python code counts as a package",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "if [[ $entry == \"$dir\"*.py ]]; then",
+          "new": "if [[ $entry == \"$dir\"* ]]; then"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_a_directory_without_python_code_is_not_a_package"
+    },
+    {
+      "name": "a failed added-file listing is read as empty",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "|| { echo \"verify: could not list the files the PR head adds\" >&2; return 1; }",
+          "new": "|| :"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_a_failed_git_listing_fails_verify"
+    },
+    {
+      "name": "a failed base listing is read as empty",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "|| { echo \"verify: could not list the files on ${default_branch}\" >&2; return 1; }",
+          "new": "|| :"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_a_failed_git_listing_fails_verify"
+    },
+    {
+      "name": "a failed lookup of the base verifier is read as absent",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "present=$(git ls-tree --name-only \"$base\" -- scripts/gate-protected) || return 1",
+          "new": "present=$(git ls-tree --name-only \"$base\" -- scripts/gate-protected) || :"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_a_failed_git_listing_fails_verify"
+    },
+    {
+      "name": "a failed lookup of a trusted gate file is read as absent",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "present=$(git ls-tree --name-only \"$base\" -- \"$path\") || return 1",
+          "new": "present=$(git ls-tree --name-only \"$base\" -- \"$path\") || :"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_a_failed_git_listing_fails_verify"
+    },
+    {
+      "name": "verify reads quoted paths for new test configuration",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "git diff -z --name-only --no-renames --diff-filter=A \"$base\" HEAD > \"$work/added-files\"",
+          "new": "git diff --name-only --no-renames --diff-filter=A \"$base\" HEAD | tr '\\n' '\\0' > \"$work/added-files\""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_test_configuration_under_a_quoted_path_is_refused"
+    },
+    {
+      "name": "gate-protected reads a failed git show as a missing file",
+      "edits": [
+        {
+          "file": "scripts/gate-protected",
+          "old": "    return git(\"show\", f\"{ref}:{path}\")\n",
+          "new": "    return subprocess.run([\"git\", \"show\", f\"{ref}:{path}\"], capture_output=True, text=True).stdout or None\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_gate_protected_fails_when_it_cannot_read_pyproject"
+    },
+    {
+      "name": "adding __init__.py to a namespace package is verified",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "        */__[Ii][Nn][Ii][Tt]__.*) ;;",
+          "new": "        */__[Ii][Nn][Ii][Tt]__.*) continue ;;"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_adding_init_to_a_namespace_package_waits_for_sy"
+    },
+    {
+      "name": "merge-class lets an added src __init__.py auto-merge",
+      "edits": [
+        {
+          "file": "scripts/merge-class",
+          "old": "    inits = [path for path in added if adds_package_init(path)]",
+          "new": "    inits = []"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_merge_class_waits_when_init_is_added_to_a_namespace_package"
+    },
+    {
+      "name": "verify matches an added src __init__.py in one letter case only",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "        */__[Ii][Nn][Ii][Tt]__.*) ;;",
+          "new": "        */__init__.py) ;;"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_adding_init_in_another_letter_case_waits_for_sy"
+    },
+    {
+      "name": "merge-class matches an added src __init__.py in one letter case only",
+      "edits": [
+        {
+          "file": "scripts/merge-class",
+          "old": "    folded = path.casefold()\n",
+          "new": "    folded = path\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_merge_class_waits_when_init_in_another_letter_case_is_added"
+    },
+    {
+      "name": "verify skips an src directory spelled in another letter case",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "sys.argv[1].casefold() == \"src\"",
+          "new": "False"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_an_src_directory_in_another_letter_case_waits_for_sy"
+    },
+    {
+      "name": "merge-class lets an src directory spelled in another letter case auto-merge",
+      "edits": [
+        {
+          "file": "scripts/merge-class",
+          "old": "top != \"src\" and top.casefold() == \"src\"",
+          "new": "False"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_merge_class_waits_for_an_src_directory_in_another_letter_case"
+    },
+    {
+      "name": "verify lets an added src __init__ bytecode or extension file through",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "        */__[Ii][Nn][Ii][Tt]__.*) ;;",
+          "new": "        */__[Ii][Nn][Ii][Tt]__.[Pp][Yy]) ;;"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_adding_init_bytecode_or_extension_to_a_namespace_package_waits_for_sy"
+    },
+    {
+      "name": "merge-class lets an added src __init__ bytecode or extension file auto-merge",
+      "edits": [
+        {
+          "file": "scripts/merge-class",
+          "old": "folded.rsplit(\"/\", 1)[-1].startswith(\"__init__.\")",
+          "new": "folded.endswith(\"/__init__.py\")"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_merge_class_waits_when_init_bytecode_or_extension_is_added"
     },
     {
       "name": "a survived or stale probe keeps running later probes",
