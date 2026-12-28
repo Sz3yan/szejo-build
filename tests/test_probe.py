@@ -785,3 +785,51 @@ def test_a_node_script_argument_or_bun_whole_suite_is_refused(command: str) -> N
 @pytest.mark.parametrize("command", NODE_TEST_RUNNER_TARGETS + BUN_SELECTOR_TARGETS)
 def test_a_node_test_runner_or_bun_selector_is_accepted(command: str) -> None:
     assert load_probe_script().is_targeted(command)
+
+
+SUBCOMMAND_SPOOFS = [
+    "bun -r test ./runner -t foo",
+    "bun --preload test ./runner -t foo",
+    "bun -r test ./runner tests/a.test.ts",
+    "bun --preload test ./runner tests/a.test.ts",
+    "bun --smol test -t foo",
+    "bun --smol test tests/a.test.ts",
+    "node --test-reporter --test tests/a.test.js",
+    "node --test-name-pattern --test tests/a.test.js",
+    "node --title --test tests/a.test.js",
+    "node --unknown --test tests/a.test.js",
+    "node -r --test script.js tests/a.test.js",
+    "node --require --test script.js tests/a.test.js",
+    "python -W -m pytest tests/a.py",
+    "python -X -m pytest tests/a.py",
+    "python -- -m pytest tests/a.py",
+    "npm --prefix test x tests/a.js",
+    "pnpm --filter test build tests/a.js",
+    "yarn --cwd test build tests/a.js",
+    "cargo --config test build tests/a.rs",
+    "go -C test build -run TestFoo",
+    "go -C test test -run TestFoo",
+]
+
+SUBCOMMAND_TARGETS = [
+    "bun test -t foo",
+    "bun test tests/a.test.ts",
+    "node --experimental-strip-types --test tests/a.test.ts",
+    "node -r ./pre.js --test tests/a.test.js",
+    "python -W ignore -m pytest tests/x.py",
+    "python -B -m pytest tests/a.py",
+    "python -Bm pytest tests/a.py",
+    "npm test -- tests/a.js",
+    "npm run test -- tests/a.js",
+    "go test -run TestFoo ./...",
+]
+
+
+@pytest.mark.parametrize("command", SUBCOMMAND_SPOOFS)
+def test_an_option_value_cannot_spoof_a_test_subcommand(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", SUBCOMMAND_TARGETS)
+def test_an_immediate_test_subcommand_is_still_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
