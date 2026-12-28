@@ -688,3 +688,59 @@ def test_a_launcher_flag_or_a_runner_name_argument_is_refused(command: str) -> N
 @pytest.mark.parametrize("command", PREFIXED_TARGETS)
 def test_a_known_prefix_before_a_targeted_runner_is_accepted(command: str) -> None:
     assert load_probe_script().is_targeted(command)
+
+
+COMMENT_AND_GLOB_BYPASSES = [
+    "pytest -q # tests/test_probe.py",
+    "{python} -m pytest -q # tests/test_probe.py",
+    "pytest tests/test_*.py",
+    "pytest tests/test_?.py",
+    "pytest tests/test_[ab].py",
+    "node --test tests/*.test.ts",
+]
+
+COMMENT_AND_GLOB_TARGETS = [
+    'node --test "packages/crypto/src/**/*.test.ts"',
+    "pytest 'tests/test_x.py::t[a]'",
+    'pytest "foo#bar.py"',
+    "pytest foo#bar.py",
+    "pytest tests/test_a.py # whole suite note",
+]
+
+RUNNER_SELECTOR_BYPASSES = [
+    "mocha -t 2000",
+    "mocha -t2000",
+    "mocha --timeout 2000",
+    "pytest -t foo",
+    "pytest -tfoo",
+]
+
+RUNNER_SELECTOR_TARGETS = [
+    'mocha -g "my test"',
+    "mocha --grep only_sy",
+    "mocha --grep=only_sy",
+    "jest -t only_sy",
+    "vitest -t only_sy",
+    "node --test --test-name-pattern only_sy",
+    "{python} -m pytest -q -p no:cacheprovider -k only_sy",
+]
+
+CHECKER_SCRIPT_BYPASSES = [
+    "./scripts/run_all.py",
+    "scripts/run_all.py",
+    "node tests/run_all.js",
+    "node checks/test.ts",
+]
+
+
+@pytest.mark.parametrize(
+    "command",
+    COMMENT_AND_GLOB_BYPASSES + RUNNER_SELECTOR_BYPASSES + CHECKER_SCRIPT_BYPASSES,
+)
+def test_a_comment_glob_timeout_or_checker_script_is_refused(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", COMMENT_AND_GLOB_TARGETS + RUNNER_SELECTOR_TARGETS)
+def test_a_quoted_glob_or_runner_selector_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
