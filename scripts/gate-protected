@@ -85,8 +85,9 @@ def section(text: str | None, path: tuple[str, ...]) -> object:
 
 
 def show(ref: str, path: str) -> str | None:
-    result = subprocess.run(["git", "show", f"{ref}:{path}"], capture_output=True, text=True)
-    return result.stdout if result.returncode == 0 else None
+    if not git("ls-tree", "--name-only", ref, "--", path):
+        return None
+    return git("show", f"{ref}:{path}")
 
 
 def protected(path: str) -> bool:
