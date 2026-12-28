@@ -519,7 +519,6 @@ def node_script_index(tokens: list[str], start: int) -> int | None:
 
 
 def python_prefix_indices(tokens: list[str], start: int) -> set[int]:
-    """Interpreter flags, -m and its module, ahead of the arguments a Python test runner reads."""
     prefix: set[int] = set()
     index = start + 1
     while index < len(tokens):
@@ -548,7 +547,6 @@ def python_prefix_indices(tokens: list[str], start: int) -> set[int]:
 
 
 def node_prefix_indices(tokens: list[str], start: int) -> set[int]:
-    """Node interpreter options, and their values, that come before --test."""
     prefix: set[int] = set()
     index = start + 1
     while index < len(tokens):
