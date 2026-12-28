@@ -6,7 +6,6 @@ import fnmatch
 import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 import tempfile
@@ -19,7 +18,7 @@ ALWAYS_FULL = (PROBES_FILE, "scripts/probe")
 TIMEOUT = 900
 CAUGHT, SURVIVED, STALE = "caught", "SURVIVED", "STALE"
 DROPPED_ENV = ("GIT_", "MAKE", "MFLAGS", "GNUMAKE", "PYTEST_")
-SELECTOR_FLAGS = {"-k", "-t", "--testNamePattern"}
+SELECTOR_FLAGS = {"-k", "-t", "--testNamePattern", "--test-name-pattern"}
 VALUE_FLAGS = {
     "-m",
     "-p",
@@ -28,6 +27,7 @@ VALUE_FLAGS = {
     "-n",
     "-W",
     "-r",
+    "--override-ini",
     "--rootdir",
     "--confcutdir",
     "--basetemp",
@@ -44,7 +44,6 @@ VALUE_FLAGS = {
     "--html",
     "--cov",
     "--cov-report",
-    "--override-ini",
     "--tb",
     "--durations",
     "--color",
@@ -53,7 +52,6 @@ VALUE_FLAGS = {
     "--dist",
     "--tx",
     "--max-worker-restart",
-    "--test-name-pattern",
     "--test-reporter",
     "--test-reporter-destination",
     "--test-concurrency",
@@ -62,7 +60,7 @@ VALUE_FLAGS = {
     "--prefix",
     "--workspace",
 }
-PLAIN_FLAGS = {
+BOOLEAN_FLAGS = {
     "-q",
     "-x",
     "-v",
@@ -70,22 +68,27 @@ PLAIN_FLAGS = {
     "-s",
     "-B",
     "-l",
+    "-f",
+    "-a",
     "-h",
     "--quiet",
     "--verbose",
     "--exitfirst",
     "--collect-only",
     "--co",
+    "--pdb",
     "--lf",
     "--ff",
+    "--nf",
+    "--last-failed",
+    "--failed-first",
+    "--new-first",
     "--help",
     "--disable-warnings",
     "--strict-markers",
     "--strict-config",
     "--no-header",
     "--no-summary",
-    "-ra",
-    "-rA",
     "--test",
     "--silent",
     "--prefer-offline",
@@ -94,10 +97,25 @@ PLAIN_FLAGS = {
     "--locked",
     "--all-extras",
 }
+SHORT_BOOLEAN = set("qxvslfaBh")
+SHORT_VALUE = set("mpconWr")
+REPORT_CHARS = re.compile(r"-r[fEsxXpaANw]+")
 TEST_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
-REDIRECTS = {">", ">>", "<", "<<", "<<<", ">&", "<&", "&>", "&>>", ">|", "<>"}
-OPERATORS = set("();<>|&")
-RUNNERS = {"pytest", "py.test", "vitest", "jest", "unittest", "grep"}
+REDIRECTS = (
+    "&>>",
+    "<<<",
+    "&>",
+    ">>",
+    ">&",
+    ">|",
+    "<<",
+    "<&",
+    "<>",
+    ">",
+    "<",
+)
+RUNNERS = {"pytest", "py.test", "vitest", "jest", "mocha", "unittest"}
+TEST_COMMANDS = {"npm", "pnpm", "bun", "yarn", "cargo", "go"}
 PYTHON = re.compile(r"python(\d+(\.\d+)?)?")
 
 
@@ -126,38 +144,115 @@ def text_field(value: object) -> bool:
 def shell_tokens(command: str) -> list[str] | None:
     if "\n" in command or "`" in command or "$(" in command:
         return None
-    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
-    lexer.whitespace_split = True
-    try:
-        tokens = list(lexer)
-    except ValueError:
-        return None
-    for token in tokens:
-        if token != "&&" and token not in REDIRECTS and set(token) <= OPERATORS:
-            return None
-    return tokens
-
-
-def without_redirects(tokens: list[str]) -> list[str]:
-    kept: list[str] = []
+    tokens: list[str] = []
+    word: list[str] = []
+    started = False
+    quoted = False
     index = 0
-    while index < len(tokens):
-        token = tokens[index]
-        if token in REDIRECTS:
+    size = len(command)
+
+    def flush() -> None:
+        nonlocal word, started, quoted
+        if started:
+            tokens.append("".join(word))
+        word, started, quoted = [], False, False
+
+    def redirect_at(position: int) -> str | None:
+        for operator in REDIRECTS:
+            if command.startswith(operator, position):
+                return operator
+        return None
+
+    def skip_target(position: int) -> int | None:
+        while position < size and command[position] in " \t":
+            position += 1
+        if position >= size:
+            return None
+        while position < size and command[position] not in " \t":
+            char = command[position]
+            if char in "'\"":
+                end = command.find(char, position + 1)
+                if end < 0:
+                    return None
+                position = end + 1
+                continue
+            if char == "\\" and position + 1 < size:
+                position += 2
+                continue
+            if char in "();<>|&":
+                break
+            position += 1
+        return position
+
+    while index < size:
+        char = command[index]
+        if char in " \t":
+            flush()
+            index += 1
+            continue
+        if char in "'\"":
+            started, quoted = True, True
+            end = index + 1
+            while end < size and command[end] != char:
+                if char == '"' and command[end] == "\\" and end + 1 < size:
+                    word.append(command[end + 1])
+                    end += 2
+                    continue
+                word.append(command[end])
+                end += 1
+            if end >= size:
+                return None
+            index = end + 1
+            continue
+        if char == "\\":
+            if index + 1 >= size:
+                return None
+            started = True
+            word.append(command[index + 1])
             index += 2
             continue
-        kept.append(token)
+        if command.startswith("&&", index):
+            flush()
+            tokens.append("&&")
+            index += 2
+            continue
+        operator = redirect_at(index)
+        if operator is None and char == "&" and redirect_at(index + 1) is not None:
+            operator = "&" + (redirect_at(index + 1) or "")
+        if operator is not None:
+            if started and not quoted and "".join(word).isdigit():
+                word, started, quoted = [], False, False
+            else:
+                flush()
+            index += len(operator)
+            target = skip_target(index)
+            if target is None:
+                return None
+            index = target
+            continue
+        if char in "();<>|&":
+            return None
+        started = True
+        word.append(char)
         index += 1
-    return kept
+    flush()
+    return tokens
 
 
 def runs_tests(tokens: list[str]) -> bool:
     words = [Path(token).name for token in tokens if not token.startswith("-")]
-    if RUNNERS & set(words):
+    names = set(words)
+    if RUNNERS & names:
         return True
-    if "node" in words and ("--test" in tokens or any(names_a_test(word) for word in words)):
+    if "node" in names and "--test" in tokens:
         return True
-    return any(PYTHON.fullmatch(word) or word == "{python}" for word in words) and any(
+    if TEST_COMMANDS & names and "test" in tokens:
+        return True
+    if not any(PYTHON.fullmatch(word) or word == "{python}" for word in words):
+        return False
+    if "-m" in tokens and ({"pytest", "unittest"} & names):
+        return True
+    return any(
         Path(token.split("::", 1)[0]).suffix == ".py"
         for token in tokens
         if not token.startswith("-")
@@ -178,48 +273,91 @@ def attached_selector(token: str) -> str | None:
     return None
 
 
-def segment_is_targeted(tokens: list[str]) -> bool:
+def usable_selector(value: str | None) -> bool:
+    return value is not None and bool(value.strip()) and not value.startswith("-") and value != "&&"
+
+
+def short_cluster(token: str) -> tuple[bool, bool] | None:
+    position = 1
+    takes_next = False
+    while position < len(token):
+        letter = token[position]
+        rest = token[position + 1 :]
+        if letter == "k":
+            value = rest.removeprefix("=")
+            if rest:
+                return (bool(value.strip()), False)
+            return (False, True)
+        if letter in SHORT_VALUE:
+            return (False, not rest)
+        if letter in SHORT_BOOLEAN:
+            position += 1
+            continue
+        return None
+    return (False, takes_next)
+
+
+def segment_is_targeted(tokens: list[str]) -> bool | None:
     index = 0
     while index < len(tokens) and "=" in tokens[index] and not tokens[index].startswith("-"):
         index += 1
-    index += 1
-    if index < len(tokens) and Path(tokens[index - 1]).name == "node" and "--test" not in tokens:
-        index += 1
+    options_done = False
+    targeted = False
     while index < len(tokens):
         token = tokens[index]
         following = tokens[index + 1] if index + 1 < len(tokens) else None
-        if token in SELECTOR_FLAGS:
-            if (
-                following is not None
-                and following.strip()
-                and not following.startswith("-")
-                and following != "&&"
-            ):
-                return True
-            index += 2
-            continue
-        attached = attached_selector(token)
-        if attached is not None:
-            if attached.strip():
-                return True
+        if not options_done and token == "--":
+            options_done = True
             index += 1
             continue
-        if token in VALUE_FLAGS:
-            index += 2
-            continue
-        if token.startswith("-") and "=" in token:
-            index += 1
-            continue
-        if token in PLAIN_FLAGS or token == "--":
-            index += 1
-            continue
-        if token.startswith("-"):
-            index += 1
-            continue
+        if not options_done and token.startswith("-") and token != "-":
+            if token in SELECTOR_FLAGS:
+                if usable_selector(following):
+                    return True
+                index += 2
+                continue
+            attached = attached_selector(token)
+            if attached is not None:
+                if attached.strip():
+                    return True
+                index += 1
+                continue
+            if token in BOOLEAN_FLAGS or REPORT_CHARS.fullmatch(token):
+                index += 1
+                continue
+            if token in VALUE_FLAGS:
+                index += 2
+                continue
+            if "=" in token:
+                name = token.split("=", 1)[0]
+                if name in SELECTOR_FLAGS:
+                    if token.split("=", 1)[1].strip():
+                        return True
+                    index += 1
+                    continue
+                if name in VALUE_FLAGS:
+                    index += 1
+                    continue
+                return None
+            if not token.startswith("--"):
+                cluster = short_cluster(token)
+                if cluster is None:
+                    return None
+                selected, takes_next = cluster
+                if selected:
+                    return True
+                if takes_next and "k" in token:
+                    if usable_selector(following):
+                        return True
+                    index += 2
+                    continue
+                index += 2 if takes_next else 1
+                continue
+            return None
         if names_a_test(token):
-            return True
+            targeted = True
         index += 1
-    return False
+    return targeted
 
 
 def is_targeted(command: str) -> bool:
@@ -227,13 +365,20 @@ def is_targeted(command: str) -> bool:
     if tokens is None:
         return False
     segments: list[list[str]] = [[]]
-    for token in without_redirects(tokens):
+    for token in tokens:
         if token == "&&":
             segments.append([])
         else:
             segments[-1].append(token)
-    runners = [segment for segment in segments if segment and runs_tests(segment)]
-    return bool(runners) and all(segment_is_targeted(segment) for segment in runners)
+    judged = [segment_is_targeted(segment) for segment in segments if segment]
+    if any(result is None for result in judged):
+        return False
+    runners = [
+        segment_is_targeted(segment) for segment in segments if segment and runs_tests(segment)
+    ]
+    if runners:
+        return all(runners)
+    return any(judged)
 
 
 def load(repo: Path) -> tuple[list[dict[str, Any]], list[str]]:

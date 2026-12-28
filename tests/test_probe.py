@@ -527,9 +527,87 @@ def test_a_target_after_a_flag_or_a_spaced_number_is_accepted(command: str) -> N
 
 def test_a_spaced_number_before_a_redirect_stays_an_argument() -> None:
     script = load_probe_script()
-    assert script.without_redirects(script.shell_tokens("pytest --maxfail 2 > out.txt x")) == [
+    assert script.shell_tokens("pytest --maxfail 2 > out.txt x") == [
         "pytest",
         "--maxfail",
         "2",
         "x",
+    ]
+
+
+UNKNOWN_OPTION_BYPASSES = [
+    "pytest --doctest-glob tests/*.py",
+    "pytest --junit-prefix tests/x.py",
+    "pytest --junitprefix tests/x.py",
+    "pytest --debug tests/x.py",
+    "pytest --log-disable tests/x.py",
+    "{python} -m pytest -q -p no:cacheprovider --doctest-glob tests/*.py",
+    "pytest tests/test_guard.py --doctest-glob tests/*.py",
+    "pytest --doctest-glob=tests/*.py",
+    "pytest -Z tests/test_guard.py",
+    "pytest -qZ tests/test_guard.py",
+]
+
+FD_REDIRECT_BYPASSES = [
+    "pytest --ignore 2>&1 tests/test_probe.py",
+    "pytest --deselect 2>&1 tests/test_probe.py",
+    "pytest --ignore 2>err.txt tests/test_probe.py",
+    "pytest --deselect 2>>err.txt tests/test_probe.py",
+    "pytest --log-file 1>/dev/null tests/test_probe.py",
+    "{python} -m pytest -q --ignore 2>&1 tests/test_probe.py",
+]
+
+FD_REDIRECT_TARGETS = [
+    "pytest --maxfail 2 > out.txt tests/test_guard.py",
+    "pytest tests/test_guard.py 2>&1",
+    "pytest tests/test_guard.py 2>err.txt",
+    "pytest 2>&1 tests/test_guard.py",
+    "pytest tests/test_guard.py &> out.txt",
+    "{python} -m pytest -q -p no:cacheprovider tests/test_guard.py 2>&1",
+]
+
+CHAINS_WITH_HELPERS = [
+    "pytest tests/test_a.py && grep -q ok out.txt",
+    "node build.js && node --test tests/a.test.js",
+    "pytest tests/test_a.py && node check.js",
+    "npm ci --silent && node --test tests/a.test.js && grep -q ok out.txt",
+    "grep -qx 'X = 1' third.py",
+    "npm ci --silent && node checks/test.ts src/adapters/scan.test.ts",
+]
+
+CHAINS_WITH_WHOLE_SUITE = [
+    "grep -q x guard.py && pytest",
+    "{python} guard.py && pytest",
+    "pytest && pytest tests/test_a.py",
+    "pytest && echo tests/test_a.py",
+    "node --test && node build.js",
+    "node --test tests/a.test.js && pytest",
+    "pytest tests/test_a.py && pytest --doctest-glob tests/*.py",
+]
+
+
+@pytest.mark.parametrize(
+    "command", UNKNOWN_OPTION_BYPASSES + FD_REDIRECT_BYPASSES + CHAINS_WITH_WHOLE_SUITE
+)
+def test_an_unknown_option_fd_redirect_or_whole_suite_chain_is_refused(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", FD_REDIRECT_TARGETS + CHAINS_WITH_HELPERS)
+def test_a_target_beside_an_fd_redirect_or_a_helper_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+def test_an_attached_fd_redirect_leaves_no_stray_descriptor() -> None:
+    script = load_probe_script()
+    assert script.shell_tokens("pytest --ignore 2>&1 tests/test_probe.py") == [
+        "pytest",
+        "--ignore",
+        "tests/test_probe.py",
+    ]
+    assert script.shell_tokens("pytest --maxfail 2 > out.txt tests/test_guard.py") == [
+        "pytest",
+        "--maxfail",
+        "2",
+        "tests/test_guard.py",
     ]
