@@ -334,7 +334,7 @@ verify_in_clone() {
       folded=0
       python3 -I -c 'import sys; raise SystemExit(0 if sys.argv[1].casefold() == "src" else 1)' "$top" || folded=$?
       if [ "$folded" -eq 0 ]; then
-        shadows+="${shadows:+ }$file"
+        shadows="${shadows}${shadows:+ }$file"
       elif [ "$folded" -ne 1 ]; then
         echo "verify: could not compare an added path with src/" >&2
         return 1
