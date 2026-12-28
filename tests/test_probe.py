@@ -280,3 +280,59 @@ def test_every_probe_in_this_repo_still_applies() -> None:
             found = (ROOT / edit["file"]).read_text().count(edit["old"])
             assert found == 1, f"{entry['name']}: {edit['file']} has the text {found} times"
             assert edit["old"] != edit["new"], entry["name"]
+
+
+def test_a_survived_probe_stops_the_remaining_probes(repo: Path) -> None:
+    publish(repo, [SURVIVOR, CAUGHT])
+    code, report, output = counts(repo, "--all")
+    assert code == 1, output
+    assert report == {"total": 2, "caught": 0, "survived": 1, "stale": 0}
+    assert "SURVIVED nobody checks spacing" in output
+    assert "anyone is allowed" not in output
+
+
+def test_a_stale_probe_stops_the_remaining_probes(repo: Path) -> None:
+    stale = probe("the text is gone", "return user == 'nobody'", "return True")
+    publish(repo, [stale, CAUGHT])
+    code, report, output = counts(repo, "--all")
+    assert code == 1, output
+    assert report == {"total": 2, "caught": 0, "survived": 0, "stale": 1}
+    assert "STALE" in output
+    assert "anyone is allowed" not in output
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "{python} -m pytest -q -x -p no:cacheprovider",
+        "pytest -q -x -p no:cacheprovider",
+        "{python} -m pytest -q -x -p no:cacheprovider tests/",
+        "{python} -m pytest -q -x -p no:cacheprovider tests",
+        "{python} -m pytest -q -x -p no:cacheprovider -c pyproject.toml",
+        "{python} -m pytest -q -x -p no:cacheprovider -k",
+        "npx vitest run",
+        "npm test",
+    ],
+)
+def test_an_untargeted_probe_is_refused(repo: Path, command: str) -> None:
+    publish(repo, [probe("whole suite", "return user == 'sy'", "return True", command)])
+    result = run(repo, "--all")
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "must target a specific test file or -k selector" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        PYTEST,
+        PYTEST + "::test_only_sy",
+        "{python} -m pytest -q -x -p no:cacheprovider -k only_sy",
+        "{python} -m pytest -q -x -p no:cacheprovider -k 'Conftest and tracked'",
+        "npx vitest run atlas-ui/tests/foo.test.ts::renders",
+        "node --test tests/foo.test.mjs",
+        "grep -qx 'X = 1' third.py",
+    ],
+)
+def test_targeted_probes_are_accepted(command: str) -> None:
+    script = load_probe_script()
+    assert script.is_targeted(command)

@@ -1056,6 +1056,28 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_deploy_smoke_refuses_a_body_expectation_that_is_not_a_string"
+    },
+    {
+      "name": "a survived or stale probe keeps running later probes",
+      "edits": [
+        {
+          "file": "scripts/probe",
+          "old": "                if outcome != CAUGHT:\n                    break",
+          "new": "                if False:\n                    break"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_probe.py::test_a_survived_probe_stops_the_remaining_probes"
+    },
+    {
+      "name": "an untargeted probe is accepted",
+      "edits": [
+        {
+          "file": "scripts/probe",
+          "old": "        if not is_targeted(probe[\"test\"]):\n            raise ProbeError(\n                f\"{PROBES_FILE}: probe {probe['name']!r} must target a specific test file or -k selector\"\n            )",
+          "new": "        if False:\n            raise ProbeError(\"unused\")"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_probe.py::test_an_untargeted_probe_is_refused"
     }
   ]
 }

@@ -5,6 +5,7 @@ import argparse
 import fnmatch
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,20 @@ ALWAYS_FULL = (PROBES_FILE, "scripts/probe")
 TIMEOUT = 900
 CAUGHT, SURVIVED, STALE = "caught", "SURVIVED", "STALE"
 DROPPED_ENV = ("GIT_", "MAKE", "MFLAGS", "GNUMAKE", "PYTEST_")
+SELECTOR_FLAGS = {"-k", "-t", "--testNamePattern"}
+VALUE_FLAGS = {
+    "-m",
+    "-p",
+    "-c",
+    "-o",
+    "--rootdir",
+    "--confcutdir",
+    "--junitxml",
+    "--basetemp",
+    "--maxfail",
+    "-n",
+    "--config",
+}
 
 
 class ProbeError(Exception):
@@ -39,6 +54,43 @@ def git(repo: Path, *args: str) -> str:
 
 def text_field(value: object) -> bool:
     return isinstance(value, str) and bool(value)
+
+
+def is_targeted(command: str) -> bool:
+    try:
+        tokens = shlex.split(command)
+    except ValueError:
+        return False
+    index = 0
+    while index < len(tokens) and "=" in tokens[index] and not tokens[index].startswith("-"):
+        index += 1
+    if index >= len(tokens):
+        return False
+    index += 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token in SELECTOR_FLAGS:
+            if (
+                index + 1 < len(tokens)
+                and tokens[index + 1]
+                and not tokens[index + 1].startswith("-")
+            ):
+                return True
+            index += 2
+            continue
+        if token.startswith("-k") and len(token) > 2:
+            return True
+        if token in VALUE_FLAGS:
+            index += 2
+            continue
+        if token.startswith("-"):
+            index += 1
+            continue
+        base = token.split("::", 1)[0]
+        if base and not base.endswith("/") and Path(base).suffix:
+            return True
+        index += 1
+    return False
 
 
 def load(repo: Path) -> tuple[list[dict[str, Any]], list[str]]:
@@ -65,6 +117,10 @@ def load(repo: Path) -> tuple[list[dict[str, Any]], list[str]]:
             )
         ):
             raise ProbeError(f"{PROBES_FILE}: a probe needs name, test and edits: {probe!r}")
+        if not is_targeted(probe["test"]):
+            raise ProbeError(
+                f"{PROBES_FILE}: probe {probe['name']!r} must target a specific test file or -k selector"
+            )
     names = [probe["name"] for probe in probes]
     if len(names) != len(set(names)):
         raise ProbeError(f"{PROBES_FILE}: probe names must be unique")
@@ -170,6 +226,8 @@ def run_all(repo: Path, probes: list[dict[str, Any]]) -> dict[str, int]:
                 report[outcome.lower()] += 1
                 seconds = time.monotonic() - started
                 print(f"{outcome:<8} {probe['name']} ({seconds:.0f}s): {detail}", flush=True)
+                if outcome != CAUGHT:
+                    break
         finally:
             git(repo, "worktree", "remove", "--force", str(tree))
     return report
