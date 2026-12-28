@@ -1161,8 +1161,8 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "        */__[Ii][Nn][Ii][Tt]__.[Pp][Yy]) ;;",
-          "new": "        */__[Ii][Nn][Ii][Tt]__.[Pp][Yy]) continue ;;"
+          "old": "        */__[Ii][Nn][Ii][Tt]__.*) ;;",
+          "new": "        */__[Ii][Nn][Ii][Tt]__.*) continue ;;"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_adding_init_to_a_namespace_package_waits_for_sy"
@@ -1183,7 +1183,7 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "        */__[Ii][Nn][Ii][Tt]__.[Pp][Yy]) ;;",
+          "old": "        */__[Ii][Nn][Ii][Tt]__.*) ;;",
           "new": "        */__init__.py) ;;"
         }
       ],
@@ -1194,8 +1194,8 @@
       "edits": [
         {
           "file": "scripts/merge-class",
-          "old": "    lowered = path.lower()\n",
-          "new": "    lowered = path\n"
+          "old": "    folded = path.casefold()\n",
+          "new": "    folded = path\n"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_merge_class_waits_when_init_in_another_letter_case_is_added"
@@ -1221,6 +1221,28 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_merge_class_waits_for_an_src_directory_in_another_letter_case"
+    },
+    {
+      "name": "verify lets an added src __init__ bytecode or extension file through",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "        */__[Ii][Nn][Ii][Tt]__.*) ;;",
+          "new": "        */__[Ii][Nn][Ii][Tt]__.[Pp][Yy]) ;;"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_adding_init_bytecode_or_extension_to_a_namespace_package_waits_for_sy"
+    },
+    {
+      "name": "merge-class lets an added src __init__ bytecode or extension file auto-merge",
+      "edits": [
+        {
+          "file": "scripts/merge-class",
+          "old": "folded.rsplit(\"/\", 1)[-1].startswith(\"__init__.\")",
+          "new": "folded.endswith(\"/__init__.py\")"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_merge_class_waits_when_init_bytecode_or_extension_is_added"
     }
   ]
 }

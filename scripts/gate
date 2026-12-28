@@ -345,7 +345,7 @@ verify_in_clone() {
     rest=${file#src/}
     if [ "$rest" != "${rest#*/}" ] && has_python_under "src/${rest%%/*}/" "$work/base-files"; then
       case "$file" in
-        */__[Ii][Nn][Ii][Tt]__.[Pp][Yy]) ;;
+        */__[Ii][Nn][Ii][Tt]__.*) ;;
         *) continue ;;
       esac
     fi

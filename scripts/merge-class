@@ -108,10 +108,8 @@ def spells_src_differently(path: str) -> bool:
 
 
 def adds_package_init(path: str) -> bool:
-    lowered = path.lower()
-    return lowered.startswith("src/") and (
-        lowered == "src/__init__.py" or lowered.endswith("/__init__.py")
-    )
+    folded = path.casefold()
+    return folded.startswith("src/") and folded.rsplit("/", 1)[-1].startswith("__init__.")
 
 
 def main(argv: list[str]) -> int:

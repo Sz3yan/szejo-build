@@ -357,3 +357,87 @@ def test_merge_class_waits_for_an_src_directory_in_another_letter_case(tmp_path,
     assert "WAITS-FOR-SY" in result.stdout
     assert ascii(added)[1:-1] in result.stdout
     assert "AUTO-MERGE" not in result.stdout
+
+
+INIT_BYTECODE_AND_EXTENSIONS = [
+    "__init__.pyc",
+    "__init__.pyo",
+    "__init__.so",
+    "__init__.abi3.so",
+    "__init__.cpython-313-x86_64-linux-gnu.so",
+    "__init__.pyd",
+    "__INIT__.pyc",
+]
+
+
+@pytest.mark.parametrize("name", INIT_BYTECODE_AND_EXTENSIONS)
+def test_adding_init_bytecode_or_extension_to_a_namespace_package_waits_for_sy(tmp_path, name):
+    added = f"src/sitecustomize/{name}"
+    assert_refused(verify(tmp_path, added, (*PACKAGE, "src/sitecustomize/helper.py")), added)
+
+
+def merge_class_with_namespace(tmp_path: Path, added: str) -> subprocess.CompletedProcess[str]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    write(repo, "src/szejo_bot/__init__.py", "")
+    write(repo, "src/sitecustomize/helper.py", "")
+    write(
+        repo,
+        ".szejo/merge-class.json",
+        (Path(__file__).resolve().parents[1] / ".szejo/merge-class.json").read_text(),
+    )
+    commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "pr")
+    write(repo, added, "")
+    commit(repo, "added")
+    return subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).resolve().parents[1] / "scripts" / "merge-class"),
+            "main",
+            "pr",
+            ".szejo/merge-class.json",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("name", INIT_BYTECODE_AND_EXTENSIONS)
+def test_merge_class_waits_when_init_bytecode_or_extension_is_added(tmp_path, name):
+    added = f"src/sitecustomize/{name}"
+    result = merge_class_with_namespace(tmp_path, added)
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "WAITS-FOR-SY" in result.stdout
+    assert added in result.stdout
+    assert "AUTO-MERGE" not in result.stdout
+
+
+BYTECODE_ONLY_BASES = [
+    "src/data/module.pyc",
+    "src/data/module.cpython-313-x86_64-linux-gnu.so",
+    "src/data/__pycache__/module.cpython-313.pyc",
+]
+
+
+@pytest.mark.parametrize("base", BYTECODE_ONLY_BASES)
+def test_a_directory_with_only_bytecode_or_extensions_is_not_a_package(tmp_path, base):
+    added = "src/data/payload.py"
+    assert_refused(verify(tmp_path, added, (*PACKAGE, base)), added)
+
+
+TOP_LEVEL_BYTECODE_AND_EXTENSIONS = [
+    "src/json.pyc",
+    "src/sitecustomize.so",
+    "src/sitecustomize.cpython-313-x86_64-linux-gnu.so",
+    "src/usercustomize.pyd",
+    "SRC/json.pyc",
+]
+
+
+@pytest.mark.parametrize("added", TOP_LEVEL_BYTECODE_AND_EXTENSIONS)
+def test_a_new_top_level_bytecode_or_extension_under_src_waits_for_sy(tmp_path, added):
+    assert_refused(verify(tmp_path, added), added)
