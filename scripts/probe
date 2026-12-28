@@ -360,6 +360,110 @@ def segment_is_targeted(tokens: list[str]) -> bool | None:
     return targeted
 
 
+SHELLS = {
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "mksh",
+    "fish",
+    "csh",
+    "tcsh",
+    "ash",
+    "busybox",
+}
+PREFIXES = {"env", "command", "exec", "nohup", "nice", "stdbuf", "time", "builtin"}
+PREFIX_VALUES = {"-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-n", "--adjustment"}
+LAUNCHERS = {"uv", "uvx", "npx", "bunx", "pipx"}
+CHECKERS = {"grep", "egrep", "fgrep", "ruff", "mypy", "tsc", "eslint", "pyright", "biome"}
+DURATION = re.compile(r"\d+(\.\d+)?[smhd]?")
+NODE_INLINE = {"-e", "--eval", "-p", "--print"}
+
+
+def invoked_command(tokens: list[str]) -> int | None:
+    index = 0
+    while index < len(tokens) and "=" in tokens[index] and not tokens[index].startswith("-"):
+        index += 1
+    while index < len(tokens):
+        name = Path(tokens[index]).name
+        if name in PREFIXES:
+            index += 1
+            while index < len(tokens) and (
+                tokens[index].startswith("-")
+                or ("=" in tokens[index] and not tokens[index].startswith("-"))
+            ):
+                index += 2 if tokens[index] in PREFIX_VALUES else 1
+            continue
+        if name == "timeout":
+            index += 1
+            while index < len(tokens) and tokens[index].startswith("-"):
+                index += 2 if tokens[index] in {"-s", "--signal", "-k", "--kill-after"} else 1
+            if index < len(tokens) and DURATION.fullmatch(tokens[index]):
+                index += 1
+            continue
+        if name in LAUNCHERS:
+            index += 1
+            if index < len(tokens) and tokens[index] == "run":
+                index += 1
+            while index < len(tokens) and tokens[index].startswith("-"):
+                index += 1
+            continue
+        return index
+    return None
+
+
+def python_runs_inline_code(tokens: list[str], start: int) -> bool:
+    index = start + 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--" or not token.startswith("-") or token == "-":
+            return False
+        if token.startswith("--"):
+            index += 1
+            continue
+        takes_value = False
+        for letter in token[1:]:
+            if letter in "mc":
+                return letter == "c"
+            if letter in "WX":
+                takes_value = len(token) == token.index(letter) + 1
+                break
+        index += 2 if takes_value else 1
+    return False
+
+
+def runs_inline_code(tokens: list[str]) -> bool:
+    start = invoked_command(tokens)
+    if start is None:
+        return False
+    name = Path(tokens[start]).name
+    if name in SHELLS:
+        return True
+    if PYTHON.fullmatch(name) or name == "{python}":
+        return python_runs_inline_code(tokens, start)
+    if name == "node":
+        return any(
+            token in NODE_INLINE
+            or token.startswith(("--eval=", "--print="))
+            or (not token.startswith("--") and token.startswith(("-e", "-p")))
+            for token in tokens[start + 1 :]
+            if token != "--test"
+        )
+    return False
+
+
+def is_checker(tokens: list[str]) -> bool:
+    start = invoked_command(tokens)
+    if start is None:
+        return False
+    word = tokens[start]
+    name = Path(word).name
+    if name in CHECKERS or name == "node":
+        return True
+    return "/" in word and not word.startswith("/")
+
+
 def is_targeted(command: str) -> bool:
     tokens = shell_tokens(command)
     if tokens is None:
@@ -370,15 +474,18 @@ def is_targeted(command: str) -> bool:
             segments.append([])
         else:
             segments[-1].append(token)
-    judged = [segment_is_targeted(segment) for segment in segments if segment]
+    segments = [segment for segment in segments if segment]
+    if any(runs_inline_code(segment) for segment in segments):
+        return False
+    judged = [segment_is_targeted(segment) for segment in segments]
     if any(result is None for result in judged):
         return False
-    runners = [
-        segment_is_targeted(segment) for segment in segments if segment and runs_tests(segment)
-    ]
+    runners = [segment_is_targeted(segment) for segment in segments if runs_tests(segment)]
     if runners:
         return all(runners)
-    return any(judged)
+    return any(
+        targeted and is_checker(segment) for segment, targeted in zip(segments, judged, strict=True)
+    )
 
 
 def load(repo: Path) -> tuple[list[dict[str, Any]], list[str]]:

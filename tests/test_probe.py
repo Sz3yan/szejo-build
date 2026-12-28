@@ -611,3 +611,54 @@ def test_an_attached_fd_redirect_leaves_no_stray_descriptor() -> None:
         "2",
         "tests/test_guard.py",
     ]
+
+
+INLINE_CODE_AND_NON_TEST_COMMANDS = [
+    'bash -c "pytest -q" tests/x.py',
+    'sh -c "pytest" tests/x.py',
+    'bash -lc "pytest" tests/x.py',
+    "sh -c pytest tests/x.py",
+    'zsh -c "pytest" tests/x.py',
+    'dash -c "pytest" tests/x.py',
+    '/bin/bash -c "pytest" tests/x.py',
+    'bash -c "pytest -q" -- tests/x.py',
+    "bash tests/run.sh tests/x.py",
+    'env bash -c "pytest -q" tests/x.py',
+    'uv run bash -c "pytest" tests/x.py',
+    'pytest tests/a.py && bash -c "pytest -q"',
+    'node --test tests/a.test.js && sh -c "pytest"',
+    'python -c "import pytest; pytest.main()" tests/x.py',
+    '{python} -c "import pytest; pytest.main()" tests/x.py',
+    "{python} -c pass tests/x.py",
+    'python -Bc "pass" tests/x.py',
+    "python -cpass tests/x.py",
+    'python -X dev -c "import pytest; pytest.main()" tests/x.py',
+    'pytest tests/a.py && python -c "import pytest; pytest.main()"',
+    'node -e "process.exit(0)" tests/a.test.js',
+    'node --eval "process.exit(0)" tests/a.test.js',
+    "echo tests/test_a.py",
+    "true tests/a.py",
+    "cat tests/a.py",
+    "ls tests/a.py",
+    "echo ok && cat tests/a.py",
+]
+
+CHECKER_TARGETS = [
+    "grep -qx 'X = 1' third.py",
+    "npm ci --silent && node checks/test.ts src/adapters/scan.test.ts",
+    "./scripts/check tests/x.py",
+    "scripts/check tests/x.py",
+    "python -m pytest -c pyproject.toml tests/x.py",
+    "python -W ignore -m pytest tests/x.py",
+    "env FOO=1 pytest -q tests/x.py",
+]
+
+
+@pytest.mark.parametrize("command", INLINE_CODE_AND_NON_TEST_COMMANDS)
+def test_a_shell_wrapper_or_non_test_command_is_refused(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", CHECKER_TARGETS)
+def test_a_checker_or_repo_script_naming_a_test_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
