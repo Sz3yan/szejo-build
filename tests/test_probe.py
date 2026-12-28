@@ -280,3 +280,621 @@ def test_every_probe_in_this_repo_still_applies() -> None:
             found = (ROOT / edit["file"]).read_text().count(edit["old"])
             assert found == 1, f"{entry['name']}: {edit['file']} has the text {found} times"
             assert edit["old"] != edit["new"], entry["name"]
+
+
+def test_a_survived_probe_stops_the_remaining_probes(repo: Path) -> None:
+    publish(repo, [SURVIVOR, CAUGHT])
+    code, report, output = counts(repo, "--all")
+    assert code == 1, output
+    assert report == {"total": 1, "caught": 0, "survived": 1, "stale": 0}
+    assert "SURVIVED nobody checks spacing" in output
+    assert "anyone is allowed" not in output
+
+
+def test_a_stale_probe_stops_the_remaining_probes(repo: Path) -> None:
+    stale = probe("the text is gone", "return user == 'nobody'", "return True")
+    publish(repo, [stale, CAUGHT])
+    code, report, output = counts(repo, "--all")
+    assert code == 1, output
+    assert report == {"total": 1, "caught": 0, "survived": 0, "stale": 1}
+    assert "STALE" in output
+    assert "anyone is allowed" not in output
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "{python} -m pytest -q -x -p no:cacheprovider",
+        "pytest -q -x -p no:cacheprovider",
+        "{python} -m pytest -q -x -p no:cacheprovider tests/",
+        "{python} -m pytest -q -x -p no:cacheprovider tests",
+        "{python} -m pytest -q -x -p no:cacheprovider -c pyproject.toml",
+        "{python} -m pytest -q -x -p no:cacheprovider -k",
+        "npx vitest run",
+        "npm test",
+    ],
+)
+def test_an_untargeted_probe_is_refused(repo: Path, command: str) -> None:
+    publish(repo, [probe("whole suite", "return user == 'sy'", "return True", command)])
+    result = run(repo, "--all")
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "must target a specific test file or -k selector" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        PYTEST,
+        PYTEST + "::test_only_sy",
+        "{python} -m pytest -q -x -p no:cacheprovider -k only_sy",
+        "{python} -m pytest -q -x -p no:cacheprovider -k 'Conftest and tracked'",
+        "npx vitest run atlas-ui/tests/foo.test.ts::renders",
+        "node --test tests/foo.test.mjs",
+        "grep -qx 'X = 1' third.py",
+    ],
+)
+def test_targeted_probes_are_accepted(command: str) -> None:
+    script = load_probe_script()
+    assert script.is_targeted(command)
+
+
+def verdict_for(repo: Path, report: Path, out: Path) -> subprocess.CompletedProcess[str]:
+    junit = repo.parent / "junit.xml"
+    junit.write_text('<testsuite tests="1" skipped="0"></testsuite>')
+    git(repo, "remote", "add", "origin", "https://github.com/octo/demo.git")
+    return subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "verdict"),
+            "write",
+            "--out",
+            str(out),
+            "--base",
+            "base",
+            "--junit",
+            str(junit),
+            "--probes",
+            str(report),
+            "--merge-class",
+            "auto-mergeable",
+            "--step",
+            "gate-checks=passed",
+            "--step",
+            "secrets=passed",
+            "--step",
+            "probes=failed",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_an_early_stop_still_writes_a_failed_verdict(repo: Path) -> None:
+    publish(repo, [SURVIVOR, CAUGHT])
+    report = repo.parent / "report.json"
+    result = run(repo, "--all", "--report", str(report))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert json.loads(report.read_text()) == {"total": 1, "caught": 0, "survived": 1, "stale": 0}
+    out = repo.parent / "verdict.json"
+    written = verdict_for(repo, report, out)
+    assert written.returncode == 0, written.stdout + written.stderr
+    assert json.loads(out.read_text())["verdict"] == "FAILED"
+
+
+def test_an_early_stale_stop_still_writes_a_failed_verdict(repo: Path) -> None:
+    stale = probe("the text is gone", "return user == 'nobody'", "return True")
+    publish(repo, [stale, CAUGHT])
+    report = repo.parent / "report.json"
+    result = run(repo, "--all", "--report", str(report))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert json.loads(report.read_text()) == {"total": 1, "caught": 0, "survived": 0, "stale": 1}
+    out = repo.parent / "verdict.json"
+    written = verdict_for(repo, report, out)
+    assert written.returncode == 0, written.stdout + written.stderr
+    assert json.loads(out.read_text())["verdict"] == "FAILED"
+
+
+def test_a_partial_report_never_passes(repo: Path) -> None:
+    report = repo.parent / "report.json"
+    report.write_text(json.dumps({"total": 3, "caught": 1, "survived": 0, "stale": 0}))
+    out = repo.parent / "verdict.json"
+    written = verdict_for(repo, report, out)
+    assert written.returncode == 1, written.stdout + written.stderr
+    assert "probes.total is not caught + survived + stale" in written.stderr
+    assert not out.exists()
+
+
+def test_a_caught_prefix_does_not_stop_the_run(repo: Path) -> None:
+    publish(repo, [CAUGHT, SURVIVOR])
+    code, report, output = counts(repo, "--all")
+    assert code == 1, output
+    assert report == {"total": 2, "caught": 1, "survived": 1, "stale": 0}
+
+
+UNTARGETED = [
+    "{python} -m pytest -q -p no:cacheprovider -k '   '",
+    "{python} -m pytest -q -p no:cacheprovider -k=",
+    "{python} -m pytest -q -p no:cacheprovider -k=",
+    "{python} -m pytest -q -p no:cacheprovider -t ''",
+    "{python} -m pytest -q -p no:cacheprovider --testNamePattern=",
+    "{python} -m pytest -q -p no:cacheprovider --testNamePattern ' '",
+    "{python} -m pytest -q -p no:cacheprovider --ignore tests/test_probe.py",
+    "{python} -m pytest -q -p no:cacheprovider --ignore=tests/test_probe.py",
+    "{python} -m pytest -q -p no:cacheprovider --deselect tests/test_probe.py",
+    "{python} -m pytest -q -p no:cacheprovider --deselect=tests/test_probe.py",
+    "{python} -m pytest -q -p no:cacheprovider > out.txt",
+    "{python} -m pytest -q -p no:cacheprovider >out.py",
+    "{python} -m pytest -q -p no:cacheprovider >> out.py",
+    "{python} -m pytest -q -p no:cacheprovider 2> err.py",
+    "{python} -m pytest -q -p no:cacheprovider < in.py",
+    "{python} -m pytest -q -p no:cacheprovider --log-file out.txt",
+    "{python} -m pytest -q -p no:cacheprovider --log-file tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --log-file=tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --junitxml tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --rootdir tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --confcutdir tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --basetemp tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --cov-config tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --resultlog tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --html tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider && echo tests/test_a.py",
+    "{python} -m pytest -q -p no:cacheprovider || echo tests/test_a.py",
+    "{python} -m pytest -q -p no:cacheprovider ; echo tests/test_a.py",
+    "{python} -m pytest -q -p no:cacheprovider | tee tests/test_a.py",
+    "{python} -m pytest -q -p no:cacheprovider `echo tests/test_a.py`",
+    "{python} -m pytest -q -p no:cacheprovider $(echo tests/test_a.py)",
+    "{python} -m pytest -q -p no:cacheprovider\necho tests/test_a.py",
+    "{python} -m pytest -q -p no:cacheprovider -tb=short",
+]
+
+
+TARGETED = [
+    "{python} -m pytest -q -p no:cacheprovider -konly_sy",
+    "{python} -m pytest -q -p no:cacheprovider -k=only_sy",
+    "{python} -m pytest -q -p no:cacheprovider --testNamePattern=only_sy",
+    "{python} -m pytest -q -p no:cacheprovider tests/test_guard.py > out.txt",
+    "{python} -m pytest -q -p no:cacheprovider tests/test_guard.py 2>&1",
+    "{python} -B tests/test_gate_kit.py Guards.test_pins_refuse_a_changed_probe_list",
+    "npm ci --silent --prefer-offline --no-audit --no-fund && node --test src/core.test.ts",
+    "npm ci --silent && node checks/test.ts src/adapters/scan.test.ts",
+]
+
+
+@pytest.mark.parametrize("command", UNTARGETED)
+def test_a_disguised_whole_suite_probe_is_refused(repo: Path, command: str) -> None:
+    publish(repo, [probe("whole suite", "return user == 'sy'", "return True", command)])
+    result = run(repo, "--all")
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "must target a specific test file or -k selector" in result.stderr
+
+
+@pytest.mark.parametrize("command", TARGETED)
+def test_a_real_target_is_still_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+def test_every_probe_in_this_repo_is_targeted() -> None:
+    script = load_probe_script()
+    probes, _ = script.load(ROOT)
+    assert probes
+
+
+BOOLEAN_FLAG_BYPASSES = [
+    "pytest --pdb --log-file tests/test_probe.py",
+    "pytest -qx --ignore tests/test_probe.py",
+    "{python} -m pytest --pdb --log-file tests/test_probe.py",
+    "{python} -m pytest -qx --deselect tests/test_probe.py",
+    "pytest -rf --junitxml tests/a.py",
+    "pytest --pdb --html tests/a.py",
+]
+
+CHAIN_BYPASSES = [
+    "grep -q x guard.py && pytest",
+    "{python} guard.py && pytest",
+    "pytest && pytest tests/test_a.py",
+    "pytest tests/test_a.py && pytest",
+    "{python} -m pytest tests/test_a.py && {python} -m pytest -q -p no:cacheprovider",
+    "grep -qx 'X = 1' third.py && {python} -m pytest -q",
+]
+
+FLAGGED_TARGETS = [
+    "pytest -qx tests/test_guard.py",
+    "pytest -rf tests/test_guard.py",
+    "pytest --pdb tests/test_guard.py",
+    "{python} -m pytest -qx -p no:cacheprovider tests/test_guard.py",
+    "pytest --pdb --maxfail 2 > out.txt tests/test_guard.py",
+    "pytest --maxfail 2 > out.txt tests/test_guard.py",
+    "pytest --maxfail 2 >out.txt tests/test_guard.py",
+    "pytest --maxfail 2 >> out.txt tests/test_guard.py",
+    "pytest --maxfail 2 2> err.txt tests/test_guard.py",
+    "pytest --durations 10 > out.txt tests/test_guard.py",
+    "pytest tests/test_guard.py && pytest tests/test_other.py",
+    "npm ci --silent && node --test src/core.test.ts && node --test src/other.test.ts",
+]
+
+
+@pytest.mark.parametrize("command", BOOLEAN_FLAG_BYPASSES + CHAIN_BYPASSES)
+def test_a_boolean_flag_or_chain_cannot_disguise_the_whole_suite(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", FLAGGED_TARGETS)
+def test_a_target_after_a_flag_or_a_spaced_number_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+def test_a_spaced_number_before_a_redirect_stays_an_argument() -> None:
+    script = load_probe_script()
+    assert script.shell_tokens("pytest --maxfail 2 > out.txt x") == [
+        "pytest",
+        "--maxfail",
+        "2",
+        "x",
+    ]
+
+
+UNKNOWN_OPTION_BYPASSES = [
+    "pytest --doctest-glob tests/*.py",
+    "pytest --junit-prefix tests/x.py",
+    "pytest --junitprefix tests/x.py",
+    "pytest --debug tests/x.py",
+    "pytest --log-disable tests/x.py",
+    "{python} -m pytest -q -p no:cacheprovider --doctest-glob tests/*.py",
+    "pytest tests/test_guard.py --doctest-glob tests/*.py",
+    "pytest --doctest-glob=tests/*.py",
+    "pytest -Z tests/test_guard.py",
+    "pytest -qZ tests/test_guard.py",
+]
+
+FD_REDIRECT_BYPASSES = [
+    "pytest --ignore 2>&1 tests/test_probe.py",
+    "pytest --deselect 2>&1 tests/test_probe.py",
+    "pytest --ignore 2>err.txt tests/test_probe.py",
+    "pytest --deselect 2>>err.txt tests/test_probe.py",
+    "pytest --log-file 1>/dev/null tests/test_probe.py",
+    "{python} -m pytest -q --ignore 2>&1 tests/test_probe.py",
+]
+
+FD_REDIRECT_TARGETS = [
+    "pytest --maxfail 2 > out.txt tests/test_guard.py",
+    "pytest tests/test_guard.py 2>&1",
+    "pytest tests/test_guard.py 2>err.txt",
+    "pytest 2>&1 tests/test_guard.py",
+    "pytest tests/test_guard.py &> out.txt",
+    "{python} -m pytest -q -p no:cacheprovider tests/test_guard.py 2>&1",
+]
+
+CHAINS_WITH_HELPERS = [
+    "pytest tests/test_a.py && grep -q ok out.txt",
+    "node build.js && node --test tests/a.test.js",
+    "pytest tests/test_a.py && node check.js",
+    "npm ci --silent && node --test tests/a.test.js && grep -q ok out.txt",
+    "grep -qx 'X = 1' third.py",
+    "npm ci --silent && node checks/test.ts src/adapters/scan.test.ts",
+]
+
+CHAINS_WITH_WHOLE_SUITE = [
+    "grep -q x guard.py && pytest",
+    "{python} guard.py && pytest",
+    "pytest && pytest tests/test_a.py",
+    "pytest && echo tests/test_a.py",
+    "node --test && node build.js",
+    "node --test tests/a.test.js && pytest",
+    "pytest tests/test_a.py && pytest --doctest-glob tests/*.py",
+]
+
+
+@pytest.mark.parametrize(
+    "command", UNKNOWN_OPTION_BYPASSES + FD_REDIRECT_BYPASSES + CHAINS_WITH_WHOLE_SUITE
+)
+def test_an_unknown_option_fd_redirect_or_whole_suite_chain_is_refused(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", FD_REDIRECT_TARGETS + CHAINS_WITH_HELPERS)
+def test_a_target_beside_an_fd_redirect_or_a_helper_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+def test_an_attached_fd_redirect_leaves_no_stray_descriptor() -> None:
+    script = load_probe_script()
+    assert script.shell_tokens("pytest --ignore 2>&1 tests/test_probe.py") == [
+        "pytest",
+        "--ignore",
+        "tests/test_probe.py",
+    ]
+    assert script.shell_tokens("pytest --maxfail 2 > out.txt tests/test_guard.py") == [
+        "pytest",
+        "--maxfail",
+        "2",
+        "tests/test_guard.py",
+    ]
+
+
+INLINE_CODE_AND_NON_TEST_COMMANDS = [
+    'bash -c "pytest -q" tests/x.py',
+    'sh -c "pytest" tests/x.py',
+    'bash -lc "pytest" tests/x.py',
+    "sh -c pytest tests/x.py",
+    'zsh -c "pytest" tests/x.py',
+    'dash -c "pytest" tests/x.py',
+    '/bin/bash -c "pytest" tests/x.py',
+    'bash -c "pytest -q" -- tests/x.py',
+    "bash tests/run.sh tests/x.py",
+    'env bash -c "pytest -q" tests/x.py',
+    'uv run bash -c "pytest" tests/x.py',
+    'pytest tests/a.py && bash -c "pytest -q"',
+    'node --test tests/a.test.js && sh -c "pytest"',
+    'python -c "import pytest; pytest.main()" tests/x.py',
+    '{python} -c "import pytest; pytest.main()" tests/x.py',
+    "{python} -c pass tests/x.py",
+    'python -Bc "pass" tests/x.py',
+    "python -cpass tests/x.py",
+    'python -X dev -c "import pytest; pytest.main()" tests/x.py',
+    'pytest tests/a.py && python -c "import pytest; pytest.main()"',
+    'node -e "process.exit(0)" tests/a.test.js',
+    'node --eval "process.exit(0)" tests/a.test.js',
+    "echo tests/test_a.py",
+    "true tests/a.py",
+    "cat tests/a.py",
+    "ls tests/a.py",
+    "echo ok && cat tests/a.py",
+]
+
+CHECKER_TARGETS = [
+    "grep -qx 'X = 1' third.py",
+    "npm ci --silent && node checks/test.ts src/adapters/scan.test.ts",
+    "./scripts/check tests/x.py",
+    "scripts/check tests/x.py",
+    "python -m pytest -c pyproject.toml tests/x.py",
+    "python -W ignore -m pytest tests/x.py",
+    "env FOO=1 pytest -q tests/x.py",
+]
+
+
+@pytest.mark.parametrize("command", INLINE_CODE_AND_NON_TEST_COMMANDS)
+def test_a_shell_wrapper_or_non_test_command_is_refused(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", CHECKER_TARGETS)
+def test_a_checker_or_repo_script_naming_a_test_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+LAUNCHER_FLAG_AND_RUNNER_NAME_BYPASSES = [
+    'npx -p foo bash -c "pytest" tests/x.py',
+    'stdbuf -o L bash -c "pytest" tests/x.py',
+    'exec -a foo python3 -c "pass" tests/x.py',
+    "echo pytest tests/x.py",
+    "cat pytest tests/x.py",
+    "printf pytest tests/x.py",
+]
+
+PREFIXED_TARGETS = [
+    "env -u FOO pytest -q tests/x.py",
+    "uv run --locked --all-extras python -m pytest -q -x -p no:cacheprovider tests/test_apps.py",
+    "npx vitest run atlas-ui/tests/foo.test.ts::renders",
+]
+
+
+@pytest.mark.parametrize("command", LAUNCHER_FLAG_AND_RUNNER_NAME_BYPASSES)
+def test_a_launcher_flag_or_a_runner_name_argument_is_refused(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", PREFIXED_TARGETS)
+def test_a_known_prefix_before_a_targeted_runner_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+COMMENT_AND_GLOB_BYPASSES = [
+    "pytest -q # tests/test_probe.py",
+    "{python} -m pytest -q # tests/test_probe.py",
+    "pytest tests/test_*.py",
+    "pytest tests/test_?.py",
+    "pytest tests/test_[ab].py",
+    "node --test tests/*.test.ts",
+]
+
+COMMENT_AND_GLOB_TARGETS = [
+    'node --test "packages/crypto/src/**/*.test.ts"',
+    "pytest 'tests/test_x.py::t[a]'",
+    'pytest "foo#bar.py"',
+    "pytest foo#bar.py",
+    "pytest tests/test_a.py # whole suite note",
+]
+
+RUNNER_SELECTOR_BYPASSES = [
+    "mocha -t 2000",
+    "mocha -t2000",
+    "mocha --timeout 2000",
+    "pytest -t foo",
+    "pytest -tfoo",
+]
+
+RUNNER_SELECTOR_TARGETS = [
+    'mocha -g "my test"',
+    "mocha --grep only_sy",
+    "mocha --grep=only_sy",
+    "jest -t only_sy",
+    "vitest -t only_sy",
+    "node --test --test-name-pattern only_sy",
+    "{python} -m pytest -q -p no:cacheprovider -k only_sy",
+]
+
+CHECKER_SCRIPT_BYPASSES = [
+    "./scripts/run_all.py",
+    "scripts/run_all.py",
+    "node tests/run_all.js",
+    "node checks/test.ts",
+]
+
+
+@pytest.mark.parametrize(
+    "command",
+    COMMENT_AND_GLOB_BYPASSES + RUNNER_SELECTOR_BYPASSES + CHECKER_SCRIPT_BYPASSES,
+)
+def test_a_comment_glob_timeout_or_checker_script_is_refused(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", COMMENT_AND_GLOB_TARGETS + RUNNER_SELECTOR_TARGETS)
+def test_a_quoted_glob_or_runner_selector_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+NODE_SCRIPT_ARGUMENT_BYPASSES = [
+    "node tests/run_all.js --test",
+    "node check.js --test",
+    "node check.js --test=true",
+]
+
+NODE_TEST_RUNNER_TARGETS = [
+    "node --test tests/a.test.js",
+    "node --experimental-strip-types --test tests/a.test.ts",
+    "node --test --experimental-strip-types tests/a.test.ts",
+    "node --test=true tests/a.test.js",
+]
+
+BUN_SELECTOR_TARGETS = [
+    "bun test -t foo",
+    "bun test --test-name-pattern foo",
+    "bun test --test-name-pattern=foo",
+    "bun test -tfoo",
+    "bun test tests/a.test.ts",
+]
+
+BUN_WHOLE_SUITE = [
+    "bun test",
+    "bun test -t",
+    "bun test --test-name-pattern",
+    "bun test --timeout 5000",
+]
+
+
+@pytest.mark.parametrize(
+    "command", NODE_SCRIPT_ARGUMENT_BYPASSES + BUN_WHOLE_SUITE + ["mocha -t 2000", "pytest -t foo"]
+)
+def test_a_node_script_argument_or_bun_whole_suite_is_refused(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", NODE_TEST_RUNNER_TARGETS + BUN_SELECTOR_TARGETS)
+def test_a_node_test_runner_or_bun_selector_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+SUBCOMMAND_SPOOFS = [
+    "bun -r test ./runner -t foo",
+    "bun --preload test ./runner -t foo",
+    "bun -r test ./runner tests/a.test.ts",
+    "bun --preload test ./runner tests/a.test.ts",
+    "bun --smol test -t foo",
+    "bun --smol test tests/a.test.ts",
+    "node --test-reporter --test tests/a.test.js",
+    "node --test-name-pattern --test tests/a.test.js",
+    "node --title --test tests/a.test.js",
+    "node --unknown --test tests/a.test.js",
+    "node -r --test script.js tests/a.test.js",
+    "node --require --test script.js tests/a.test.js",
+    "python -W -m pytest tests/a.py",
+    "python -X -m pytest tests/a.py",
+    "python -- -m pytest tests/a.py",
+    "npm --prefix test x tests/a.js",
+    "pnpm --filter test build tests/a.js",
+    "yarn --cwd test build tests/a.js",
+    "cargo --config test build tests/a.rs",
+    "go -C test build -run TestFoo",
+    "go -C test test -run TestFoo",
+]
+
+SUBCOMMAND_TARGETS = [
+    "bun test -t foo",
+    "bun test tests/a.test.ts",
+    "node --experimental-strip-types --test tests/a.test.ts",
+    "node -r ./pre.js --test tests/a.test.js",
+    "python -W ignore -m pytest tests/x.py",
+    "python -B -m pytest tests/a.py",
+    "python -Bm pytest tests/a.py",
+    "npm test -- tests/a.js",
+    "npm run test -- tests/a.js",
+    "go test -run TestFoo ./...",
+]
+
+
+@pytest.mark.parametrize("command", SUBCOMMAND_SPOOFS)
+def test_an_option_value_cannot_spoof_a_test_subcommand(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", SUBCOMMAND_TARGETS)
+def test_an_immediate_test_subcommand_is_still_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+INTERPRETER_FLAG_TARGETS = [
+    "python3 -I -m pytest tests/a.py",
+    "python3 -u -m unittest tests/test_a.py",
+    "python3 -O -m pytest tests/a.py",
+    "python3 -E -m pytest tests/a.py",
+    "python3 -X dev -m pytest tests/a.py",
+    "python3 -Xutf8 -m pytest tests/a.py",
+    "python3 -OO -m pytest tests/a.py",
+    "python3 -IB -m pytest tests/a.py",
+    "python3 -Im pytest tests/a.py",
+    "python3 -I -mpytest tests/a.py",
+    "python3 -I -munittest tests/test_a.py",
+    "python3 -I tests/a.py",
+    "python3 -X importtime -m unittest tests/t.py",
+    "python3 -I -W ignore -X dev -m pytest tests/a.py",
+    "python3 -I -m pytest -k only_sy",
+    "uv run python -I -m pytest tests/a.py",
+    "{python} -I -m pytest tests/a.py",
+    "node --no-warnings --test tests/a.js",
+    "node --enable-source-maps --test tests/a.js",
+    "node --experimental-transform-types --test tests/a.ts",
+    "node --conditions x --test tests/a.js",
+    "node --conditions=x --test tests/a.js",
+    "node --import ./p.js --test tests/a.js",
+    "node --env-file .env --test tests/a.js",
+    "node --test-name-pattern foo --test",
+]
+
+INTERPRETER_FLAG_WHOLE_SUITE_OR_SPOOFS = [
+    "python3 -I -m pytest",
+    "python3 -u -m unittest",
+    "python3 -X dev -m pytest",
+    "python3 -I -m pytest tests/",
+    "python3 -I -m pytest -q -x -p no:cacheprovider",
+    "python3 -I -m unittest discover",
+    "python3 -Z -m pytest tests/a.py",
+    "python3 -I -Z -m pytest tests/a.py",
+    "python3 -I -m pytest --bogus tests/a.py",
+    "python3 -I -m pytest --ignore tests/a.py",
+    "python3 -m pytest -I tests/a.py",
+    "python3 -I -m pytest -I tests/a.py",
+    "python3 -I -W -m pytest tests/a.py",
+    "python3 -I -m json.tool tests/a.py",
+    "pytest -I tests/a.py",
+    "node --no-warnings --test",
+    "node --conditions tests/a.js --test",
+    "node --title tests/a.js --test",
+    "node --import ./pre.test.js --test",
+    "node --experimental-test-coverage --test tests/a.js",
+    "node --test-only --test tests/a.js",
+    "node --test --no-warnings tests/a.js",
+    "node --unknown --test tests/a.test.js",
+]
+
+
+@pytest.mark.parametrize("command", INTERPRETER_FLAG_TARGETS)
+def test_an_interpreter_flag_before_the_runner_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", INTERPRETER_FLAG_WHOLE_SUITE_OR_SPOOFS)
+def test_an_interpreter_flag_never_hides_a_whole_suite_or_unknown_flag(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)

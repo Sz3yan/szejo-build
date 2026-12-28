@@ -5,6 +5,7 @@ import argparse
 import fnmatch
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -17,6 +18,185 @@ ALWAYS_FULL = (PROBES_FILE, "scripts/probe")
 TIMEOUT = 900
 CAUGHT, SURVIVED, STALE = "caught", "SURVIVED", "STALE"
 DROPPED_ENV = ("GIT_", "MAKE", "MFLAGS", "GNUMAKE", "PYTEST_")
+RUNNER_SELECTORS: dict[str, frozenset[str]] = {
+    "pytest": frozenset({"-k", "--testNamePattern"}),
+    "unittest": frozenset({"-k"}),
+    "mocha": frozenset({"-g", "--grep"}),
+    "jest": frozenset({"-t", "--testNamePattern"}),
+    "vitest": frozenset({"-t", "--testNamePattern"}),
+    "node": frozenset({"--test-name-pattern"}),
+    "bun": frozenset({"-t", "--test-name-pattern"}),
+    "go": frozenset({"-run"}),
+}
+SELECTOR_LETTERS = {"-k": "k", "-g": "g", "-t": "t"}
+WILDCARDS = "*?["
+VALUE_FLAGS = {
+    "-m",
+    "-p",
+    "-c",
+    "-o",
+    "-n",
+    "-W",
+    "-r",
+    "--override-ini",
+    "--rootdir",
+    "--confcutdir",
+    "--basetemp",
+    "--maxfail",
+    "--config",
+    "--junitxml",
+    "--junit-xml",
+    "--ignore",
+    "--ignore-glob",
+    "--deselect",
+    "--log-file",
+    "--cov-config",
+    "--resultlog",
+    "--html",
+    "--cov",
+    "--cov-report",
+    "--tb",
+    "--durations",
+    "--color",
+    "--import-mode",
+    "--capture",
+    "--dist",
+    "--tx",
+    "--max-worker-restart",
+    "--test-reporter",
+    "--test-reporter-destination",
+    "--test-concurrency",
+    "--test-timeout",
+    "--test-shard",
+    "--prefix",
+    "--workspace",
+}
+BOOLEAN_FLAGS = {
+    "-q",
+    "-x",
+    "-v",
+    "-vv",
+    "-s",
+    "-B",
+    "-l",
+    "-f",
+    "-a",
+    "-h",
+    "--quiet",
+    "--verbose",
+    "--exitfirst",
+    "--collect-only",
+    "--co",
+    "--pdb",
+    "--lf",
+    "--ff",
+    "--nf",
+    "--last-failed",
+    "--failed-first",
+    "--new-first",
+    "--help",
+    "--disable-warnings",
+    "--strict-markers",
+    "--strict-config",
+    "--no-header",
+    "--no-summary",
+    "--test",
+    "--silent",
+    "--prefer-offline",
+    "--no-audit",
+    "--no-fund",
+    "--locked",
+    "--all-extras",
+    "--experimental-strip-types",
+}
+SHORT_BOOLEAN = set("qxvslfaBh")
+SHORT_VALUE = set("mpconWr")
+REPORT_CHARS = re.compile(r"-r[fEsxXpaANw]+")
+TEST_SUFFIXES = {".py", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts"}
+REDIRECTS = (
+    "&>>",
+    "<<<",
+    "&>",
+    ">>",
+    ">&",
+    ">|",
+    "<<",
+    "<&",
+    "<>",
+    ">",
+    "<",
+)
+RUNNERS = {"pytest", "py.test", "vitest", "jest", "mocha", "unittest"}
+NODE_VALUE_OPTIONS = {
+    "-r",
+    "--require",
+    "--import",
+    "--loader",
+    "--experimental-loader",
+    "-C",
+    "--conditions",
+    "--env-file",
+    "--env-file-if-exists",
+    "--input-type",
+    "--title",
+    "--test-concurrency",
+    "--test-coverage-branches",
+    "--test-coverage-exclude",
+    "--test-coverage-functions",
+    "--test-coverage-include",
+    "--test-coverage-lines",
+    "--test-global-setup",
+    "--test-name-pattern",
+    "--test-random-seed",
+    "--test-reporter",
+    "--test-reporter-destination",
+    "--test-rerun-failures",
+    "--test-shard",
+    "--test-skip-pattern",
+    "--test-timeout",
+}
+NODE_BOOLEAN_OPTIONS = {
+    "--experimental-strip-types",
+    "--experimental-transform-types",
+    "--experimental-test-coverage",
+    "--experimental-test-module-mocks",
+    "--no-warnings",
+    "--enable-source-maps",
+    "--test-only",
+    "--test-force-exit",
+    "--test-randomize",
+    "--test-update-snapshots",
+}
+PYTHON_BOOLEAN_OPTIONS = set("bBdEhiIOPqRsSuvVx")
+PYTHON_VALUE_OPTIONS = set("WX")
+TEST_SUBCOMMANDS = {"npm", "pnpm", "yarn", "cargo", "go"}
+RUN_SUBCOMMANDS = {"npm", "pnpm", "yarn"}
+PYTHON = re.compile(r"python(\d+(\.\d+)?)?")
+NODE_INTERPRETER_VALUE_OPTIONS = {
+    "-r",
+    "--require",
+    "--import",
+    "--loader",
+    "--experimental-loader",
+    "-C",
+    "--conditions",
+    "--env-file",
+    "--env-file-if-exists",
+    "--input-type",
+    "--title",
+}
+NODE_INTERPRETER_BOOLEAN_OPTIONS = {
+    "--experimental-strip-types",
+    "--experimental-transform-types",
+    "--no-warnings",
+    "--enable-source-maps",
+}
+
+
+class Word:
+    def __init__(self, text: str, glob: bool = False) -> None:
+        self.text = text
+        self.glob = glob
 
 
 class ProbeError(Exception):
@@ -39,6 +219,592 @@ def git(repo: Path, *args: str) -> str:
 
 def text_field(value: object) -> bool:
     return isinstance(value, str) and bool(value)
+
+
+def shell_words(command: str) -> list[Word] | None:
+    if "\n" in command or "`" in command or "$(" in command:
+        return None
+    tokens: list[Word] = []
+    word: list[str] = []
+    started = False
+    quoted = False
+    glob = False
+    index = 0
+    size = len(command)
+
+    def flush() -> None:
+        nonlocal word, started, quoted, glob
+        if started:
+            tokens.append(Word("".join(word), glob))
+        word, started, quoted, glob = [], False, False, False
+
+    def redirect_at(position: int) -> str | None:
+        for operator in REDIRECTS:
+            if command.startswith(operator, position):
+                return operator
+        return None
+
+    def skip_target(position: int) -> int | None:
+        while position < size and command[position] in " \t":
+            position += 1
+        if position >= size:
+            return None
+        while position < size and command[position] not in " \t":
+            char = command[position]
+            if char in "'\"":
+                end = command.find(char, position + 1)
+                if end < 0:
+                    return None
+                position = end + 1
+                continue
+            if char == "\\" and position + 1 < size:
+                position += 2
+                continue
+            if char in "();<>|&":
+                break
+            position += 1
+        return position
+
+    while index < size:
+        char = command[index]
+        if char in " \t":
+            flush()
+            index += 1
+            continue
+        if char in "'\"":
+            started, quoted = True, True
+            end = index + 1
+            while end < size and command[end] != char:
+                if char == '"' and command[end] == "\\" and end + 1 < size:
+                    word.append(command[end + 1])
+                    end += 2
+                    continue
+                word.append(command[end])
+                end += 1
+            if end >= size:
+                return None
+            index = end + 1
+            continue
+        if char == "\\":
+            if index + 1 >= size:
+                return None
+            started = True
+            word.append(command[index + 1])
+            index += 2
+            continue
+        if char == "#" and not started:
+            break
+        if command.startswith("&&", index):
+            flush()
+            tokens.append(Word("&&"))
+            index += 2
+            continue
+        operator = redirect_at(index)
+        if operator is None and char == "&" and redirect_at(index + 1) is not None:
+            operator = "&" + (redirect_at(index + 1) or "")
+        if operator is not None:
+            if started and not quoted and "".join(word).isdigit():
+                word, started, quoted, glob = [], False, False, False
+            else:
+                flush()
+            index += len(operator)
+            target = skip_target(index)
+            if target is None:
+                return None
+            index = target
+            continue
+        if char in "();<>|&":
+            return None
+        started = True
+        if char in WILDCARDS:
+            glob = True
+        word.append(char)
+        index += 1
+    flush()
+    return tokens
+
+
+def shell_tokens(command: str) -> list[str] | None:
+    words = shell_words(command)
+    if words is None:
+        return None
+    return [word.text for word in words]
+
+
+def texts(words: list[Word]) -> list[str]:
+    return [word.text for word in words]
+
+
+def node_test_mode(tokens: list[str], start: int) -> bool:
+    index = start + 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--":
+            return False
+        if token == "--test" or token.startswith("--test="):
+            return True
+        if token.startswith("-") and token != "-":
+            name = token.split("=", 1)[0]
+            if "=" not in token and name in NODE_VALUE_OPTIONS:
+                value = tokens[index + 1] if index + 1 < len(tokens) else ""
+                if value.startswith("-"):
+                    return False
+                index += 2
+                continue
+            if name in NODE_BOOLEAN_OPTIONS or ("=" in token and name in NODE_VALUE_OPTIONS):
+                index += 1
+                continue
+            return False
+        return False
+    return False
+
+
+def bun_runs_tests(tokens: list[str], start: int) -> bool:
+    return start + 1 < len(tokens) and tokens[start + 1] == "test"
+
+
+def subcommand_runs_tests(name: str, rest: list[str]) -> bool:
+    if not rest:
+        return False
+    if rest[0] == "test":
+        return True
+    return name in RUN_SUBCOMMANDS and rest[0] in {"run", "run-script"} and rest[1:2] == ["test"]
+
+
+def python_test_runner(tokens: list[str], start: int) -> str | None:
+    index = start + 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--" or token == "-":
+            return None
+        if token.startswith("--"):
+            return None
+        if not token.startswith("-"):
+            return "unittest" if Path(token.split("::", 1)[0]).suffix == ".py" else None
+        position = 1
+        while position < len(token):
+            letter = token[position]
+            attached = token[position + 1 :]
+            if letter == "m":
+                module = attached or (tokens[index + 1] if index + 1 < len(tokens) else "")
+                module = Path(module).name
+                return module if module in {"pytest", "unittest"} else None
+            if letter == "c":
+                return None
+            if letter in PYTHON_VALUE_OPTIONS:
+                if attached:
+                    break
+                value = tokens[index + 1] if index + 1 < len(tokens) else ""
+                if value.startswith("-"):
+                    return None
+                index += 1
+                break
+            if letter in PYTHON_BOOLEAN_OPTIONS:
+                position += 1
+                continue
+            return None
+        index += 1
+    return None
+
+
+def runs_tests(tokens: list[str]) -> bool:
+    start = invoked_command(tokens)
+    if start is None:
+        return False
+    name = Path(tokens[start]).name
+    rest = tokens[start + 1 :]
+    if name in RUNNERS:
+        return True
+    if name == "node":
+        return node_test_mode(tokens, start)
+    if name == "bun":
+        return bun_runs_tests(tokens, start)
+    if name in TEST_SUBCOMMANDS:
+        return subcommand_runs_tests(name, rest)
+    if not (PYTHON.fullmatch(name) or name == "{python}"):
+        return False
+    return python_test_runner(tokens, start) is not None
+
+
+def runner_kind(tokens: list[str]) -> str | None:
+    start = invoked_command(tokens)
+    if start is None:
+        return None
+    name = Path(tokens[start]).name
+    rest = tokens[start + 1 :]
+    if name in {"pytest", "py.test"}:
+        return "pytest"
+    if name in {"mocha", "jest", "vitest", "unittest"}:
+        return name
+    if name == "node":
+        return "node" if node_test_mode(tokens, start) else None
+    if name == "bun":
+        return "bun" if bun_runs_tests(tokens, start) else None
+    if name == "go" and rest[:1] == ["test"]:
+        return "go"
+    if not (PYTHON.fullmatch(name) or name == "{python}"):
+        return None
+    return python_test_runner(tokens, start)
+
+
+def names_a_test(token: str) -> bool:
+    base = token.split("::", 1)[0]
+    return bool(base) and not base.endswith("/") and Path(base).suffix in TEST_SUFFIXES
+
+
+def attached_selector(token: str, selectors: frozenset[str]) -> str | None:
+    for flag in sorted(selectors, key=len, reverse=True):
+        if token.startswith(flag + "="):
+            return token[len(flag) + 1 :]
+        letter = SELECTOR_LETTERS.get(flag)
+        if (
+            letter is not None
+            and not token.startswith("--")
+            and token.startswith(flag)
+            and len(token) > len(flag)
+        ):
+            return token[len(flag) :].removeprefix("=")
+        if flag == "-run" and token.startswith(flag) and len(token) > len(flag):
+            return token[len(flag) :].removeprefix("=")
+    return None
+
+
+def usable_selector(value: str | None) -> bool:
+    return value is not None and bool(value.strip()) and not value.startswith("-") and value != "&&"
+
+
+def short_cluster(token: str, selectors: frozenset[str]) -> tuple[bool, bool] | None:
+    letters = {SELECTOR_LETTERS[flag] for flag in selectors if flag in SELECTOR_LETTERS}
+    position = 1
+    takes_next = False
+    while position < len(token):
+        letter = token[position]
+        rest = token[position + 1 :]
+        if letter in letters:
+            value = rest.removeprefix("=")
+            if rest:
+                return (bool(value.strip()), False)
+            return (False, True)
+        if letter in SHORT_VALUE:
+            return (False, not rest)
+        if letter in SHORT_BOOLEAN:
+            position += 1
+            continue
+        return None
+    return (False, takes_next)
+
+
+def node_script_index(tokens: list[str], start: int) -> int | None:
+    if Path(tokens[start]).name != "node" or node_test_mode(tokens, start):
+        return None
+    index = start + 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--":
+            return index + 1 if index + 1 < len(tokens) else None
+        if token.startswith("-") and token != "-":
+            name = token.split("=", 1)[0]
+            if "=" not in token and name in NODE_VALUE_OPTIONS:
+                value = tokens[index + 1] if index + 1 < len(tokens) else ""
+                if not value or value.startswith("-"):
+                    return -1
+                index += 2
+                continue
+            if name in NODE_BOOLEAN_OPTIONS or ("=" in token and name in NODE_VALUE_OPTIONS):
+                index += 1
+                continue
+            return -1
+        return index
+    return None
+
+
+def python_prefix_indices(tokens: list[str], start: int) -> set[int]:
+    prefix: set[int] = set()
+    index = start + 1
+    while index < len(tokens):
+        token = tokens[index]
+        if not token.startswith("-") or token in {"-", "--"} or token.startswith("--"):
+            return prefix
+        position = 1
+        while position < len(token):
+            letter = token[position]
+            attached = token[position + 1 :]
+            if letter == "m":
+                prefix.add(index)
+                if not attached:
+                    prefix.add(index + 1)
+                return prefix
+            if letter in PYTHON_VALUE_OPTIONS:
+                prefix.add(index)
+                if not attached:
+                    prefix.add(index + 1)
+                    index += 1
+                break
+            position += 1
+        prefix.add(index)
+        index += 1
+    return prefix
+
+
+def node_prefix_indices(tokens: list[str], start: int) -> set[int]:
+    prefix: set[int] = set()
+    index = start + 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--test" or token.startswith("--test=") or token == "--":
+            return prefix
+        if not token.startswith("-") or token == "-":
+            return prefix
+        name = token.split("=", 1)[0]
+        if "=" not in token and name in NODE_VALUE_OPTIONS:
+            if name in NODE_INTERPRETER_VALUE_OPTIONS:
+                prefix.update({index, index + 1})
+            index += 2
+            continue
+        if name in NODE_INTERPRETER_BOOLEAN_OPTIONS or (
+            "=" in token and name in NODE_INTERPRETER_VALUE_OPTIONS
+        ):
+            prefix.add(index)
+        index += 1
+    return prefix
+
+
+def interpreter_prefix(tokens: list[str], start: int) -> set[int]:
+    name = Path(tokens[start]).name
+    if (PYTHON.fullmatch(name) or name == "{python}") and python_test_runner(tokens, start):
+        return python_prefix_indices(tokens, start)
+    if name == "node" and node_test_mode(tokens, start):
+        return node_prefix_indices(tokens, start)
+    return set()
+
+
+def segment_is_targeted(words: list[Word]) -> bool | None:
+    if any(word.glob for word in words):
+        return None
+    tokens = texts(words)
+    start = invoked_command(tokens)
+    if start is None:
+        return None
+    selectors = RUNNER_SELECTORS.get(runner_kind(tokens) or "", frozenset())
+    ignored = {start}
+    script = node_script_index(tokens, start)
+    if script == -1:
+        return None
+    if script is not None:
+        ignored.add(script)
+    prefix = interpreter_prefix(tokens, start)
+    index = start
+    options_done = False
+    targeted = False
+    while index < len(tokens):
+        token = tokens[index]
+        following = tokens[index + 1] if index + 1 < len(tokens) else None
+        if index in prefix:
+            index += 1
+            continue
+        if not options_done and token == "--":
+            options_done = True
+            index += 1
+            continue
+        if not options_done and token.startswith("-") and token != "-":
+            if token in selectors:
+                if usable_selector(following):
+                    return True
+                index += 2
+                continue
+            attached = attached_selector(token, selectors)
+            if attached is not None:
+                if attached.strip():
+                    return True
+                index += 1
+                continue
+            if token in BOOLEAN_FLAGS or REPORT_CHARS.fullmatch(token):
+                index += 1
+                continue
+            if token.startswith("--test=") and runner_kind(tokens) == "node":
+                index += 1
+                continue
+            if token in VALUE_FLAGS:
+                index += 2
+                continue
+            if "=" in token:
+                name = token.split("=", 1)[0]
+                if name in selectors:
+                    if token.split("=", 1)[1].strip():
+                        return True
+                    index += 1
+                    continue
+                if name in VALUE_FLAGS:
+                    index += 1
+                    continue
+                return None
+            if not token.startswith("--"):
+                cluster = short_cluster(token, selectors)
+                if cluster is None:
+                    return None
+                selected, takes_next = cluster
+                if selected:
+                    return True
+                letters = {SELECTOR_LETTERS[flag] for flag in selectors if flag in SELECTOR_LETTERS}
+                if takes_next and any(letter in token for letter in letters):
+                    if usable_selector(following):
+                        return True
+                    index += 2
+                    continue
+                index += 2 if takes_next else 1
+                continue
+            return None
+        if index not in ignored and names_a_test(token):
+            targeted = True
+        index += 1
+    return targeted
+
+
+SHELLS = {
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "mksh",
+    "fish",
+    "csh",
+    "tcsh",
+    "ash",
+    "busybox",
+}
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+ENV_UNSET = {"-u", "--unset"}
+UV_RUN_FLAGS = {"--locked", "--all-extras"}
+PACKAGE_RUNNERS = {"npx"}
+CHECKERS = {"grep", "egrep", "fgrep", "ruff", "mypy", "tsc", "eslint", "pyright", "biome"}
+NODE_INLINE = {"-e", "--eval", "-p", "--print"}
+
+
+def is_assignment(token: str) -> bool:
+    return ASSIGNMENT.match(token) is not None
+
+
+def invoked_command(tokens: list[str]) -> int | None:
+    index = 0
+    while index < len(tokens) and is_assignment(tokens[index]):
+        index += 1
+    while index < len(tokens):
+        name = Path(tokens[index]).name
+        if name == "env":
+            index += 1
+            while index < len(tokens):
+                token = tokens[index]
+                if is_assignment(token):
+                    index += 1
+                elif token in ENV_UNSET:
+                    if index + 1 >= len(tokens):
+                        return None
+                    index += 2
+                elif token.startswith("--unset="):
+                    index += 1
+                elif token.startswith("-"):
+                    return None
+                else:
+                    break
+            continue
+        if name == "uv" and index + 1 < len(tokens) and tokens[index + 1] == "run":
+            index += 2
+            while index < len(tokens) and tokens[index].startswith("-"):
+                if tokens[index] not in UV_RUN_FLAGS:
+                    return None
+                index += 1
+            continue
+        if name in PACKAGE_RUNNERS:
+            if index + 1 >= len(tokens) or tokens[index + 1].startswith("-"):
+                return None
+            index += 1
+            continue
+        return index
+    return None
+
+
+def python_runs_inline_code(tokens: list[str], start: int) -> bool:
+    index = start + 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--" or not token.startswith("-") or token == "-":
+            return False
+        if token.startswith("--"):
+            index += 1
+            continue
+        takes_value = False
+        for letter in token[1:]:
+            if letter in "mc":
+                return letter == "c"
+            if letter in "WX":
+                takes_value = len(token) == token.index(letter) + 1
+                break
+        index += 2 if takes_value else 1
+    return False
+
+
+def runs_inline_code(tokens: list[str]) -> bool:
+    start = invoked_command(tokens)
+    if start is None:
+        return False
+    name = Path(tokens[start]).name
+    if name in SHELLS:
+        return True
+    if PYTHON.fullmatch(name) or name == "{python}":
+        return python_runs_inline_code(tokens, start)
+    if name == "node":
+        return any(
+            token in NODE_INLINE
+            or token.startswith(("--eval=", "--print="))
+            or (not token.startswith("--") and token.startswith(("-e", "-p")))
+            for token in tokens[start + 1 :]
+            if token != "--test"
+        )
+    return False
+
+
+def is_checker(tokens: list[str]) -> bool:
+    start = invoked_command(tokens)
+    if start is None:
+        return False
+    word = tokens[start]
+    name = Path(word).name
+    if name in CHECKERS or name == "node":
+        return True
+    return "/" in word and not word.startswith("/")
+
+
+def is_targeted(command: str) -> bool:
+    words = shell_words(command)
+    if words is None:
+        return False
+    segments: list[list[Word]] = [[]]
+    for word in words:
+        if word.text == "&&":
+            segments.append([])
+        else:
+            segments[-1].append(word)
+    segments = [segment for segment in segments if segment]
+    plain = [texts(segment) for segment in segments]
+    if any(invoked_command(segment) is None for segment in plain):
+        return False
+    if any(runs_inline_code(segment) for segment in plain):
+        return False
+    judged = [segment_is_targeted(segment) for segment in segments]
+    if any(result is None for result in judged):
+        return False
+    runners = [
+        segment_is_targeted(segment)
+        for segment, text in zip(segments, plain, strict=True)
+        if runs_tests(text)
+    ]
+    if runners:
+        return all(runners)
+    return any(
+        targeted and is_checker(text)
+        for segment, text, targeted in zip(segments, plain, judged, strict=True)
+    )
 
 
 def load(repo: Path) -> tuple[list[dict[str, Any]], list[str]]:
@@ -65,6 +831,10 @@ def load(repo: Path) -> tuple[list[dict[str, Any]], list[str]]:
             )
         ):
             raise ProbeError(f"{PROBES_FILE}: a probe needs name, test and edits: {probe!r}")
+        if not is_targeted(probe["test"]):
+            raise ProbeError(
+                f"{PROBES_FILE}: probe {probe['name']!r} must target a specific test file or -k selector"
+            )
     names = [probe["name"] for probe in probes]
     if len(names) != len(set(names)):
         raise ProbeError(f"{PROBES_FILE}: probe names must be unique")
@@ -170,8 +940,11 @@ def run_all(repo: Path, probes: list[dict[str, Any]]) -> dict[str, int]:
                 report[outcome.lower()] += 1
                 seconds = time.monotonic() - started
                 print(f"{outcome:<8} {probe['name']} ({seconds:.0f}s): {detail}", flush=True)
+                if outcome != CAUGHT:
+                    break
         finally:
             git(repo, "worktree", "remove", "--force", str(tree))
+    report["total"] = report["caught"] + report["survived"] + report["stale"]
     return report
 
 
@@ -182,7 +955,9 @@ def main(argv: list[str]) -> int:
     )
     scope = parser.add_mutually_exclusive_group(required=True)
     scope.add_argument("--all", action="store_true", help="run every probe")
-    scope.add_argument("--base", help="run the probes for the files changed since this ref, or all if none match")
+    scope.add_argument(
+        "--base", help="run the probes for the files changed since this ref, or all if none match"
+    )
     scope.add_argument("--only", help="run the probes whose name contains this text")
     parser.add_argument("--report", help="write the counts to this file as JSON")
     args = parser.parse_args(argv)
