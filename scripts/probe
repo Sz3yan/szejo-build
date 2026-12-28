@@ -25,6 +25,7 @@ RUNNER_SELECTORS: dict[str, frozenset[str]] = {
     "jest": frozenset({"-t", "--testNamePattern"}),
     "vitest": frozenset({"-t", "--testNamePattern"}),
     "node": frozenset({"--test-name-pattern"}),
+    "bun": frozenset({"-t", "--test-name-pattern"}),
     "go": frozenset({"-run"}),
 }
 SELECTOR_LETTERS = {"-k": "k", "-g": "g", "-t": "t"}
@@ -106,6 +107,7 @@ BOOLEAN_FLAGS = {
     "--no-fund",
     "--locked",
     "--all-extras",
+    "--experimental-strip-types",
 }
 SHORT_BOOLEAN = set("qxvslfaBh")
 SHORT_VALUE = set("mpconWr")
@@ -126,6 +128,18 @@ REDIRECTS = (
 )
 RUNNERS = {"pytest", "py.test", "vitest", "jest", "mocha", "unittest"}
 TEST_COMMANDS = {"npm", "pnpm", "bun", "yarn", "cargo", "go"}
+NODE_VALUE_OPTIONS = {
+    "-r",
+    "--require",
+    "--import",
+    "--loader",
+    "--experimental-loader",
+    "-C",
+    "--conditions",
+    "--env-file",
+    "--env-file-if-exists",
+    "--input-type",
+}
 PYTHON = re.compile(r"python(\d+(\.\d+)?)?")
 
 
@@ -271,6 +285,32 @@ def texts(words: list[Word]) -> list[str]:
     return [word.text for word in words]
 
 
+def node_test_mode(tokens: list[str], start: int) -> bool:
+    index = start + 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--":
+            return False
+        if token == "--test" or token.startswith("--test="):
+            return True
+        if token.startswith("-") and token != "-":
+            name = token.split("=", 1)[0]
+            takes_value = "=" not in token and name in NODE_VALUE_OPTIONS
+            index += 2 if takes_value else 1
+            continue
+        return False
+    return False
+
+
+def bun_runs_tests(tokens: list[str], start: int) -> bool:
+    for token in tokens[start + 1 :]:
+        if token == "test":
+            return True
+        if not token.startswith("-"):
+            return False
+    return False
+
+
 def runs_tests(tokens: list[str]) -> bool:
     start = invoked_command(tokens)
     if start is None:
@@ -280,7 +320,7 @@ def runs_tests(tokens: list[str]) -> bool:
     if name in RUNNERS:
         return True
     if name == "node":
-        return "--test" in rest
+        return node_test_mode(tokens, start)
     if name in TEST_COMMANDS:
         return "test" in rest
     if not (PYTHON.fullmatch(name) or name == "{python}"):
@@ -306,7 +346,9 @@ def runner_kind(tokens: list[str]) -> str | None:
     if name in {"mocha", "jest", "vitest", "unittest"}:
         return name
     if name == "node":
-        return "node" if "--test" in rest else None
+        return "node" if node_test_mode(tokens, start) else None
+    if name == "bun":
+        return "bun" if bun_runs_tests(tokens, start) else None
     if name == "go" and "test" in rest:
         return "go"
     if not (PYTHON.fullmatch(name) or name == "{python}"):
@@ -372,7 +414,7 @@ def short_cluster(token: str, selectors: frozenset[str]) -> tuple[bool, bool] | 
 
 
 def node_script_index(tokens: list[str], start: int) -> int | None:
-    if Path(tokens[start]).name != "node" or "--test" in tokens[start + 1 :]:
+    if Path(tokens[start]).name != "node" or node_test_mode(tokens, start):
         return None
     index = start + 1
     while index < len(tokens):
@@ -427,6 +469,9 @@ def segment_is_targeted(words: list[Word]) -> bool | None:
                 index += 1
                 continue
             if token in BOOLEAN_FLAGS or REPORT_CHARS.fullmatch(token):
+                index += 1
+                continue
+            if token.startswith("--test=") and runner_kind(tokens) == "node":
                 index += 1
                 continue
             if token in VALUE_FLAGS:

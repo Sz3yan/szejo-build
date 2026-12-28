@@ -744,3 +744,44 @@ def test_a_comment_glob_timeout_or_checker_script_is_refused(command: str) -> No
 @pytest.mark.parametrize("command", COMMENT_AND_GLOB_TARGETS + RUNNER_SELECTOR_TARGETS)
 def test_a_quoted_glob_or_runner_selector_is_accepted(command: str) -> None:
     assert load_probe_script().is_targeted(command)
+
+
+NODE_SCRIPT_ARGUMENT_BYPASSES = [
+    "node tests/run_all.js --test",
+    "node check.js --test",
+    "node check.js --test=true",
+]
+
+NODE_TEST_RUNNER_TARGETS = [
+    "node --test tests/a.test.js",
+    "node --experimental-strip-types --test tests/a.test.ts",
+    "node --test --experimental-strip-types tests/a.test.ts",
+    "node --test=true tests/a.test.js",
+]
+
+BUN_SELECTOR_TARGETS = [
+    "bun test -t foo",
+    "bun test --test-name-pattern foo",
+    "bun test --test-name-pattern=foo",
+    "bun test -tfoo",
+    "bun test tests/a.test.ts",
+]
+
+BUN_WHOLE_SUITE = [
+    "bun test",
+    "bun test -t",
+    "bun test --test-name-pattern",
+    "bun test --timeout 5000",
+]
+
+
+@pytest.mark.parametrize(
+    "command", NODE_SCRIPT_ARGUMENT_BYPASSES + BUN_WHOLE_SUITE + ["mocha -t 2000", "pytest -t foo"]
+)
+def test_a_node_script_argument_or_bun_whole_suite_is_refused(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", NODE_TEST_RUNNER_TARGETS + BUN_SELECTOR_TARGETS)
+def test_a_node_test_runner_or_bun_selector_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
