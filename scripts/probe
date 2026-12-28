@@ -172,6 +172,25 @@ PYTHON_VALUE_OPTIONS = set("WX")
 TEST_SUBCOMMANDS = {"npm", "pnpm", "yarn", "cargo", "go"}
 RUN_SUBCOMMANDS = {"npm", "pnpm", "yarn"}
 PYTHON = re.compile(r"python(\d+(\.\d+)?)?")
+NODE_INTERPRETER_VALUE_OPTIONS = {
+    "-r",
+    "--require",
+    "--import",
+    "--loader",
+    "--experimental-loader",
+    "-C",
+    "--conditions",
+    "--env-file",
+    "--env-file-if-exists",
+    "--input-type",
+    "--title",
+}
+NODE_INTERPRETER_BOOLEAN_OPTIONS = {
+    "--experimental-strip-types",
+    "--experimental-transform-types",
+    "--no-warnings",
+    "--enable-source-maps",
+}
 
 
 class Word:
@@ -499,6 +518,68 @@ def node_script_index(tokens: list[str], start: int) -> int | None:
     return None
 
 
+def python_prefix_indices(tokens: list[str], start: int) -> set[int]:
+    """Interpreter flags, -m and its module, ahead of the arguments a Python test runner reads."""
+    prefix: set[int] = set()
+    index = start + 1
+    while index < len(tokens):
+        token = tokens[index]
+        if not token.startswith("-") or token in {"-", "--"} or token.startswith("--"):
+            return prefix
+        position = 1
+        while position < len(token):
+            letter = token[position]
+            attached = token[position + 1 :]
+            if letter == "m":
+                prefix.add(index)
+                if not attached:
+                    prefix.add(index + 1)
+                return prefix
+            if letter in PYTHON_VALUE_OPTIONS:
+                prefix.add(index)
+                if not attached:
+                    prefix.add(index + 1)
+                    index += 1
+                break
+            position += 1
+        prefix.add(index)
+        index += 1
+    return prefix
+
+
+def node_prefix_indices(tokens: list[str], start: int) -> set[int]:
+    """Node interpreter options, and their values, that come before --test."""
+    prefix: set[int] = set()
+    index = start + 1
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--test" or token.startswith("--test=") or token == "--":
+            return prefix
+        if not token.startswith("-") or token == "-":
+            return prefix
+        name = token.split("=", 1)[0]
+        if "=" not in token and name in NODE_VALUE_OPTIONS:
+            if name in NODE_INTERPRETER_VALUE_OPTIONS:
+                prefix.update({index, index + 1})
+            index += 2
+            continue
+        if name in NODE_INTERPRETER_BOOLEAN_OPTIONS or (
+            "=" in token and name in NODE_INTERPRETER_VALUE_OPTIONS
+        ):
+            prefix.add(index)
+        index += 1
+    return prefix
+
+
+def interpreter_prefix(tokens: list[str], start: int) -> set[int]:
+    name = Path(tokens[start]).name
+    if (PYTHON.fullmatch(name) or name == "{python}") and python_test_runner(tokens, start):
+        return python_prefix_indices(tokens, start)
+    if name == "node" and node_test_mode(tokens, start):
+        return node_prefix_indices(tokens, start)
+    return set()
+
+
 def segment_is_targeted(words: list[Word]) -> bool | None:
     if any(word.glob for word in words):
         return None
@@ -513,12 +594,16 @@ def segment_is_targeted(words: list[Word]) -> bool | None:
         return None
     if script is not None:
         ignored.add(script)
+    prefix = interpreter_prefix(tokens, start)
     index = start
     options_done = False
     targeted = False
     while index < len(tokens):
         token = tokens[index]
         following = tokens[index + 1] if index + 1 < len(tokens) else None
+        if index in prefix:
+            index += 1
+            continue
         if not options_done and token == "--":
             options_done = True
             index += 1

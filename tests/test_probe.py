@@ -833,3 +833,68 @@ def test_an_option_value_cannot_spoof_a_test_subcommand(command: str) -> None:
 @pytest.mark.parametrize("command", SUBCOMMAND_TARGETS)
 def test_an_immediate_test_subcommand_is_still_accepted(command: str) -> None:
     assert load_probe_script().is_targeted(command)
+
+
+INTERPRETER_FLAG_TARGETS = [
+    "python3 -I -m pytest tests/a.py",
+    "python3 -u -m unittest tests/test_a.py",
+    "python3 -O -m pytest tests/a.py",
+    "python3 -E -m pytest tests/a.py",
+    "python3 -X dev -m pytest tests/a.py",
+    "python3 -Xutf8 -m pytest tests/a.py",
+    "python3 -OO -m pytest tests/a.py",
+    "python3 -IB -m pytest tests/a.py",
+    "python3 -Im pytest tests/a.py",
+    "python3 -I -mpytest tests/a.py",
+    "python3 -I -munittest tests/test_a.py",
+    "python3 -I tests/a.py",
+    "python3 -X importtime -m unittest tests/t.py",
+    "python3 -I -W ignore -X dev -m pytest tests/a.py",
+    "python3 -I -m pytest -k only_sy",
+    "uv run python -I -m pytest tests/a.py",
+    "{python} -I -m pytest tests/a.py",
+    "node --no-warnings --test tests/a.js",
+    "node --enable-source-maps --test tests/a.js",
+    "node --experimental-transform-types --test tests/a.ts",
+    "node --conditions x --test tests/a.js",
+    "node --conditions=x --test tests/a.js",
+    "node --import ./p.js --test tests/a.js",
+    "node --env-file .env --test tests/a.js",
+    "node --test-name-pattern foo --test",
+]
+
+INTERPRETER_FLAG_WHOLE_SUITE_OR_SPOOFS = [
+    "python3 -I -m pytest",
+    "python3 -u -m unittest",
+    "python3 -X dev -m pytest",
+    "python3 -I -m pytest tests/",
+    "python3 -I -m pytest -q -x -p no:cacheprovider",
+    "python3 -I -m unittest discover",
+    "python3 -Z -m pytest tests/a.py",
+    "python3 -I -Z -m pytest tests/a.py",
+    "python3 -I -m pytest --bogus tests/a.py",
+    "python3 -I -m pytest --ignore tests/a.py",
+    "python3 -m pytest -I tests/a.py",
+    "python3 -I -m pytest -I tests/a.py",
+    "python3 -I -W -m pytest tests/a.py",
+    "python3 -I -m json.tool tests/a.py",
+    "pytest -I tests/a.py",
+    "node --no-warnings --test",
+    "node --conditions tests/a.js --test",
+    "node --title tests/a.js --test",
+    "node --import ./pre.test.js --test",
+    "node --experimental-test-coverage --test tests/a.js",
+    "node --test-only --test tests/a.js",
+    "node --test --no-warnings tests/a.js",
+    "node --unknown --test tests/a.test.js",
+]
+
+
+@pytest.mark.parametrize("command", INTERPRETER_FLAG_TARGETS)
+def test_an_interpreter_flag_before_the_runner_is_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+@pytest.mark.parametrize("command", INTERPRETER_FLAG_WHOLE_SUITE_OR_SPOOFS)
+def test_an_interpreter_flag_never_hides_a_whole_suite_or_unknown_flag(command: str) -> None:
+    assert not load_probe_script().is_targeted(command)
