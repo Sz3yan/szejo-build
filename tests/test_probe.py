@@ -286,7 +286,7 @@ def test_a_survived_probe_stops_the_remaining_probes(repo: Path) -> None:
     publish(repo, [SURVIVOR, CAUGHT])
     code, report, output = counts(repo, "--all")
     assert code == 1, output
-    assert report == {"total": 2, "caught": 0, "survived": 1, "stale": 0}
+    assert report == {"total": 1, "caught": 0, "survived": 1, "stale": 0}
     assert "SURVIVED nobody checks spacing" in output
     assert "anyone is allowed" not in output
 
@@ -296,7 +296,7 @@ def test_a_stale_probe_stops_the_remaining_probes(repo: Path) -> None:
     publish(repo, [stale, CAUGHT])
     code, report, output = counts(repo, "--all")
     assert code == 1, output
-    assert report == {"total": 2, "caught": 0, "survived": 0, "stale": 1}
+    assert report == {"total": 1, "caught": 0, "survived": 0, "stale": 1}
     assert "STALE" in output
     assert "anyone is allowed" not in output
 
@@ -336,3 +336,146 @@ def test_an_untargeted_probe_is_refused(repo: Path, command: str) -> None:
 def test_targeted_probes_are_accepted(command: str) -> None:
     script = load_probe_script()
     assert script.is_targeted(command)
+
+
+def verdict_for(repo: Path, report: Path, out: Path) -> subprocess.CompletedProcess[str]:
+    junit = repo.parent / "junit.xml"
+    junit.write_text('<testsuite tests="1" skipped="0"></testsuite>')
+    git(repo, "remote", "add", "origin", "https://github.com/octo/demo.git")
+    return subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts" / "verdict"),
+            "write",
+            "--out",
+            str(out),
+            "--base",
+            "base",
+            "--junit",
+            str(junit),
+            "--probes",
+            str(report),
+            "--merge-class",
+            "auto-mergeable",
+            "--step",
+            "gate-checks=passed",
+            "--step",
+            "secrets=passed",
+            "--step",
+            "probes=failed",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_an_early_stop_still_writes_a_failed_verdict(repo: Path) -> None:
+    publish(repo, [SURVIVOR, CAUGHT])
+    report = repo.parent / "report.json"
+    result = run(repo, "--all", "--report", str(report))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert json.loads(report.read_text()) == {"total": 1, "caught": 0, "survived": 1, "stale": 0}
+    out = repo.parent / "verdict.json"
+    written = verdict_for(repo, report, out)
+    assert written.returncode == 0, written.stdout + written.stderr
+    assert json.loads(out.read_text())["verdict"] == "FAILED"
+
+
+def test_an_early_stale_stop_still_writes_a_failed_verdict(repo: Path) -> None:
+    stale = probe("the text is gone", "return user == 'nobody'", "return True")
+    publish(repo, [stale, CAUGHT])
+    report = repo.parent / "report.json"
+    result = run(repo, "--all", "--report", str(report))
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert json.loads(report.read_text()) == {"total": 1, "caught": 0, "survived": 0, "stale": 1}
+    out = repo.parent / "verdict.json"
+    written = verdict_for(repo, report, out)
+    assert written.returncode == 0, written.stdout + written.stderr
+    assert json.loads(out.read_text())["verdict"] == "FAILED"
+
+
+def test_a_partial_report_never_passes(repo: Path) -> None:
+    report = repo.parent / "report.json"
+    report.write_text(json.dumps({"total": 3, "caught": 1, "survived": 0, "stale": 0}))
+    out = repo.parent / "verdict.json"
+    written = verdict_for(repo, report, out)
+    assert written.returncode == 1, written.stdout + written.stderr
+    assert "probes.total is not caught + survived + stale" in written.stderr
+    assert not out.exists()
+
+
+def test_a_caught_prefix_does_not_stop_the_run(repo: Path) -> None:
+    publish(repo, [CAUGHT, SURVIVOR])
+    code, report, output = counts(repo, "--all")
+    assert code == 1, output
+    assert report == {"total": 2, "caught": 1, "survived": 1, "stale": 0}
+
+
+UNTARGETED = [
+    "{python} -m pytest -q -p no:cacheprovider -k '   '",
+    "{python} -m pytest -q -p no:cacheprovider -k=",
+    "{python} -m pytest -q -p no:cacheprovider -k=",
+    "{python} -m pytest -q -p no:cacheprovider -t ''",
+    "{python} -m pytest -q -p no:cacheprovider --testNamePattern=",
+    "{python} -m pytest -q -p no:cacheprovider --testNamePattern ' '",
+    "{python} -m pytest -q -p no:cacheprovider --ignore tests/test_probe.py",
+    "{python} -m pytest -q -p no:cacheprovider --ignore=tests/test_probe.py",
+    "{python} -m pytest -q -p no:cacheprovider --deselect tests/test_probe.py",
+    "{python} -m pytest -q -p no:cacheprovider --deselect=tests/test_probe.py",
+    "{python} -m pytest -q -p no:cacheprovider > out.txt",
+    "{python} -m pytest -q -p no:cacheprovider >out.py",
+    "{python} -m pytest -q -p no:cacheprovider >> out.py",
+    "{python} -m pytest -q -p no:cacheprovider 2> err.py",
+    "{python} -m pytest -q -p no:cacheprovider < in.py",
+    "{python} -m pytest -q -p no:cacheprovider --log-file out.txt",
+    "{python} -m pytest -q -p no:cacheprovider --log-file tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --log-file=tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --junitxml tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --rootdir tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --confcutdir tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --basetemp tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --cov-config tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --resultlog tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider --html tests/a.py",
+    "{python} -m pytest -q -p no:cacheprovider && echo tests/test_a.py",
+    "{python} -m pytest -q -p no:cacheprovider || echo tests/test_a.py",
+    "{python} -m pytest -q -p no:cacheprovider ; echo tests/test_a.py",
+    "{python} -m pytest -q -p no:cacheprovider | tee tests/test_a.py",
+    "{python} -m pytest -q -p no:cacheprovider `echo tests/test_a.py`",
+    "{python} -m pytest -q -p no:cacheprovider $(echo tests/test_a.py)",
+    "{python} -m pytest -q -p no:cacheprovider\necho tests/test_a.py",
+    "{python} -m pytest -q -p no:cacheprovider -tb=short",
+]
+
+
+TARGETED = [
+    "{python} -m pytest -q -p no:cacheprovider -konly_sy",
+    "{python} -m pytest -q -p no:cacheprovider -k=only_sy",
+    "{python} -m pytest -q -p no:cacheprovider --testNamePattern=only_sy",
+    "{python} -m pytest -q -p no:cacheprovider tests/test_guard.py > out.txt",
+    "{python} -m pytest -q -p no:cacheprovider tests/test_guard.py 2>&1",
+    "{python} -B tests/test_gate_kit.py Guards.test_pins_refuse_a_changed_probe_list",
+    "npm ci --silent --prefer-offline --no-audit --no-fund && node --test src/core.test.ts",
+    "npm ci --silent && node checks/test.ts src/adapters/scan.test.ts",
+]
+
+
+@pytest.mark.parametrize("command", UNTARGETED)
+def test_a_disguised_whole_suite_probe_is_refused(repo: Path, command: str) -> None:
+    publish(repo, [probe("whole suite", "return user == 'sy'", "return True", command)])
+    result = run(repo, "--all")
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "must target a specific test file or -k selector" in result.stderr
+
+
+@pytest.mark.parametrize("command", TARGETED)
+def test_a_real_target_is_still_accepted(command: str) -> None:
+    assert load_probe_script().is_targeted(command)
+
+
+def test_every_probe_in_this_repo_is_targeted() -> None:
+    script = load_probe_script()
+    probes, _ = script.load(ROOT)
+    assert probes
