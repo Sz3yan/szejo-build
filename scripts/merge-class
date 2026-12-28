@@ -103,7 +103,10 @@ def added_paths(base: str, head: str) -> list[str]:
 
 
 def adds_package_init(path: str) -> bool:
-    return path.startswith("src/") and (path == "src/__init__.py" or path.endswith("/__init__.py"))
+    lowered = path.lower()
+    return lowered.startswith("src/") and (
+        lowered == "src/__init__.py" or lowered.endswith("/__init__.py")
+    )
 
 
 def main(argv: list[str]) -> int:

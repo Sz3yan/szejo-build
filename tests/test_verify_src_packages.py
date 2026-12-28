@@ -259,3 +259,47 @@ def test_merge_class_still_auto_merges_a_module_inside_a_package(tmp_path):
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.startswith("AUTO-MERGE")
+
+
+UPPER_INITS = ["__INIT__.py", "__Init__.py", "__init__.PY"]
+
+
+@pytest.mark.parametrize("name", UPPER_INITS)
+def test_adding_init_in_another_letter_case_waits_for_sy(tmp_path, name):
+    added = f"src/sitecustomize/{name}"
+    assert_refused(verify(tmp_path, added, (*PACKAGE, "src/sitecustomize/helper.py")), added)
+
+
+@pytest.mark.parametrize("name", UPPER_INITS)
+def test_merge_class_waits_when_init_in_another_letter_case_is_added(tmp_path, name):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q", "-b", "main")
+    write(repo, "src/szejo_bot/__init__.py", "")
+    write(repo, "src/sitecustomize/helper.py", "")
+    write(
+        repo,
+        ".szejo/merge-class.json",
+        (Path(__file__).resolve().parents[1] / ".szejo/merge-class.json").read_text(),
+    )
+    commit(repo, "base")
+    git(repo, "checkout", "-q", "-b", "pr")
+    write(repo, f"src/sitecustomize/{name}", "")
+    commit(repo, "init")
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(Path(__file__).resolve().parents[1] / "scripts" / "merge-class"),
+            "main",
+            "pr",
+            ".szejo/merge-class.json",
+        ],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 3, result.stdout + result.stderr
+    assert "WAITS-FOR-SY" in result.stdout
+    assert f"src/sitecustomize/{name}" in result.stdout
+    assert "AUTO-MERGE" not in result.stdout

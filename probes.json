@@ -1161,8 +1161,8 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "        */__init__.py) ;;",
-          "new": "        */__init__.py) continue ;;"
+          "old": "        */__[Ii][Nn][Ii][Tt]__.[Pp][Yy]) ;;",
+          "new": "        */__[Ii][Nn][Ii][Tt]__.[Pp][Yy]) continue ;;"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_adding_init_to_a_namespace_package_waits_for_sy"
@@ -1177,6 +1177,28 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_merge_class_waits_when_init_is_added_to_a_namespace_package"
+    },
+    {
+      "name": "verify matches an added src __init__.py in one letter case only",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "        */__[Ii][Nn][Ii][Tt]__.[Pp][Yy]) ;;",
+          "new": "        */__init__.py) ;;"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_adding_init_in_another_letter_case_waits_for_sy"
+    },
+    {
+      "name": "merge-class matches an added src __init__.py in one letter case only",
+      "edits": [
+        {
+          "file": "scripts/merge-class",
+          "old": "    lowered = path.lower()\n",
+          "new": "    lowered = path\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verify_src_packages.py::test_merge_class_waits_when_init_in_another_letter_case_is_added"
     }
   ]
 }
