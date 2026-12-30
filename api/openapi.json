@@ -23,7 +23,7 @@
   "tags": [
     {
       "name": "bot",
-      "description": "szejo-mainframe owns Mainframe, Vault and the audit log: /v1/bot/mainframe/, /v1/bot/vault/ and /v1/bot/audit/. szejo-bot owns the rest"
+      "description": "szejo-mainframe owns Mainframe, Vault and the audit log: /v1/bot/mainframe/, /v1/bot/vault/ and /v1/bot/audit/"
     },
     {
       "name": "build",
