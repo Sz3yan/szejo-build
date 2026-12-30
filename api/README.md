@@ -1,6 +1,6 @@
 # szejo.api/v1
 
-The contract bot, build, and atlas share, and the shape of the static files the site publishes. It lives in this directory.
+The contract bot, mainframe, build, and atlas share, and the shape of the static files the site publishes. It lives in this directory.
 
 | File | What |
 | --- | --- |

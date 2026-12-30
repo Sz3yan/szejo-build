@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://example.com/szejo/schemas/bot.schema.json",
   "title": "BotConfig",
-  "description": "Where build finds szejo-bot's Mainframe and Vault. No secrets: tokens are never stored here.",
+  "description": "Where build finds Mainframe and Vault. No secrets: tokens are never stored here.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "url", "issuer", "audience"],
@@ -11,7 +11,7 @@
     "url": {
       "type": "string",
       "pattern": "^(https://[a-z0-9.-]+(:[0-9]+)?|http://(127\\.0\\.0\\.1|localhost)(:[0-9]+)?)$",
-      "description": "szejo-bot base URL. https, or http on loopback only"
+      "description": "Mainframe and Vault base URL. https, or http on loopback only"
     },
     "issuer": {
       "type": "string",

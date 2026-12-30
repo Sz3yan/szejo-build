@@ -2,13 +2,13 @@
   "openapi": "3.1.0",
   "info": {
     "title": "szejo API",
-    "version": "1.0.0-draft.10",
+    "version": "1.0.0-draft.11",
     "x-contract": "szejo.api/v1",
     "license": {
       "name": "Apache-2.0",
       "identifier": "Apache-2.0"
     },
-    "description": "One contract for bot, build and atlas, and the static files the site publishes. Home: szejo-build api/. Draft: nothing here is final until sy merges it."
+    "description": "One contract for bot, mainframe, build and atlas, and the static files the site publishes. Home: szejo-build api/. Draft: nothing here is final until sy merges it."
   },
   "servers": [
     {
@@ -23,7 +23,7 @@
   "tags": [
     {
       "name": "bot",
-      "description": "Mainframe, Vault and audit log"
+      "description": "szejo-mainframe owns Mainframe, Vault and the audit log: /v1/bot/mainframe/, /v1/bot/vault/ and /v1/bot/audit/. szejo-bot owns the rest"
     },
     {
       "name": "build",
