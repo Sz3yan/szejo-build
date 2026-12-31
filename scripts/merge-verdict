@@ -142,11 +142,11 @@ def evaluate_checks(
         label = f"required check {req['name']} from app {req['app']}"
         found = latest.get((req["name"], req["app"]))
         if found is None:
-            pending_reasons.append(f"{label} has not reported on HEAD")
+            blocked_reasons.append(f"{label} has not reported on HEAD")
             continue
         entry = found[1]
         if entry["status"] != "completed":
-            pending_reasons.append(f"{label} is {entry['status']}")
+            blocked_reasons.append(f"{label} is {entry['status']}")
         elif entry["conclusion"] != "success":
             blocked_reasons.append(f"{label} ended {entry['conclusion']}")
     if blocked_reasons:

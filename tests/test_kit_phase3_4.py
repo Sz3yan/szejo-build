@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 
-from test_gate_probes import BUGBOT, PASSED, MergeRun, write
+from test_gate_probes import PASSED, REVIEWS, MergeRun, write
 from test_verify_pr import GATE_CHECKS, PACKAGE, VerifyRun
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -673,7 +673,7 @@ def test_gate_merge_refuses_when_kit_config_is_missing(tmp_path: Path) -> None:
     run = MergeRun(tmp_path, "src/szejo/builder.py")
     set_base_kit_config(run, '{"merge_policy": "sy-only"}')
     (run.work / "scripts" / "kit-config").unlink()
-    result = run.merge([PASSED, BUGBOT])
+    result = run.merge([PASSED, *REVIEWS])
     assert result.returncode == 1, result.stdout + result.stderr
     assert "kit-config is missing" in result.stderr
     assert run.merge_calls() == []
@@ -687,7 +687,7 @@ def test_gate_run_from_a_kit_directory_reads_the_kit_config_beside_it(tmp_path: 
     for name in ("gate", "kit-config"):
         shutil.copy2(run.work / "scripts" / name, kit / name)
     (run.work / "scripts" / "kit-config").unlink()
-    result = run.merge([PASSED, BUGBOT], gate=str(kit / "gate"))
+    result = run.merge([PASSED, *REVIEWS], gate=str(kit / "gate"))
     assert result.returncode == 3, result.stdout + result.stderr
     assert "waits for sy" in result.stderr
     assert run.merge_calls() == []
@@ -696,7 +696,7 @@ def test_gate_run_from_a_kit_directory_reads_the_kit_config_beside_it(tmp_path: 
 def test_gate_merge_refuses_an_unreadable_kit_config(tmp_path: Path) -> None:
     run = MergeRun(tmp_path, "src/szejo/builder.py")
     set_base_kit_config(run, "{not json")
-    result = run.merge([PASSED, BUGBOT])
+    result = run.merge([PASSED, *REVIEWS])
     assert result.returncode == 1, result.stdout + result.stderr
     assert "cannot parse kit config" in result.stderr
     assert run.merge_calls() == []
@@ -894,7 +894,7 @@ def test_merge_verdict_counts_a_required_check_only_from_its_app(tmp_path: Path)
     write_valid_gate_verdict(gate, HEAD_A)
     evil = [check_run("Cursor Bugbot", "evil-app"), check_run(SECURITY, "evil-app")]
     code, doc = merge_verdict(tmp_path, gate, HEAD_A, *approve(HEAD_A), runs=evil)
-    assert (code, doc["merge_ready"]) == (2, False)
+    assert (code, doc["status"], doc["merge_ready"]) == (1, "blocked", False)
     assert "required check Cursor Bugbot from app cursor has not reported on HEAD" in doc["reasons"]
 
     failed_then_unrelated = [
@@ -916,6 +916,50 @@ def test_merge_verdict_counts_a_required_check_only_from_its_app(tmp_path: Path)
     )
     assert code == 1
     assert "required check Cursor Bugbot from app cursor ended neutral" in doc["reasons"]
+
+
+@pytest.mark.parametrize(
+    "runs, reason",
+    [
+        ([], "required check Cursor Bugbot from app cursor has not reported on HEAD"),
+        (
+            [check_run(SECURITY)],
+            "required check Cursor Bugbot from app cursor has not reported on HEAD",
+        ),
+        (
+            [check_run("Cursor Bugbot")],
+            "required check Cursor Security Agent: Security Reviewer from app cursor"
+            " has not reported on HEAD",
+        ),
+        (
+            [check_run("Cursor Approval Agent"), check_run(SECURITY)],
+            "required check Cursor Bugbot from app cursor has not reported on HEAD",
+        ),
+        (
+            [check_run("Cursor Bugbot", conclusion="neutral"), check_run(SECURITY)],
+            "required check Cursor Bugbot from app cursor ended neutral",
+        ),
+        (
+            [check_run("Cursor Bugbot", conclusion="skipped"), check_run(SECURITY)],
+            "required check Cursor Bugbot from app cursor ended skipped",
+        ),
+        (
+            [
+                check_run("Cursor Bugbot") | {"status": "in_progress", "conclusion": "none"},
+                check_run(SECURITY),
+            ],
+            "required check Cursor Bugbot from app cursor is in_progress",
+        ),
+    ],
+)
+def test_merge_verdict_blocks_when_a_required_review_is_absent_or_not_success(
+    tmp_path: Path, runs: list[dict[str, Any]], reason: str
+) -> None:
+    gate = tmp_path / "verdict.json"
+    write_valid_gate_verdict(gate, HEAD_A)
+    code, doc = merge_verdict(tmp_path, gate, HEAD_A, *approve(HEAD_A), runs=runs)
+    assert (code, doc["status"], doc["merge_ready"]) == (1, "blocked", False), doc["reasons"]
+    assert reason in doc["reasons"]
 
 
 @pytest.mark.parametrize(
@@ -955,7 +999,8 @@ def test_merge_verdict_judges_the_latest_run_of_a_required_check(
 
     running = [*CURSOR_RUNS, check_run("Cursor Bugbot", run_id=3) | {"status": "in_progress"}]
     code, doc = merge_verdict(tmp_path, gate, HEAD_A, *approve(HEAD_A), runs=running)
-    assert (code, doc["merge_ready"]) == (2, False), doc["reasons"]
+    assert (code, doc["status"], doc["merge_ready"]) == (1, "blocked", False), doc["reasons"]
+    assert "required check Cursor Bugbot from app cursor is in_progress" in doc["reasons"]
 
 
 def test_merge_verdict_does_not_guess_which_of_two_unnumbered_runs_is_latest(
@@ -1008,7 +1053,7 @@ def test_merge_verdict_honors_the_app_of_a_required_check_from_kit_config(tmp_pa
     listed = run_script("kit-config", "get", "required_checks", "--file", str(cfg))
     args = [*approve(HEAD_A), "--require-check", listed.stdout.rstrip("\n")]
     code, doc = merge_verdict(tmp_path, gate, HEAD_A, *args, runs=[check_run("Build", "evil-app")])
-    assert (code, doc["merge_ready"]) == (2, False)
+    assert (code, doc["status"], doc["merge_ready"]) == (1, "blocked", False)
     code, doc = merge_verdict(tmp_path, gate, HEAD_A, *args, runs=[check_run("Build", "ci-app")])
     assert (code, doc["merge_ready"]) == (0, True), doc["reasons"]
 
