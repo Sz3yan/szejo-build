@@ -47,7 +47,8 @@ def test_gate_merge_refuses_a_head_with_no_check_runs(tmp_path: Path) -> None:
     merge.check_wait(0, 5)
     result = merge.merge([])
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "required review Cursor Bugbot from app cursor has not reported" in result.stderr
+    assert "timed out" in result.stderr
+    assert "0 check runs" in result.stderr
     assert merge.merge_calls() == []
 
 

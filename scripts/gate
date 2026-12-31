@@ -470,18 +470,22 @@ wait_for_checks() {
         *) echo "gate: check run ${name} ended ${conclusion} on ${sha:0:7}; not merging" >&2; return 1 ;;
       esac
     done <<<"$runs"
-    while IFS=$'\t' read -r name app; do
-      [ -n "$name" ] || continue
-      state=$(required_review_state "$runs" "$name" "$app")
-      if [ "$state" = missing ] || [[ $state == is\ * ]]; then
-        pending+="${pending:+, }${name}"
-      fi
-    done < <(required_review_checks)
+    if [ "$found" -gt 0 ]; then
+      while IFS=$'\t' read -r name app; do
+        [ -n "$name" ] || continue
+        state=$(required_review_state "$runs" "$name" "$app")
+        if [ "$state" = missing ] || [[ $state == is\ * ]]; then
+          pending+="${pending:+, }${name}"
+        fi
+      done < <(required_review_checks)
+    fi
     if [ "$found" -gt 0 ] && [ -z "$pending" ] && [ "$polls" -ge "$CHECK_SETTLE_POLLS" ]; then
       break
     fi
     if [ $((SECONDS - started)) -ge $timeout ]; then
-      require_review_checks "$sha" "$runs" || return 1
+      if [ "$found" -gt 0 ]; then
+        require_review_checks "$sha" "$runs" || return 1
+      fi
       echo "gate: timed out after ${timeout}s waiting for check runs on ${sha:0:7} (${found} check runs, pending: ${pending:-none}); not merging" >&2
       return 1
     fi
