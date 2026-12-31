@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "szejo API",
-    "version": "1.0.0-draft.11",
+    "version": "1.0.0-draft.12",
     "x-contract": "szejo.api/v1",
     "license": {
       "name": "Apache-2.0",
@@ -23,7 +23,7 @@
   "tags": [
     {
       "name": "bot",
-      "description": "szejo-mainframe owns Mainframe, Vault and the audit log: /v1/bot/mainframe/, /v1/bot/vault/ and /v1/bot/audit/"
+      "description": "szejo-mainframe owns Mainframe, Vault, the audit log, agents and quarantine: /v1/bot/mainframe/, /v1/bot/vault/, /v1/bot/audit/, /v1/bot/agents and /v1/bot/quarantine"
     },
     {
       "name": "build",
