@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "szejo API",
-    "version": "1.0.0-draft.12",
+    "version": "1.0.0-draft.13",
     "x-contract": "szejo.api/v1",
     "license": {
       "name": "Apache-2.0",
@@ -50,7 +50,7 @@
     "bot:audit:write": "Append to audit.json",
     "bot:audit:read": "Verify audit.json",
     "bot:mainframe:admin": "Machines, keys, people, orgs, enrolments, revocation",
-    "bot:mainframe:read": "List machines, keys, people, orgs",
+    "bot:mainframe:read": "List machines, keys, people, orgs; re-check a saved step-up assertion",
     "bot:mainframe:session": "A person's own sessions and step-up. Person tokens only",
     "bot:vault:read:{service}": "Read one service's secrets",
     "bot:vault:write:{service}": "Write one service's secrets",
@@ -68,9 +68,9 @@
     "bot:job": "Create, read and cancel jobs",
     "bot:finding": "List and read findings, record triage deliveries",
     "bot:approval": "List, read and deny approvals",
-    "bot:approve": "Grant an approval, restore an agent or a Vault version. Person tokens from a passkey step-up only; never on a scoped key or a machine token, never delegable",
+    "bot:approve": "Grant an approval, restore an agent or a Vault version, check the step-up assertion behind it. Person tokens from a passkey step-up only; never on a scoped key or a machine token, never delegable",
     "bot:admin": "Register, read and revoke agents, quarantine a session or token. Never delegable",
-    "bot:gate": "Ask the gate about an agent's tool call. A service identity for MCP",
+    "bot:gate": "Ask the gate about an agent's tool call and read the agent. A service identity for MCP",
     "bot:agent": "Exchange an agent's token for a delegated credential"
   },
   "x-events": [
@@ -3835,6 +3835,222 @@
         }
       }
     },
+    "/v1/bot/mainframe/stepup/assertions/check": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "mainframeStepUpAssertionCheck",
+        "summary": "Check the passkey assertion behind a person's step-up, for an approval. Person, session and step_up_at come from the verified token, never the body. The assertion itself is never audited.",
+        "x-audit-event": "bot.mainframe.assertion.checked",
+        "x-denial-event": "bot.mainframe.stepup.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "person",
+        "security": [
+          {
+            "mainframe": [
+              "bot:approve"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasskeyAssertion"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The assertion verified against the token's step-up ceremony",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpAssertionChecked"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Any failed check: the ceremony is unknown, not a used step-up, not this token's person and session, or not the one that set step_up_at; the passkey is not the person's or is revoked; or the signature does not verify. One response, no detail",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed checks. Counted with sign-in. Retry-After says when",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bot/mainframe/stepup/assertions/recheck": {
+      "post": {
+        "tags": [
+          "bot"
+        ],
+        "operationId": "mainframeStepUpAssertionRecheck",
+        "summary": "Re-check a saved step-up assertion as evidence: the credential is a passkey stored for that person, revoked since or not, and the signature verifies over the given challenge with user verification. It never means the person may sign in now. An unknown person, a person outside the token's org, or an unknown credential is valid false.",
+        "x-audit-event": "bot.mainframe.assertion.rechecked",
+        "x-denial-event": "bot.auth.denied",
+        "x-audit-sink": "chain",
+        "x-status": "planned",
+        "x-token-use": "machine",
+        "security": [
+          {
+            "mainframe": [
+              "bot:mainframe:read"
+            ]
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StepUpAssertionRecheck"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether the saved assertion still verifies",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StepUpAssertionRechecked"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The body does not match the schema",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, expired, revoked or forged access token",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token is valid but lacks the scope or the token_use this route needs",
+            "headers": {
+              "X-Szejo-Audit-Event": {
+                "$ref": "#/components/headers/AuditEventId"
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/bot/mainframe/sessions": {
       "get": {
         "tags": [
@@ -5304,7 +5520,7 @@
           "bot"
         ],
         "operationId": "botAgentRead",
-        "summary": "Read one agent.",
+        "summary": "Read one agent. bot:admin, or bot:gate for the gate's status check. The org comes from the token; another org's agent is 404.",
         "x-audit-event": "bot.agent.read",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
@@ -5314,6 +5530,11 @@
           {
             "mainframe": [
               "bot:admin"
+            ]
+          },
+          {
+            "mainframe": [
+              "bot:gate"
             ]
           }
         ],
@@ -8460,6 +8681,67 @@
               "$ref": "#/components/schemas/Scope"
             },
             "description": "Scopes the stepped-up token should carry, e.g. build:approve. Only scopes the person holds."
+          }
+        }
+      },
+      "StepUpAssertionChecked": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "person_id",
+          "credential_id",
+          "challenge"
+        ],
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "credential_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "description": "The passkey's WebAuthn credential id, base64url"
+          },
+          "challenge": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "description": "The step-up ceremony's challenge, base64url. The caller saves it with the assertion to re-check later"
+          }
+        }
+      },
+      "StepUpAssertionRecheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "person_id",
+          "challenge",
+          "public_key_credential"
+        ],
+        "properties": {
+          "person_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "challenge": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "description": "The challenge the check route returned, base64url"
+          },
+          "public_key_credential": {
+            "type": "object",
+            "description": "The saved WebAuthn Level 3 JSON assertion. Verified server-side only."
+          }
+        }
+      },
+      "StepUpAssertionRechecked": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "valid"
+        ],
+        "properties": {
+          "valid": {
+            "type": "boolean"
           }
         }
       },
