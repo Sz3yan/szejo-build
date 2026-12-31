@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from test_gate_kit import PASSING, SKIPPING, commit, git, planted, run
-from test_gate_probes import PASSED, MergeRun, write
+from test_gate_probes import PASSED, REVIEWS, MergeRun, write
 
 __all__ = ["planted"]
 
@@ -47,14 +47,13 @@ def test_gate_merge_refuses_a_head_with_no_check_runs(tmp_path: Path) -> None:
     merge.check_wait(0, 5)
     result = merge.merge([])
     assert result.returncode == 1, result.stdout + result.stderr
-    assert "timed out" in result.stderr
-    assert "0 check runs" in result.stderr
+    assert "required review Cursor Bugbot from app cursor has not reported" in result.stderr
     assert merge.merge_calls() == []
 
 
 def test_gate_merge_waits_for_a_late_first_check_run(tmp_path: Path) -> None:
     merge = MergeRun(tmp_path, "src/szejo/builder.py")
-    result = merge.merge([PASSED])
+    result = merge.merge([PASSED, *REVIEWS])
     assert result.returncode == 0, result.stdout + result.stderr
     assert len([call for call in merge.calls() if "/check-runs" in call]) == 4
 

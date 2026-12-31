@@ -1265,6 +1265,55 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_probe.py::test_an_untargeted_probe_is_refused"
+    },
+    {
+      "name": "gate merge treats a missing required review as passed",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "    if [ \"$state\" = missing ]; then\n      echo \"gate: required review ${name} from app ${app} has not reported on ${sha:0:7}; not merging\" >&2\n      return 1\n    fi",
+          "new": "    if [ \"$state\" = missing ]; then\n      continue\n    fi"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_probes.py::test_gate_merge_refuses_a_missing_required_review"
+    },
+    {
+      "name": "gate merge treats a neutral required review as passed",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "        success) ;;\n        *) echo \"gate: check run ${name} ended ${conclusion} on ${sha:0:7}; not merging\" >&2; return 1 ;;",
+          "new": "        success|neutral) ;;\n        *) echo \"gate: check run ${name} ended ${conclusion} on ${sha:0:7}; not merging\" >&2; return 1 ;;"
+        },
+        {
+          "file": "scripts/gate",
+          "old": "    if [ \"$conclusion\" != \"success\" ]; then\n      failed=\"ended ${conclusion}\"\n    fi",
+          "new": "    if [ \"$conclusion\" != \"success\" ] && [ \"$conclusion\" != \"neutral\" ]; then\n      failed=\"ended ${conclusion}\"\n    fi"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_probes.py::test_gate_merge_refuses_a_required_review_that_did_not_succeed"
+    },
+    {
+      "name": "merge-verdict treats a missing required review as passed",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "            blocked_reasons.append(f\"{label} has not reported on HEAD\")",
+          "new": "            pass"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_blocks_when_a_required_review_is_absent_or_not_success"
+    },
+    {
+      "name": "merge-verdict treats a neutral required review as passed",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "        elif entry[\"conclusion\"] != \"success\":",
+          "new": "        elif entry[\"conclusion\"] not in (\"success\", \"neutral\"):"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_blocks_when_a_required_review_is_absent_or_not_success"
     }
   ]
 }

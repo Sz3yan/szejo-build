@@ -641,6 +641,8 @@ PASSING_GATE_CHECKS = (
 )
 PASSED = ["build", "github-actions", "completed", "success", ""]
 BUGBOT = ["Cursor Bugbot", "cursor", "completed", "success", ""]
+SECURITY = ["Cursor Security Agent: Security Reviewer", "cursor", "completed", "success", ""]
+REVIEWS = [BUGBOT, SECURITY]
 
 
 def pin_gitleaks(script: Path, binary: Path, count: int = 4) -> None:
@@ -738,12 +740,12 @@ def ordinary_pr(tmp_path: Path) -> MergeRun:
 
 
 def test_gate_merge_merges_a_clean_pr_at_the_verified_head(ordinary_pr: MergeRun) -> None:
-    result = ordinary_pr.merge([PASSED, BUGBOT])
+    result = ordinary_pr.merge([PASSED, *REVIEWS])
     assert result.returncode == 0, result.stdout + result.stderr
     assert "verify: PASS" in result.stdout
     assert "AUTO-MERGE" in result.stdout
     assert "merged: true" in result.stdout
-    assert "Bugbot not run" not in result.stdout
+    assert "has not reported" not in result.stderr
     [call] = ordinary_pr.merge_calls()
     assert f"sha={ordinary_pr.sha}" in call
     calls = ordinary_pr.calls()
@@ -769,7 +771,7 @@ def test_gate_merge_refuses_a_check_run_that_never_finishes(
 ) -> None:
     pending = ["slow", "github-actions", status, "none", ""]
     ordinary_pr.check_wait(1, 1)
-    result = ordinary_pr.merge([PASSED, pending])
+    result = ordinary_pr.merge([PASSED, pending, *REVIEWS])
     assert result.returncode == 1
     assert "timed out" in result.stderr
     assert "pending: slow" in result.stderr
@@ -794,21 +796,63 @@ def test_gate_merge_refuses_a_neutral_reviewer(ordinary_pr: MergeRun, name: str)
 
 def test_gate_merge_refuses_a_neutral_graphify(ordinary_pr: MergeRun) -> None:
     graphify = ["Graphify", "graphify-labs", "completed", "neutral", "quota used up"]
-    result = ordinary_pr.merge([PASSED, BUGBOT, graphify])
+    result = ordinary_pr.merge([PASSED, *REVIEWS, graphify])
     assert result.returncode == 1, result.stdout + result.stderr
     assert "Graphify ended neutral" in result.stderr
     assert ordinary_pr.merge_calls() == []
 
 
-def test_gate_merge_reports_a_missing_bugbot_as_not_run(ordinary_pr: MergeRun) -> None:
-    result = ordinary_pr.merge([PASSED])
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "Bugbot not run (no Bugbot check run" in result.stdout
-    assert len([call for call in ordinary_pr.calls() if "/check-runs" in call]) == 4
+@pytest.mark.parametrize(
+    "checks, missing",
+    [
+        ([PASSED, SECURITY], "Cursor Bugbot"),
+        ([PASSED, BUGBOT], "Cursor Security Agent: Security Reviewer"),
+        ([PASSED], "Cursor Bugbot"),
+        (
+            [PASSED, ["Cursor Approval Agent", "cursor", "completed", "success", ""]],
+            "Cursor Bugbot",
+        ),
+        (
+            [PASSED, ["Cursor Bugbot", "evil-app", "completed", "success", ""], SECURITY],
+            "Cursor Bugbot",
+        ),
+    ],
+)
+def test_gate_merge_refuses_a_missing_required_review(
+    ordinary_pr: MergeRun, checks: list[list[str]], missing: str
+) -> None:
+    ordinary_pr.check_wait(0, 1)
+    result = ordinary_pr.merge(checks)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"required review {missing} from app cursor has not reported" in result.stderr
+    assert ordinary_pr.merge_calls() == []
+
+
+@pytest.mark.parametrize("name", ["Cursor Bugbot", "Cursor Security Agent: Security Reviewer"])
+@pytest.mark.parametrize("conclusion", ["neutral", "skipped", "failure"])
+def test_gate_merge_refuses_a_required_review_that_did_not_succeed(
+    ordinary_pr: MergeRun, name: str, conclusion: str
+) -> None:
+    other = SECURITY if name == "Cursor Bugbot" else BUGBOT
+    failed = [name, "cursor", "completed", conclusion, "usage limit"]
+    result = ordinary_pr.merge([PASSED, other, failed])
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"{name} ended {conclusion}" in result.stderr
+    assert ordinary_pr.merge_calls() == []
+
+
+@pytest.mark.parametrize("status", ["queued", "in_progress"])
+def test_gate_merge_refuses_a_pending_required_review(ordinary_pr: MergeRun, status: str) -> None:
+    ordinary_pr.check_wait(0, 1)
+    pending = ["Cursor Bugbot", "cursor", status, "none", ""]
+    result = ordinary_pr.merge([PASSED, pending, SECURITY])
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert f"required review Cursor Bugbot from app cursor is {status}" in result.stderr
+    assert ordinary_pr.merge_calls() == []
 
 
 def test_gate_merge_refuses_a_head_that_moved_after_verification(ordinary_pr: MergeRun) -> None:
-    result = ordinary_pr.merge([PASSED, BUGBOT], sha_at_merge="f" * 40)
+    result = ordinary_pr.merge([PASSED, *REVIEWS], sha_at_merge="f" * 40)
     assert result.returncode == 1
     assert "moved after verification" in result.stderr
     assert ordinary_pr.merge_calls() == []
@@ -817,7 +861,7 @@ def test_gate_merge_refuses_a_head_that_moved_after_verification(ordinary_pr: Me
 @pytest.mark.parametrize("path", ["src/szejo/auth.py", "uv.lock", "ui/console.css"])
 def test_gate_merge_leaves_a_sy_only_pr_unmerged(tmp_path: Path, path: str) -> None:
     run = MergeRun(tmp_path, path)
-    result = run.merge([PASSED, BUGBOT])
+    result = run.merge([PASSED, *REVIEWS])
     assert result.returncode == 3, result.stdout + result.stderr
     assert "WAITS-FOR-SY" in result.stdout
     assert path in result.stdout
@@ -827,7 +871,7 @@ def test_gate_merge_leaves_a_sy_only_pr_unmerged(tmp_path: Path, path: str) -> N
 def test_gate_merge_classifies_with_the_default_branch_s_path_list(tmp_path: Path) -> None:
     run = MergeRun(tmp_path, "src/szejo/auth.py")
     write(run.work, ".szejo/merge-class.json", '{"sy_only": {"none": ["nothing"]}}')
-    result = run.merge([PASSED, BUGBOT])
+    result = run.merge([PASSED, *REVIEWS])
     assert result.returncode == 3, result.stdout + result.stderr
     assert "src/szejo/auth.py" in result.stdout
     assert run.merge_calls() == []

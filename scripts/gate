@@ -406,22 +406,53 @@ check_runs() {
     --jq '.check_runs[] | [.name, (.app.slug // "-"), .status, (.conclusion // "none"), (.output.title // "")] | @tsv'
 }
 
-report_checks() {
-  local sha=$1 runs=$2 name app bugbot=no
-  while IFS=$'\t' read -r name app _; do
-    [ -n "$name" ] || continue
-    case "$(printf '%s %s' "$name" "$app" | tr '[:upper:]' '[:lower:]')" in
-      *bugbot*|*cursor*) bugbot=yes ;;
-    esac
+required_review_checks() {
+  printf '%s\n' $'Cursor Bugbot\tcursor' $'Cursor Security Agent: Security Reviewer\tcursor'
+}
+
+required_review_state() {
+  local runs=$1 want_name=$2 want_app=$3
+  local name app status conclusion title seen=no failed=""
+  while IFS=$'\t' read -r name app status conclusion title; do
+    [ "$name" = "$want_name" ] && [ "$app" = "$want_app" ] || continue
+    seen=yes
+    if [ "$status" != "completed" ]; then
+      echo "is ${status}"
+      return
+    fi
+    if [ "$conclusion" != "success" ]; then
+      failed="ended ${conclusion}"
+    fi
   done <<<"$runs"
-  if [ "$bugbot" = no ]; then
-    echo "gate: Bugbot not run (no Bugbot check run on ${sha:0:7})"
+  if [ "$seen" = no ]; then
+    echo missing
+  elif [ -n "$failed" ]; then
+    echo "$failed"
+  else
+    echo success
   fi
+}
+
+require_review_checks() {
+  local sha=$1 runs=$2 name app state
+  while IFS=$'\t' read -r name app; do
+    [ -n "$name" ] || continue
+    state=$(required_review_state "$runs" "$name" "$app")
+    if [ "$state" = success ]; then
+      continue
+    fi
+    if [ "$state" = missing ]; then
+      echo "gate: required review ${name} from app ${app} has not reported on ${sha:0:7}; not merging" >&2
+      return 1
+    fi
+    echo "gate: required review ${name} from app ${app} ${state} on ${sha:0:7}; not merging" >&2
+    return 1
+  done < <(required_review_checks)
 }
 
 wait_for_checks() {
   local sha=$1 interval=15 timeout=1800
-  local polls=0 started=$SECONDS runs pending name app status conclusion title found
+  local polls=0 started=$SECONDS runs pending name app status conclusion title found state
   while :; do
     runs=$(check_runs "$sha") || { echo "gate: could not read the check runs on ${sha:0:7}" >&2; return 1; }
     polls=$((polls + 1))
@@ -439,16 +470,24 @@ wait_for_checks() {
         *) echo "gate: check run ${name} ended ${conclusion} on ${sha:0:7}; not merging" >&2; return 1 ;;
       esac
     done <<<"$runs"
+    while IFS=$'\t' read -r name app; do
+      [ -n "$name" ] || continue
+      state=$(required_review_state "$runs" "$name" "$app")
+      if [ "$state" = missing ] || [[ $state == is\ * ]]; then
+        pending+="${pending:+, }${name}"
+      fi
+    done < <(required_review_checks)
     if [ "$found" -gt 0 ] && [ -z "$pending" ] && [ "$polls" -ge "$CHECK_SETTLE_POLLS" ]; then
       break
     fi
     if [ $((SECONDS - started)) -ge $timeout ]; then
+      require_review_checks "$sha" "$runs" || return 1
       echo "gate: timed out after ${timeout}s waiting for check runs on ${sha:0:7} (${found} check runs, pending: ${pending:-none}); not merging" >&2
       return 1
     fi
     sleep "$interval"
   done
-  report_checks "$sha" "$runs"
+  require_review_checks "$sha" "$runs"
 }
 
 classify_pr() {
