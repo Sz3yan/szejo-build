@@ -759,7 +759,7 @@ def test_gate_merge_merges_a_clean_pr_at_the_verified_head(ordinary_pr: MergeRun
 )
 def test_gate_merge_refuses_a_failed_check_run(ordinary_pr: MergeRun, conclusion: str) -> None:
     failed = ["lint", "github-actions", "completed", conclusion, ""]
-    result = ordinary_pr.merge([PASSED, failed])
+    result = ordinary_pr.merge([PASSED, failed, *REVIEWS])
     assert result.returncode == 1
     assert f"lint ended {conclusion}" in result.stderr
     assert ordinary_pr.merge_calls() == []
@@ -787,8 +787,9 @@ def test_gate_merge_refuses_when_check_runs_cannot_be_read(ordinary_pr: MergeRun
 
 @pytest.mark.parametrize("name", ["Cursor Bugbot", "Cursor Security Agent: Security Reviewer"])
 def test_gate_merge_refuses_a_neutral_reviewer(ordinary_pr: MergeRun, name: str) -> None:
+    other = SECURITY if name == "Cursor Bugbot" else BUGBOT
     neutral = [name, "cursor", "completed", "neutral", "found issues"]
-    result = ordinary_pr.merge([PASSED, neutral])
+    result = ordinary_pr.merge([PASSED, other, neutral])
     assert result.returncode == 1, result.stdout + result.stderr
     assert f"{name} ended neutral" in result.stderr
     assert ordinary_pr.merge_calls() == []
