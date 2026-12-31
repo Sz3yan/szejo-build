@@ -102,11 +102,14 @@ def route_scopes(operation):
         yield from next(iter(entry.values()))
 
 
+EITHER_SCOPE = {("/v1/bot/agents/{id}", "get")}
+
+
 def test_every_route_is_authenticated_unless_public_and_scopes_are_declared():
     schemes = SPEC["components"]["securitySchemes"]
     assert set(schemes) == {"mainframe", "scopedKey"}
     scope = re.compile(SPEC["components"]["schemas"]["Scope"]["pattern"])
-    for path, _, operation in operations():
+    for path, method, operation in operations():
         group = path.split("/")[2]
         if operation.get("x-public"):
             assert operation["security"] == []
@@ -122,8 +125,9 @@ def test_every_route_is_authenticated_unless_public_and_scopes_are_declared():
             assert operation["security"] == [{"scopedKey": []}], path
             assert {"401", "403", "429"} <= set(operation["responses"]), path
             continue
-        assert operation["security"], path
-        assert all(list(entry) == ["mainframe"] for entry in operation["security"]), path
+        entries = operation["security"]
+        assert len(entries) == 1 or (path, method) in EITHER_SCOPE, path
+        assert all(list(entry) == ["mainframe"] and entry["mainframe"] for entry in entries), path
         assert operation["x-token-use"] in TOKEN_USES, path
         scopes = list(route_scopes(operation))
         assert scopes, path

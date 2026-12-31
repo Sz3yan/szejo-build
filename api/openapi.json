@@ -3964,7 +3964,7 @@
           "bot"
         ],
         "operationId": "mainframeStepUpAssertionRecheck",
-        "summary": "Re-check a saved step-up assertion: the credential is a passkey stored for that person, revoked since or not, and the signature verifies over the given challenge with user verification. Unknown person or credential is valid false.",
+        "summary": "Re-check a saved step-up assertion as evidence: the credential is a passkey stored for that person, revoked since or not, and the signature verifies over the given challenge with user verification. It never means the person may sign in now. An unknown person, a person outside the token's org, or an unknown credential is valid false.",
         "x-audit-event": "bot.mainframe.assertion.rechecked",
         "x-denial-event": "bot.auth.denied",
         "x-audit-sink": "chain",
