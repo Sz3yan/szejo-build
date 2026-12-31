@@ -1,6 +1,6 @@
 # API contract
 
-`api/openapi.json` (`szejo.api/v1`, OpenAPI 3.1) is the one contract bot, build, Atlas and the console share. It holds routes, scopes (`x-scopes`), audit event names (`x-audit-event`, `x-events`), `x-status` per route and the schemas. szejod serves exactly the build routes marked `implemented`; other services serve their own groups.
+`api/openapi.json` (`szejo.api/v1`, OpenAPI 3.1) is the one contract bot, mainframe, build, Atlas and the console share. It holds routes, scopes (`x-scopes`), audit event names (`x-audit-event`, `x-events`), `x-status` per route and the schemas. szejod serves exactly the build routes marked `implemented`; other services serve their own groups.
 
 ## Sub-features
 

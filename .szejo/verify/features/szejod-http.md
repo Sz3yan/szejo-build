@@ -13,7 +13,7 @@ szejod serves the build routes whose `x-status` is `implemented` in `api/openapi
 
 ## How to get to it (user POV)
 
-- bot, Atlas and the console call szejod on loopback or through Envoy, with a token from szejo-bot's Mainframe.
+- bot, Atlas and the console call szejod on loopback or through Envoy, with a Mainframe token.
 - On the box: `szejod` (or `szejo daemon`), default `127.0.0.1:8470`.
 
 ## Driving it with szb and curl
