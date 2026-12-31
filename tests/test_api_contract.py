@@ -122,7 +122,8 @@ def test_every_route_is_authenticated_unless_public_and_scopes_are_declared():
             assert operation["security"] == [{"scopedKey": []}], path
             assert {"401", "403", "429"} <= set(operation["responses"]), path
             continue
-        assert [next(iter(entry)) for entry in operation["security"]] == ["mainframe"], path
+        assert operation["security"], path
+        assert all(list(entry) == ["mainframe"] for entry in operation["security"]), path
         assert operation["x-token-use"] in TOKEN_USES, path
         scopes = list(route_scopes(operation))
         assert scopes, path
@@ -210,6 +211,35 @@ def test_bot_routes_for_agents_jobs_approvals_and_gate_exist():
     assert paths["/v1/bot/agents/{id}/restore"]["post"]["x-token-use"] == "person"
     webhook = paths["/v1/bot/webhooks/github"]["post"]
     assert webhook["x-pre-auth"] is True and webhook["security"] == []
+
+
+def test_step_up_assertion_routes_and_the_gate_agent_read():
+    paths = SPEC["paths"]
+    check = paths["/v1/bot/mainframe/stepup/assertions/check"]["post"]
+    assert check["x-token-use"] == "person"
+    assert list(route_scopes(check)) == ["bot:approve"]
+    assert check["requestBody"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/PasskeyAssertion"
+    }
+    assert {"400", "429"} <= set(check["responses"])
+    recheck = paths["/v1/bot/mainframe/stepup/assertions/recheck"]["post"]
+    assert recheck["x-token-use"] == "machine"
+    assert list(route_scopes(recheck)) == ["bot:mainframe:read"]
+    checked = component_validator("StepUpAssertionChecked")
+    checked.validate({"person_id": ORG, "credential_id": "Y3JlZA", "challenge": "Y2hhbA"})
+    assert not checked.is_valid({"person_id": ORG, "credential_id": "a+b/", "challenge": "Y2hhbA"})
+    rechecked = component_validator("StepUpAssertionRechecked")
+    rechecked.validate({"valid": False})
+    assert not rechecked.is_valid({"valid": False, "reason": "revoked"})
+    read = paths["/v1/bot/agents/{id}"]["get"]
+    assert read["security"] == [{"mainframe": ["bot:admin"]}, {"mainframe": ["bot:gate"]}]
+    for path, method in (
+        ("/v1/bot/agents", "post"),
+        ("/v1/bot/agents/{id}/revoke", "post"),
+        ("/v1/bot/agents/{id}/restore", "post"),
+        ("/v1/bot/quarantine", "post"),
+    ):
+        assert "bot:gate" not in set(route_scopes(paths[path][method])), path
 
 
 def test_exchanged_credentials_carry_an_agent_claim_and_no_person_scope():

@@ -109,6 +109,8 @@
         "bot.job.read",
         "bot.job.started",
         "bot.job.timed_out",
+        "bot.mainframe.assertion.checked",
+        "bot.mainframe.assertion.rechecked",
         "bot.mainframe.enrolment.created",
         "bot.mainframe.enrolment.denied",
         "bot.mainframe.enrolment.redeemed",
