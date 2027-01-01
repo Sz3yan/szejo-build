@@ -38,7 +38,9 @@ FIELDS = (
     "merge_class",
     "verdict",
 )
-PROBE_FIELDS = ("total", "caught", "survived", "stale")
+PROBE_COUNT_FIELDS = ("total", "caught", "survived", "stale")
+PROBE_FIELDS = ("scope", *PROBE_COUNT_FIELDS)
+PROBE_SCOPES = ("all", "affected", "base", "only")
 SHA = re.compile(r"[0-9a-f]{40}")
 MERGEABLE, REFUSED, USAGE, NEEDS_SY = 0, 1, 2, 3
 
@@ -66,30 +68,63 @@ def count(value: object, name: str) -> int:
     return value
 
 
-def shortfall(kind: str, steps: list[dict[str, str]], probes: dict[str, int]) -> str:
+def expected_probe_count(head: str) -> int | None:
+    if not git("ls-tree", "--name-only", head, "--", "probes.json"):
+        return None
+    try:
+        doc = json.loads(git("show", f"{head}:probes.json"))
+        probes = doc["probes"]
+        if not isinstance(probes, list) or not probes:
+            raise VerdictError("probes.json at HEAD must contain a non-empty probes list")
+        return len(probes)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise VerdictError(f"cannot read probes.json at {head[:7]}: {exc}") from exc
+
+
+def shortfall(
+    kind: str,
+    steps: list[dict[str, str]],
+    probes: dict[str, Any],
+    expected_probes: int | None = None,
+) -> str:
     if kind != GATE:
         return ""
     passed = {step["name"] for step in steps if step["result"] == "passed"}
     absent = [name for name in GATE_STEPS if name not in passed]
     if absent:
         return f"a gate verdict needs these steps passed: {', '.join(absent)}"
+    if probes["scope"] != "all":
+        return f"a gate verdict needs probes.scope 'all', got {probes['scope']!r}"
     if probes["total"] == 0:
         return "a gate verdict needs probes.total above 0"
+    if expected_probes is not None and probes["total"] != expected_probes:
+        return (
+            f"a gate verdict needs all {expected_probes} probes from probes.json, "
+            f"got {probes['total']}"
+        )
     return ""
 
 
-def derive(kind: str, steps: list[dict[str, str]], probes: dict[str, int], merge_class: str) -> str:
+def derive(
+    kind: str,
+    steps: list[dict[str, str]],
+    probes: dict[str, Any],
+    merge_class: str,
+    expected_probes: int | None = None,
+) -> str:
     results = {step["result"] for step in steps}
     if "failed" in results or probes["survived"] or probes["stale"]:
         return FAILED
-    if shortfall(kind, steps, probes):
+    if shortfall(kind, steps, probes, expected_probes):
         return FAILED
     if "partial" in results:
         return PARTIAL
     return WAITS if merge_class == SY_ONLY else VERIFIED
 
 
-def validate(document: object, head: str) -> dict[str, Any]:
+def validate(
+    document: object, head: str, expected_probes: int | None = None
+) -> dict[str, Any]:
     if not isinstance(document, dict):
         raise VerdictError("the verdict must be a JSON object")
     missing = sorted(set(FIELDS) - set(document))
@@ -126,7 +161,9 @@ def validate(document: object, head: str) -> dict[str, Any]:
     probes = document["probes"]
     if not isinstance(probes, dict) or set(probes) != set(PROBE_FIELDS):
         raise VerdictError(f"probes must have exactly {PROBE_FIELDS}")
-    for name in PROBE_FIELDS:
+    if not isinstance(probes["scope"], str) or probes["scope"] not in PROBE_SCOPES:
+        raise VerdictError(f"probes.scope must be one of {PROBE_SCOPES}")
+    for name in PROBE_COUNT_FIELDS:
         count(probes[name], f"probes.{name}")
     if probes["total"] != probes["caught"] + probes["survived"] + probes["stale"]:
         raise VerdictError("probes.total is not caught + survived + stale")
@@ -134,9 +171,9 @@ def validate(document: object, head: str) -> dict[str, Any]:
         raise VerdictError(f"merge_class must be one of {MERGE_CLASSES}")
     if document["verdict"] not in VERDICTS:
         raise VerdictError(f"verdict must be one of {VERDICTS}")
-    earned = derive(document["kind"], steps, probes, document["merge_class"])
+    earned = derive(document["kind"], steps, probes, document["merge_class"], expected_probes)
     if document["verdict"] != earned and document["verdict"] != FAILED:
-        reason = shortfall(document["kind"], steps, probes)
+        reason = shortfall(document["kind"], steps, probes, expected_probes)
         detail = f": {reason}" if reason else ""
         raise VerdictError(
             f"verdict {document['verdict']} but the evidence says {earned}{detail}"
@@ -172,7 +209,8 @@ def write(args: argparse.Namespace) -> int:
     if args.head and args.head != head:
         raise VerdictError(f"HEAD moved from {args.head[:7]} to {head[:7]} during the run")
     steps = [parse_step(text) for text in args.step]
-    probes = load(Path(args.probes)) if args.probes else dict.fromkeys(PROBE_FIELDS, 0)
+    default_probes: dict[str, Any] = {"scope": "all", **dict.fromkeys(PROBE_COUNT_FIELDS, 0)}
+    probes = load(Path(args.probes)) if args.probes else default_probes
     if not isinstance(probes, dict) or set(probes) != set(PROBE_FIELDS):
         raise VerdictError(f"the probe report must have exactly {PROBE_FIELDS}")
     merge_class = args.merge_class
@@ -183,7 +221,8 @@ def write(args: argparse.Namespace) -> int:
         skipped = 0
     else:
         raise VerdictError("--junit is required: the skipped count comes from the test report")
-    missing = shortfall(args.kind, steps, probes)
+    expected = expected_probe_count(head)
+    missing = shortfall(args.kind, steps, probes, expected)
     if missing and all(step["result"] != "failed" for step in steps):
         raise VerdictError(missing)
     document = {
@@ -197,16 +236,17 @@ def write(args: argparse.Namespace) -> int:
         "skipped": skipped,
         "probes": probes,
         "merge_class": merge_class,
-        "verdict": derive(args.kind, steps, probes, merge_class),
+        "verdict": derive(args.kind, steps, probes, merge_class, expected),
     }
-    validate(document, head)
+    validate(document, head, expected)
     Path(args.out).write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
     print(f"verdict: {document['verdict']} at {head[:7]}, written to {args.out}")
     return 0
 
 
 def read(args: argparse.Namespace) -> int:
-    document = validate(load(Path(args.path)), git("rev-parse", "HEAD"))
+    head = git("rev-parse", "HEAD")
+    document = validate(load(Path(args.path)), head, expected_probe_count(head))
     if document["repo"] != repo_name():
         raise VerdictError(f"the verdict is for {document['repo']}, not {repo_name()}")
     git("merge-base", "--is-ancestor", document["base"], document["head"])

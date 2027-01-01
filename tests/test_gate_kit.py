@@ -364,21 +364,75 @@ def test_the_check_wait_accepts_only_success(name, conclusion, code):
     state = gate.split("\nrequired_review_state() {\n")[1].split("\n}\n")[0]
     require = gate.split("\nrequire_review_checks() {\n")[1].split("\n}\n")[0]
     body = gate.split("\nwait_for_checks() {\n")[1].split("\n}\n")[0]
-    row = f"{name}\\tapp\\tcompleted\\t{conclusion}\\t\\n"
+    row = f"{name}\\tapp\\t1\\tcompleted\\t{conclusion}\\t\\n"
     reviews = (
-        "Cursor Bugbot\\tcursor\\tcompleted\\tsuccess\\t\\n"
-        "Cursor Security Agent: Security Reviewer\\tcursor\\tcompleted\\tsuccess\\t\\n"
+        "Cursor Bugbot\\tcursor\\t1210556\\tcompleted\\tsuccess\\t\\n"
+        "Cursor Security Agent: Security Reviewer\\tcursor\\t1210556\\tcompleted\\tsuccess\\t\\n"
     )
     script = (
         "set -euo pipefail\nCHECK_SETTLE_POLLS=1\n"
         f"required_review_checks() {{\n{required}\n}}\n"
         f"required_review_state() {{\n{state}\n}}\n"
         f"require_review_checks() {{\n{require}\n}}\n"
-        f"check_runs() {{ printf 'ok\\tapp\\tcompleted\\tsuccess\\t\\n{reviews}{row}'; }}\n"
+        f"check_runs() {{ printf 'ok\\tapp\\t1\\tcompleted\\tsuccess\\t\\n{reviews}{row}'; }}\n"
         f"wait_for_checks() {{\n{body}\n}}\nwait_for_checks 0123456789\n"
     )
     result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
     assert result.returncode == code, result.stderr
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Cursor Bugbot", "Cursor Security Agent: Security Reviewer"],
+    ids=["bugbot", "security-reviewer"],
+)
+@pytest.mark.parametrize(
+    "case", ["missing", "wrong-app", "wrong-app-id", "neutral", "skipped", "failure"]
+)
+def test_a_required_review_must_succeed(name, case):
+    gate = (ROOT / "scripts" / "gate").read_text()
+    required = gate.split("\nrequired_review_checks() {\n")[1].split("\n}\n")[0]
+    state = gate.split("\nrequired_review_state() {\n")[1].split("\n}\n")[0]
+    require = gate.split("\nrequire_review_checks() {\n")[1].split("\n}\n")[0]
+    body = gate.split("\nwait_for_checks() {\n")[1].split("\n}\n")[0]
+    other = (
+        "Cursor Security Agent: Security Reviewer" if name == "Cursor Bugbot" else "Cursor Bugbot"
+    )
+    rows = (
+        "ci\\tapp\\t1\\tcompleted\\tsuccess\\t\\n"
+        f"{other}\\tcursor\\t1210556\\tcompleted\\tsuccess\\t\\n"
+    )
+    if case == "wrong-app":
+        rows += f"{name}\\tother\\t1210556\\tcompleted\\tsuccess\\t\\n"
+    elif case == "wrong-app-id":
+        rows += f"{name}\\tcursor\\t999999\\tcompleted\\tsuccess\\t\\n"
+    elif case != "missing":
+        rows += f"{name}\\tcursor\\t1210556\\tcompleted\\t{case}\\t\\n"
+    script = (
+        "set -euo pipefail\nCHECK_SETTLE_POLLS=1\n"
+        f"required_review_checks() {{\n{required}\n}}\n"
+        f"required_review_state() {{\n{state}\n}}\n"
+        f"require_review_checks() {{\n{require}\n}}\n"
+        f"check_runs() {{ printf '{rows}'; }}\n"
+        "sleep() { SECONDS=$((SECONDS + 1800)); }\n"
+        f"wait_for_checks() {{\n{body}\n}}\nwait_for_checks 0123456789\n"
+    )
+    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+    assert result.returncode == 1, result.stderr
+    assert name in result.stderr
+
+
+def test_gate_run_uses_a_fresh_probe_report_not_a_stale_file(planted):
+    (planted / "tests" / "test_planted.py").write_text(PASSING)
+    (planted / "scripts" / "probe").write_text("#!/bin/sh\nexit 0\n")
+    (planted / "scripts" / "probe").chmod(0o755)
+    commit(planted)
+    (planted / ".git" / "gate-probes.json").write_text(
+        '{"scope": "all", "total": 1, "caught": 1, "survived": 0, "stale": 0}\n'
+    )
+    result = run(planted, ["make", "gate"], {})
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert not (planted / ".git" / "local-gate-pass").exists()
 
 
 @pytest.mark.parametrize(

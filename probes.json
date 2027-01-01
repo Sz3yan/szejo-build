@@ -18,7 +18,6 @@
     "requirements.lock",
     "scripts/cloud-docker-build",
     "scripts/cloud-setup",
-    "tests/**",
     ".szejo/**",
     ".szejo/verify/**",
     ".github/**",
@@ -246,7 +245,7 @@
       "edits": [
         {
           "file": "scripts/probe",
-          "old": "return 1 if report[\"survived\"] or report[\"stale\"] else 0",
+          "old": "return 0 if passed else 1",
           "new": "return 0"
         }
       ],
@@ -859,8 +858,8 @@
       "edits": [
         {
           "file": "scripts/merge-verdict",
-          "old": "        found = latest.get((req[\"name\"], req[\"app\"]))\n",
-          "new": "        found = next((v for k, v in latest.items() if k[0] == req[\"name\"]), None)\n"
+          "old": "        if req_app_id is not None:\n            found = latest_with_id.get((req[\"name\"], req[\"app\"], req_app_id))\n        else:\n            found = latest_by_app.get((req[\"name\"], req[\"app\"]))\n",
+          "new": "        found = next((v for k, v in latest_by_app.items() if k[0] == req[\"name\"]), None)\n"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_counts_a_required_check_only_from_its_app"
@@ -870,7 +869,7 @@
       "edits": [
         {
           "file": "scripts/merge-verdict",
-          "old": "rank >= latest[(name, app)][0]",
+          "old": "rank >= latest_with_id[id_key][0]",
           "new": "True"
         }
       ],
@@ -1249,8 +1248,8 @@
       "edits": [
         {
           "file": "scripts/probe",
-          "old": "                if outcome != CAUGHT:\n                    break",
-          "new": "                if False:\n                    break"
+          "old": "                    if outcome != CAUGHT:\n                        break",
+          "new": "                    if False:\n                        break"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_probe.py::test_a_survived_probe_stops_the_remaining_probes"
@@ -1314,6 +1313,171 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_blocks_when_a_required_review_is_absent_or_not_success"
+    },
+    {
+      "name": "verdict accepts a non-all probe scope",
+      "edits": [
+        {
+          "file": "scripts/verdict",
+          "old": "    if probes[\"scope\"] != \"all\":\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_verdict.py::test_the_writer_and_reader_refuse_non_all_probe_scope"
+    },
+    {
+      "name": "merge-verdict accepts a non-all probe scope",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "        if scope != \"all\":\n",
+          "new": "        if False:\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_rejects_non_all_probe_scope"
+    },
+    {
+      "name": "gate-protected accepts an empty sy_only_words entry",
+      "edits": [
+        {
+          "file": "scripts/gate-protected",
+          "old": "            if not isinstance(item, str) or not WORD_RE.match(item):\n                raise ValueError(f\"sy_only_words entries must be valid words, got {item!r}\")\n",
+          "new": "            if not isinstance(item, str):\n                continue\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_sy_only_words_rejects_empty_and_invalid_entries"
+    },
+    {
+      "name": "kit-config accepts an empty sy_only_words entry",
+      "edits": [
+        {
+          "file": "scripts/kit-config",
+          "old": "        elif isinstance(item, str) and WORD_RE.match(item):\n",
+          "new": "        elif isinstance(item, str):\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_sy_only_words_rejects_empty_and_invalid_entries"
+    },
+    {
+      "name": "gate-protected compiles an empty sy_only_words list",
+      "edits": [
+        {
+          "file": "scripts/gate-protected",
+          "old": "    if not words:\n        return None\n",
+          "new": "    if False:\n        return None\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_sy_only_words_matches_unicode_folds_and_empty_list_matches_nothing"
+    },
+    {
+      "name": "gate merge ignores cursor app.id",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "[ \"$name\" = \"$want_name\" ] && [ \"$app\" = \"$want_app\" ] && [ \"$app_id\" = \"$want_app_id\" ] || continue",
+          "new": "[ \"$name\" = \"$want_name\" ] && [ \"$app\" = \"$want_app\" ] || continue"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_a_required_review_must_succeed"
+    },
+    {
+      "name": "merge-verdict ignores cursor app.id",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "            found = latest_with_id.get((req[\"name\"], req[\"app\"], req_app_id))\n",
+          "new": "            found = latest_by_app.get((req[\"name\"], req[\"app\"]))\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_requires_cursor_app_id_1210556"
+    },
+    {
+      "name": "gate merge ignores check-runs total_count mismatch",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "if len(runs) != expected:\n    sys.exit(f\"check-runs total_count mismatch: expected {expected}, got {len(runs)}\")\n",
+          "new": "if False:\n    sys.exit(\"unused\")\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_probes.py::test_gate_merge_refuses_check_runs_total_count_mismatch"
+    },
+    {
+      "name": "merge-verdict ignores check-runs total_count mismatch",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "    if len(runs) != expected_total:\n",
+          "new": "    if False:\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_checks_total_count_paginates_and_pins_gh_host"
+    },
+    {
+      "name": "gate merge skips a missing Bugbot success",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "$'Cursor Bugbot\\tcursor\\t1210556' ",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_a_required_review_must_succeed"
+    },
+    {
+      "name": "gate merge skips a missing Security Reviewer success",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": " $'Cursor Security Agent: Security Reviewer\\tcursor\\t1210556'",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_a_required_review_must_succeed"
+    },
+    {
+      "name": "gate drops GH_HOST pin",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "export GH_HOST=github.com\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_probes.py::test_gate_merge_paginates_check_runs_and_pins_gh_host"
+    },
+    {
+      "name": "merge-verdict drops GH_HOST pin",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "        env=os.environ | {\"GH_HOST\": GH_HOST},\n",
+          "new": "        env=os.environ,\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_checks_total_count_paginates_and_pins_gh_host"
+    },
+    {
+      "name": "gitleaks misses pinned venv binary",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "\"$root/.venv/bin/gitleaks\" ",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_gitleaks_uses_pinned_venv_binary_without_downloading"
+    },
+    {
+      "name": "gitleaks download ignores sha256 failure under set +e",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "echo \"$sum  $dir/g.tgz\" | sha256 -c - >/dev/null || { rm -rf \"$dir\"; return 1; }",
+          "new": "echo \"$sum  $dir/g.tgz\" | sha256 -c - >/dev/null"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_ensure_gitleaks_fails_closed_when_called_under_set_plus_e"
     }
   ]
 }

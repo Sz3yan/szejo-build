@@ -12,8 +12,8 @@ from test_gate_probes import commit, git, write
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "verdict"
-NO_PROBES = {"total": 0, "caught": 0, "survived": 0, "stale": 0}
-TWO_PROBES = {"total": 2, "caught": 2, "survived": 0, "stale": 0}
+NO_PROBES = {"scope": "all", "total": 0, "caught": 0, "survived": 0, "stale": 0}
+TWO_PROBES = {"scope": "all", "total": 2, "caught": 2, "survived": 0, "stale": 0}
 GATE_STEPS = ("gate-checks", "secrets", "probes")
 
 
@@ -117,10 +117,15 @@ def test_a_missing_field_is_rejected(repo: Path, missing: str) -> None:
         {"steps": also("partial")},
         {"kind": "other"},
         {"probes": NO_PROBES},
-        {"probes": {"total": 1, "caught": 0, "survived": 1, "stale": 0}},
-        {"probes": {"total": 1, "caught": 0, "survived": 0, "stale": 1}},
-        {"probes": {"total": 2, "caught": 1, "survived": 0, "stale": 0}},
-        {"probes": {"total": 0, "caught": 0, "survived": 0}},
+        {"probes": {"scope": "affected", "total": 2, "caught": 2, "survived": 0, "stale": 0}},
+        {"probes": {"scope": "base", "total": 2, "caught": 2, "survived": 0, "stale": 0}},
+        {"probes": {"scope": "only", "total": 2, "caught": 2, "survived": 0, "stale": 0}},
+        {"probes": {"scope": "bad", "total": 2, "caught": 2, "survived": 0, "stale": 0}},
+        {"probes": {"total": 2, "caught": 2, "survived": 0, "stale": 0}},
+        {"probes": {"scope": "all", "total": 1, "caught": 0, "survived": 1, "stale": 0}},
+        {"probes": {"scope": "all", "total": 1, "caught": 0, "survived": 0, "stale": 1}},
+        {"probes": {"scope": "all", "total": 2, "caught": 1, "survived": 0, "stale": 0}},
+        {"probes": {"scope": "all", "total": 0, "caught": 0, "survived": 0}},
         {"merge_class": "sy-only"},
         {"merge_class": "anything"},
         {"verdict": "PASSED"},
@@ -189,7 +194,7 @@ def writer(
     )
 
 
-def probe_report(repo: Path, content: dict[str, int] = TWO_PROBES) -> str:
+def probe_report(repo: Path, content: dict[str, Any] = TWO_PROBES) -> str:
     path = repo.parent / "probes.json"
     path.write_text(json.dumps(content))
     return str(path)
@@ -270,11 +275,38 @@ def test_the_writer_refuses_a_gate_pass_without_a_step(repo: Path, missing: str)
 
 @pytest.mark.parametrize("probes", [None, NO_PROBES])
 def test_the_writer_refuses_a_gate_pass_without_probes(
-    repo: Path, probes: dict[str, int] | None
+    repo: Path, probes: dict[str, Any] | None
 ) -> None:
     extra = ("--probes", probe_report(repo, probes)) if probes else ()
     refused(writer(repo, *extra), "probes.total above 0")
     assert not (repo.parent / "out.json").exists()
+
+
+@pytest.mark.parametrize("scope", ["affected", "base", "only"])
+def test_the_writer_and_reader_refuse_non_all_probe_scope(repo: Path, scope: str) -> None:
+    partial = {"scope": scope, "total": 2, "caught": 2, "survived": 0, "stale": 0}
+    refused(writer(repo, "--probes", probe_report(repo, partial)), "probes.scope 'all'")
+    assert not (repo.parent / "out.json").exists()
+    refused(read(repo, document(repo, probes=partial)), "probes.scope 'all'")
+
+
+def test_verdict_requires_probe_total_to_match_head_probes_json(repo: Path) -> None:
+    probes_doc = {
+        "full_on": [],
+        "probes": [
+            {"name": "p1", "edits": [{"file": "a", "old": "1", "new": "2"}], "test": "pytest a.py"},
+            {"name": "p2", "edits": [{"file": "a", "old": "1", "new": "2"}], "test": "pytest a.py"},
+            {"name": "p3", "edits": [{"file": "a", "old": "1", "new": "2"}], "test": "pytest a.py"},
+        ],
+    }
+    write(repo, "probes.json", json.dumps(probes_doc))
+    commit(repo, "add probes.json")
+    short = {"scope": "all", "total": 2, "caught": 2, "survived": 0, "stale": 0}
+    refused(writer(repo, "--probes", probe_report(repo, short)), "all 3 probes")
+    refused(read(repo, document(repo, probes=short)), "all 3 probes")
+    full = {"scope": "all", "total": 3, "caught": 3, "survived": 0, "stale": 0}
+    assert writer(repo, "--probes", probe_report(repo, full)).returncode == 0
+    assert read(repo, document(repo, probes=full)).returncode == 0
 
 
 def test_the_writer_records_a_failed_gate_run_that_stopped_early(repo: Path) -> None:
@@ -284,7 +316,7 @@ def test_the_writer_records_a_failed_gate_run_that_stopped_early(repo: Path) -> 
 
 
 @pytest.mark.parametrize("probes", [TWO_PROBES, NO_PROBES])
-def test_a_verify_verdict_is_never_mergeable(repo: Path, probes: dict[str, int]) -> None:
+def test_a_verify_verdict_is_never_mergeable(repo: Path, probes: dict[str, Any]) -> None:
     result = writer(
         repo,
         "--kind",

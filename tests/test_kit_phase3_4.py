@@ -54,7 +54,9 @@ def git(cwd: Path, *args: str) -> str:
     ).stdout.strip()
 
 
-def write_valid_gate_verdict(path: Path, head: str, *, skipped: int = 0, survived: int = 0) -> None:
+def write_valid_gate_verdict(
+    path: Path, head: str, *, skipped: int = 0, survived: int = 0, scope: str = "all"
+) -> None:
     doc = {
         "schema": "szejo.verdict",
         "version": 1,
@@ -68,7 +70,13 @@ def write_valid_gate_verdict(path: Path, head: str, *, skipped: int = 0, survive
             {"name": "probes", "result": "passed"},
         ],
         "skipped": skipped,
-        "probes": {"total": 5, "caught": 5 - survived, "survived": survived, "stale": 0},
+        "probes": {
+            "scope": scope,
+            "total": 5,
+            "caught": 5 - survived,
+            "survived": survived,
+            "stale": 0,
+        },
         "merge_class": "auto-mergeable",
         "verdict": "VERIFIED" if skipped == 0 and survived == 0 else "FAILED",
     }
@@ -204,13 +212,13 @@ def test_merge_verdict_enforces_strict_success_exact_head_and_zero_skips(tmp_pat
                         "name": "Cursor Bugbot",
                         "status": "completed",
                         "conclusion": "success",
-                        "app": {"slug": "cursor"},
+                        "app": {"slug": "cursor", "id": 1210556},
                     },
                     {
                         "name": "Cursor Security Agent: Security Reviewer",
                         "status": "completed",
                         "conclusion": "success",
-                        "app": {"slug": "cursor"},
+                        "app": {"slug": "cursor", "id": 1210556},
                     },
                 ]
             }
@@ -267,7 +275,7 @@ def test_merge_verdict_enforces_strict_success_exact_head_and_zero_skips(tmp_pat
                         "name": "Cursor Bugbot",
                         "status": "completed",
                         "conclusion": "success",
-                        "app": {"slug": "cursor"},
+                        "app": {"slug": "cursor", "id": 1210556},
                     },
                     {
                         "name": "Graphify",
@@ -279,7 +287,7 @@ def test_merge_verdict_enforces_strict_success_exact_head_and_zero_skips(tmp_pat
                         "name": "Cursor Security Agent: Security Reviewer",
                         "status": "completed",
                         "conclusion": "success",
-                        "app": {"slug": "cursor"},
+                        "app": {"slug": "cursor", "id": 1210556},
                     },
                 ]
             }
@@ -740,14 +748,21 @@ SECURITY = "Cursor Security Agent: Security Reviewer"
 
 
 def check_run(
-    name: str, app: str = "cursor", conclusion: str = "success", run_id: int = 1
+    name: str,
+    app: str = "cursor",
+    conclusion: str = "success",
+    run_id: int = 1,
+    app_id: int | None = 1210556,
 ) -> dict[str, Any]:
+    app_obj: dict[str, Any] = {"slug": app}
+    if app_id is not None:
+        app_obj["id"] = app_id
     return {
         "id": run_id,
         "name": name,
         "status": "completed",
         "conclusion": conclusion,
-        "app": {"slug": app},
+        "app": app_obj,
     }
 
 
@@ -772,7 +787,7 @@ def written_verdict(tmp_path: Path, merge_class: str) -> tuple[Path, str]:
         "base",
     )
     (tmp_path / "junit.xml").write_text('<testsuite tests="1" skipped="0"/>', encoding="utf-8")
-    probes = {"total": 1, "caught": 1, "survived": 0, "stale": 0}
+    probes = {"scope": "all", "total": 1, "caught": 1, "survived": 0, "stale": 0}
     (tmp_path / "probes.json").write_text(json.dumps(probes), encoding="utf-8")
     out = tmp_path / f"verdict-{merge_class}.json"
     steps = [f"--step={name}=passed" for name in ("gate-checks", "secrets", "probes")]
@@ -1329,3 +1344,192 @@ def test_deploy_smoke_refuses_a_body_expectation_that_is_not_a_string(
     assert result.returncode == 1
     assert "expect_body_contains must be a string" in result.stderr
     assert result.stdout == ""
+
+
+@pytest.mark.parametrize("bad_scope", ["affected", "base", "only", "", None])
+def test_merge_verdict_rejects_non_all_probe_scope(tmp_path: Path, bad_scope: str | None) -> None:
+    gate = tmp_path / "verdict.json"
+    write_valid_gate_verdict(gate, HEAD_A)
+    doc = json.loads(gate.read_text(encoding="utf-8"))
+    if bad_scope is None:
+        del doc["probes"]["scope"]
+    else:
+        doc["probes"]["scope"] = bad_scope
+    gate.write_text(json.dumps(doc), encoding="utf-8")
+    code, merged = merge_verdict(tmp_path, gate, HEAD_A, *approve(HEAD_A))
+    assert (code, merged["status"], merged["merge_ready"]) == (1, "blocked", False)
+    assert any("probes.scope" in reason for reason in merged["reasons"])
+
+
+@pytest.mark.parametrize("bad_app_id", [999999, None])
+def test_merge_verdict_requires_cursor_app_id_1210556(
+    tmp_path: Path, bad_app_id: int | None
+) -> None:
+    gate = tmp_path / "verdict.json"
+    write_valid_gate_verdict(gate, HEAD_A)
+    runs = [
+        check_run("Cursor Bugbot", app="cursor", app_id=bad_app_id),
+        check_run(SECURITY, app="cursor", app_id=1210556),
+    ]
+    code, doc = merge_verdict(tmp_path, gate, HEAD_A, *approve(HEAD_A), runs=runs)
+    assert (code, doc["status"], doc["merge_ready"]) == (1, "blocked", False)
+    assert "required check Cursor Bugbot from app cursor has not reported on HEAD" in doc["reasons"]
+
+
+def test_merge_verdict_checks_total_count_paginates_and_pins_gh_host(tmp_path: Path) -> None:
+    gate = tmp_path / "verdict.json"
+    write_valid_gate_verdict(gate, HEAD_A)
+    bad_checks = tmp_path / "bad-checks.json"
+    bad_checks.write_text(
+        json.dumps({"total_count": 5, "check_runs": CURSOR_RUNS}), encoding="utf-8"
+    )
+    bad = run_script(
+        "merge-verdict",
+        "--repo",
+        "Sz3yan/szejo-build",
+        "--head",
+        HEAD_A,
+        "--gate-verdict",
+        str(gate),
+        "--checks-json",
+        str(bad_checks),
+        *approve(HEAD_A),
+    )
+    assert bad.returncode == 1
+    assert "total_count mismatch" in bad.stderr
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "gh.log"
+    gh_stub = bin_dir / "gh"
+    page1 = json.dumps({"total_count": 2, "check_runs": [CURSOR_RUNS[0]]})
+    page2 = json.dumps({"total_count": 2, "check_runs": [CURSOR_RUNS[1]]})
+    gh_stub.write_text(
+        "#!/bin/sh\n"
+        f'printf "GH_HOST=%s %s\\n" "$GH_HOST" "$*" >> "{log}"\n'
+        f"printf '%s\\n%s\\n' '{page1}' '{page2}'\n",
+        encoding="utf-8",
+    )
+    gh_stub.chmod(0o755)
+    env = {
+        "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
+        "GH_HOST": "evil.example.com",
+    }
+    ok = run_script(
+        "merge-verdict",
+        "--repo",
+        "Sz3yan/szejo-build",
+        "--head",
+        HEAD_A,
+        "--gate-verdict",
+        str(gate),
+        *approve(HEAD_A),
+        env=env,
+    )
+    assert ok.returncode == 0, ok.stderr
+    assert json.loads(ok.stdout)["merge_ready"] is True
+    logged = log.read_text(encoding="utf-8")
+    assert "GH_HOST=github.com " in logged
+    assert "--paginate" in logged
+
+    gh_stub.write_text(
+        "#!/bin/sh\n"
+        f"printf '%s\\n' '{json.dumps({'total_count': 3, 'check_runs': [CURSOR_RUNS[0]]})}'\n",
+        encoding="utf-8",
+    )
+    truncated = run_script(
+        "merge-verdict",
+        "--repo",
+        "Sz3yan/szejo-build",
+        "--head",
+        HEAD_A,
+        "--gate-verdict",
+        str(gate),
+        *approve(HEAD_A),
+        env=env,
+    )
+    assert truncated.returncode == 1
+    assert "total_count mismatch" in truncated.stderr
+
+
+@pytest.mark.parametrize("bad_words", [[""], ["secret", ""], ["bad word"], "secret"])
+def test_sy_only_words_rejects_empty_and_invalid_entries(tmp_path: Path, bad_words: object) -> None:
+    cfg = tmp_path / "kit.json"
+    cfg.write_text(json.dumps({"sy_only_words": bad_words}), encoding="utf-8")
+    res = run_script("kit-config", "validate", "--file", str(cfg))
+    assert res.returncode == 1
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "Test")
+    git(repo, "config", "user.email", "test")
+    (repo / ".szejo").mkdir()
+    (repo / ".szejo" / "kit.json").write_text(
+        json.dumps({"sy_only_words": bad_words}), encoding="utf-8"
+    )
+    (repo / "src").mkdir()
+    (repo / "src" / "plain.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "base")
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / "src" / "plain.py").write_text("x = 2\n", encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "change")
+    head = git(repo, "rev-parse", "HEAD")
+    checked = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "gate-protected"), base, head],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert checked.returncode != 0
+
+
+def test_sy_only_words_matches_unicode_folds_and_empty_list_matches_nothing(
+    tmp_path: Path,
+) -> None:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git(repo, "init", "-q")
+    git(repo, "config", "user.name", "Test")
+    git(repo, "config", "user.email", "test")
+    (repo / ".szejo").mkdir()
+    (repo / ".szejo" / "kit.json").write_text(json.dumps({"sy_only_words": []}), encoding="utf-8")
+    (repo / "src").mkdir()
+    (repo / "src" / "plain.py").write_text("x = 1\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "base")
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / "src" / "plain.py").write_text("x = 2\n", encoding="utf-8")
+    git(repo, "commit", "-q", "-am", "plain change")
+    head = git(repo, "rev-parse", "HEAD")
+    empty_res = subprocess.run(
+        [sys.executable, str(ROOT / "scripts" / "gate-protected"), base, head],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert empty_res.returncode == 0, empty_res.stdout + empty_res.stderr
+
+    (repo / ".szejo" / "kit.json").write_text(
+        json.dumps({"sy_only_words": ["secret", "oidc"]}), encoding="utf-8"
+    )
+    git(repo, "commit", "-q", "-am", "add sy_only_words")
+    base2 = git(repo, "rev-parse", "HEAD")
+    for name in ("src/\u017fecret.py", "src/o\u0130dc_client.py"):
+        (repo / name).write_text("x = 1\n", encoding="utf-8")
+        git(repo, "add", name)
+        git(repo, "commit", "-q", "-m", f"add {name}")
+        cur = git(repo, "rev-parse", "HEAD")
+        res = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "gate-protected"), base2, cur],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert res.returncode == 3, f"{name}: {res.stdout + res.stderr}"
+        assert "sy-only path changed:" in res.stdout
+        git(repo, "reset", "--hard", "-q", base2)

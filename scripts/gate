@@ -2,6 +2,7 @@
 set -euo pipefail
 unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 export PYTHONSAFEPATH=1
+export GH_HOST=github.com
 
 GITLEAKS_VERSION=8.30.1
 CONTEXT=local-gate
@@ -62,7 +63,7 @@ pinned_gitleaks() {
 
 ensure_gitleaks() {
   local found
-  for found in "$(command -v gitleaks || true)" "$HOME/.local/bin/gitleaks"; do
+  for found in "$root/.venv/bin/gitleaks" "$(command -v gitleaks || true)" "$HOME/.local/bin/gitleaks"; do
     if pinned_gitleaks "$found"; then
       gitleaks_bin=$(cd "$(dirname "$found")" && pwd)/gitleaks
       return
@@ -77,12 +78,12 @@ ensure_gitleaks() {
     darwin_x64) sum=dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709 ;;
     darwin_arm64) sum=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
   esac
-  dir=$(mktemp -d)
-  curl -fsSL -o "$dir/g.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${os}_${arch}.tar.gz"
-  echo "$sum  $dir/g.tgz" | sha256 -c - >/dev/null
-  tar -xzf "$dir/g.tgz" -C "$dir" gitleaks
-  mkdir -p "$HOME/.local/bin"
-  install -m 0755 "$dir/gitleaks" "$HOME/.local/bin/gitleaks"
+  dir=$(mktemp -d) || return 1
+  curl -fsSL -o "$dir/g.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${os}_${arch}.tar.gz" || { local c=$?; rm -rf "$dir"; return "$c"; }
+  echo "$sum  $dir/g.tgz" | sha256 -c - >/dev/null || { rm -rf "$dir"; return 1; }
+  tar -xzf "$dir/g.tgz" -C "$dir" gitleaks || { rm -rf "$dir"; return 1; }
+  mkdir -p "$HOME/.local/bin" || { rm -rf "$dir"; return 1; }
+  install -m 0755 "$dir/gitleaks" "$HOME/.local/bin/gitleaks" || { rm -rf "$dir"; return 1; }
   rm -rf "$dir"
   if ! pinned_gitleaks "$HOME/.local/bin/gitleaks"; then
     echo "gate: the downloaded gitleaks binary does not have the pinned sha256" >&2
@@ -206,8 +207,11 @@ merge_class_of_head() {
 write_verdict() {
   local class probes=()
   class=$(merge_class_of_head) || return 1
-  if [ -f "$report" ] || [[ " ${steps[*]} " == *" probes=passed "* ]]; then
-    probes=(--probes "$report")
+  if [ -f "$fresh_report" ] || [[ " ${steps[*]} " == *" probes=passed "* ]]; then
+    if [ -f "$fresh_report" ]; then
+      cp "$fresh_report" "$report"
+    fi
+    probes=(--probes "$fresh_report")
   fi
   scripts/verdict write --out "$verdict_file" --base "origin/${default_branch}" --head "$head" \
     --junit "$junit" --merge-class "$class" "${probes[@]}" "${steps[@]}"
@@ -223,23 +227,27 @@ gate_step() {
   if [ "$code" -ne 0 ]; then
     steps+=(--step "${name}=failed")
     write_verdict || echo "gate: could not write ${verdict_file}" >&2
+    rm -rf "${gate_work:-}"
     exit "$code"
   fi
   steps+=(--step "${name}=passed")
 }
 
 run_gate() {
-  local head report junit steps=()
+  local head report junit gate_work fresh_report steps=()
   report=$(git rev-parse --git-path gate-probes.json)
   junit=$(git rev-parse --git-path gate-junit.xml)
   rm -f "$stamp" "$verdict_file" "$report" "$junit"
   no_stray_makefile || exit 1
   require_clean
+  gate_work=$(mktemp -d) || exit 1
+  fresh_report="$gate_work/probes.json"
   head=$(git rev-parse HEAD)
   gate_step gate-checks make -f Makefile gate-checks
   gate_step secrets scan_secrets
-  gate_step probes scripts/probe --base "origin/${default_branch}" --report "$report"
-  write_verdict
+  gate_step probes scripts/probe --all --report "$fresh_report"
+  write_verdict || { rm -rf "$gate_work"; exit 1; }
+  rm -rf "$gate_work"
   stamp_value > "$stamp"
   echo "gate: passed at $(git rev-parse --short HEAD)"
 }
@@ -402,19 +410,65 @@ verify_in_clone() {
 }
 
 check_runs() {
-  gh api --paginate "repos/${repo}/commits/$1/check-runs?per_page=100" \
-    --jq '.check_runs[] | [.name, (.app.slug // "-"), .status, (.conclusion // "none"), (.output.title // "")] | @tsv'
+  local raw
+  raw=$(gh api --paginate "repos/${repo}/commits/$1/check-runs?per_page=100") || return 1
+  python3 -I -c '
+import json, sys
+text = sys.stdin.read()
+decoder = json.JSONDecoder()
+pos, size = 0, len(text)
+runs = []
+expected = None
+pages = 0
+while pos < size:
+    while pos < size and text[pos].isspace():
+        pos += 1
+    if pos >= size:
+        break
+    page, pos = decoder.raw_decode(text, pos)
+    if not isinstance(page, dict):
+        sys.exit("check-runs page is not an object")
+    total = page.get("total_count")
+    chunk = page.get("check_runs")
+    if type(total) is not int or total < 0 or not isinstance(chunk, list):
+        sys.exit("check-runs page missing valid total_count or check_runs")
+    if expected is None:
+        expected = total
+    elif total != expected:
+        sys.exit(f"inconsistent check-runs total_count: {expected} vs {total}")
+    runs.extend(chunk)
+    pages += 1
+if pages == 0 or expected is None:
+    sys.exit("empty check-runs response")
+if len(runs) != expected:
+    sys.exit(f"check-runs total_count mismatch: expected {expected}, got {len(runs)}")
+for run in runs:
+    app = run.get("app") if isinstance(run.get("app"), dict) else {}
+    slug = app.get("slug") or "-"
+    app_id = str(app["id"]) if type(app.get("id")) is int else "-"
+    output = run.get("output") if isinstance(run.get("output"), dict) else {}
+    title = (output.get("title") or "").replace("\t", " ").replace("\n", " ")
+    fields = [
+        str(run.get("name") or ""),
+        str(slug),
+        app_id,
+        str(run.get("status") or ""),
+        str(run.get("conclusion") or "none"),
+        title,
+    ]
+    print("\t".join(fields))
+' <<<"$raw"
 }
 
 required_review_checks() {
-  printf '%s\n' $'Cursor Bugbot\tcursor' $'Cursor Security Agent: Security Reviewer\tcursor'
+  printf '%s\n' $'Cursor Bugbot\tcursor\t1210556' $'Cursor Security Agent: Security Reviewer\tcursor\t1210556'
 }
 
 required_review_state() {
-  local runs=$1 want_name=$2 want_app=$3
-  local name app status conclusion title seen=no failed=""
-  while IFS=$'\t' read -r name app status conclusion title; do
-    [ "$name" = "$want_name" ] && [ "$app" = "$want_app" ] || continue
+  local runs=$1 want_name=$2 want_app=$3 want_app_id=$4
+  local name app app_id status conclusion title seen=no failed=""
+  while IFS=$'\t' read -r name app app_id status conclusion title; do
+    [ "$name" = "$want_name" ] && [ "$app" = "$want_app" ] && [ "$app_id" = "$want_app_id" ] || continue
     seen=yes
     if [ "$status" != "completed" ]; then
       echo "is ${status}"
@@ -434,10 +488,10 @@ required_review_state() {
 }
 
 require_review_checks() {
-  local sha=$1 runs=$2 name app state
-  while IFS=$'\t' read -r name app; do
+  local sha=$1 runs=$2 name app app_id state
+  while IFS=$'\t' read -r name app app_id; do
     [ -n "$name" ] || continue
-    state=$(required_review_state "$runs" "$name" "$app")
+    state=$(required_review_state "$runs" "$name" "$app" "$app_id")
     if [ "$state" = success ]; then
       continue
     fi
@@ -452,13 +506,13 @@ require_review_checks() {
 
 wait_for_checks() {
   local sha=$1 interval=15 timeout=1800
-  local polls=0 started=$SECONDS runs pending name app status conclusion title found state
+  local polls=0 started=$SECONDS runs pending name app app_id status conclusion title found state
   while :; do
     runs=$(check_runs "$sha") || { echo "gate: could not read the check runs on ${sha:0:7}" >&2; return 1; }
     polls=$((polls + 1))
     pending=""
     found=0
-    while IFS=$'\t' read -r name app status conclusion title; do
+    while IFS=$'\t' read -r name app app_id status conclusion title; do
       [ -n "$name" ] || continue
       found=$((found + 1))
       if [ "$status" != "completed" ]; then
@@ -471,9 +525,9 @@ wait_for_checks() {
       esac
     done <<<"$runs"
     if [ "$found" -gt 0 ]; then
-      while IFS=$'\t' read -r name app; do
+      while IFS=$'\t' read -r name app app_id; do
         [ -n "$name" ] || continue
-        state=$(required_review_state "$runs" "$name" "$app")
+        state=$(required_review_state "$runs" "$name" "$app" "$app_id")
         if [ "$state" = missing ] || [[ $state == is\ * ]]; then
           pending+="${pending:+, }${name}"
         fi
@@ -588,7 +642,10 @@ ship_pr() {
 case "${1:-}" in
   run) run_gate ;;
   secrets) scan_secrets ;;
-  gitleaks) ensure_gitleaks ;;
+  gitleaks)
+    ensure_gitleaks || exit $?
+    printf '%s\n' "$gitleaks_bin"
+    ;;
   status) post_status ;;
   verify) verify_pr "${2:?usage: gate verify <pr-number>}" ;;
   merge) merge_pr "${2:?usage: gate merge <pr-number>}" ;;

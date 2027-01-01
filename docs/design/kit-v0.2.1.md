@@ -8,7 +8,7 @@ Make inner-loop iteration fast without changing any trust boundary. Hard invaria
 - **1. `--affected` inner loop (`probes.json`, `scripts/probe`, `scripts/verdict`, `scripts/merge-verdict`)**:
   - Remove `"tests/**"` from `probes.json` `full_on` (keep `*conftest.py`) and drop the hardcoded `is_test()` full-probe trigger in `--affected` so test-only edits run only affected tests and `watched(probe)` matches.
   - `--affected` prints `SCOPE: affected (inner loop only — NOT merge evidence)`, writes `"scope": "affected"`, never writes `.git/local-gate-pass`, never posts `local-gate`, and never writes a `kind == "gate"` verdict.
-  - Full gate (`scripts/gate run`) runs serial `scripts/probe --all` unconditionally before every push, in CI, and in DR DOOM's review, writing `probes.scope = "all"`. `verdict` and `merge-verdict` require `kind == "gate"`, `probes.scope == "all"`, `probes.total == len(HEAD:probes.json)`, and `skipped == 0`. No env var narrows `scripts/gate run`.
+  - The full gate with every probe (`scripts/gate run`, running serial `scripts/probe --all`) is the only thing that can write `.git/local-gate-pass`, and pre-push accepts only a stamp written by a full run for that commit. `verdict` and `merge-verdict` require `kind == "gate"`, `probes.scope == "all"`, `probes.total == len(HEAD:probes.json)`, and `skipped == 0`. No env var narrows `scripts/gate run`.
 - **2. Probe accounting invariants (`scripts/probe`)**:
   - Anchor (`edit["old"]`) not found exactly once (or `old == new`) counts as `STALE`, never `CAUGHT`.
   - Serial early-stop (`scripts/probe:943-944`) stays; probes that never ran after early-stop or cancellation count as `STALE` so `total == caught + survived + stale == len(probes)` always holds, and `exit 0` requires `caught == len(probes)` and `survived == stale == 0`.
@@ -16,7 +16,7 @@ Make inner-loop iteration fast without changing any trust boundary. Hard invaria
 - **3. Carry-overs (`scripts/gate`, `scripts/merge-verdict`, `scripts/kit-config`)**:
   - Pin `GH_HOST=github.com`; match Bugbot and Security Reviewer on both `app.slug == "cursor"` and `app.id == 1210556`; fetch check-runs with `--paginate` and assert `len(collected) == total_count`.
   - Reject empty `sy_only_words` entries (non-empty `[a-z0-9_-]+` only) while compiling as `re.compile("|".join(re.escape(w) for w in sy_only_words), re.IGNORECASE)` with unit tests for Unicode folds `ſecret` and `oİdc`.
-- **Timing (measured on 4-vCPU host in `szejo-build`, 114 probes, static checks `4.3s`)**: inner-loop test edits drop from **~9–10 min** (forced full probes via `tests/**`) to **5–15s** (>95% saved per edit), and `GIT_CONFIG_GLOBAL=/dev/null` removes global `commit.gpgsign=true` stalls (9 probes dropped from 223.5s to ~38s). Full gate duration stays unchanged (**~9.5 min**).
+- **Timing (measured on 4-vCPU host in `szejo-build`, 114 probes, static checks `4.3s`)**: inner-loop test edits drop from **~9–10 min** (forced full probes via `tests/**`) to an estimated **5–15s** (>95% saved per edit), and `GIT_CONFIG_GLOBAL=/dev/null` removes global `commit.gpgsign=true` stalls (9 probes dropped from 223.5s to ~38s). Full gate duration stays unchanged (**~9.5 min**). Nothing from line 23 onward is part of `kit-v0.2.1`.
 
 ---
 

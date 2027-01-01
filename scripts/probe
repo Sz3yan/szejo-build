@@ -6,6 +6,7 @@ import fnmatch
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
 import tempfile
@@ -205,7 +206,11 @@ class ProbeError(Exception):
 
 def clean_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if not k.startswith(DROPPED_ENV)}
-    return env | {"PYTHONDONTWRITEBYTECODE": "1"}
+    return env | {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "GIT_CONFIG_GLOBAL": "/dev/null",
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
 
 
 def git(repo: Path, *args: str) -> str:
@@ -862,15 +867,40 @@ def watched(probe: dict[str, Any]) -> set[str]:
 
 
 def select(
-    probes: list[dict[str, Any]], full_on: list[str], changed: list[str]
+    probes: list[dict[str, Any]],
+    full_on: list[str],
+    changed: list[str],
+    *,
+    full_on_tests: bool = True,
 ) -> list[dict[str, Any]]:
     patterns = [*ALWAYS_FULL, *full_on]
     if any(
-        is_test(path) or any(fnmatch.fnmatch(path, pattern) for pattern in patterns)
+        (full_on_tests and is_test(path))
+        or any(fnmatch.fnmatch(path, pattern) for pattern in patterns)
         for path in changed
     ):
         return probes
     return [probe for probe in probes if watched(probe) & set(changed)] or probes
+
+
+FORBIDDEN_AFFECTED_NAMES = frozenset({"gate-probes.json", "verdict.json", "local-gate-pass"})
+
+
+def validate_affected_report_path(repo: Path, report_path: Path) -> None:
+    resolved = report_path.resolve()
+    git_dir = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-dir").strip()).resolve()
+    common_dir = Path(
+        git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    ).resolve()
+    for protected in (git_dir, common_dir):
+        if resolved == protected or protected in resolved.parents:
+            raise ProbeError(
+                f"--affected may not write its report inside git metadata: {report_path}"
+            )
+    if resolved.name in FORBIDDEN_AFFECTED_NAMES:
+        raise ProbeError(
+            f"--affected may not write to {resolved.name}; use a separate report path"
+        )
 
 
 def run_test(command: str, tree: Path) -> tuple[int | None, str]:
@@ -923,28 +953,52 @@ def run_probe(probe: dict[str, Any], tree: Path, clean: dict[str, str]) -> tuple
     return STALE, f"the test command did not run its tests (exit {code}): {detail}"
 
 
-def run_all(repo: Path, probes: list[dict[str, Any]]) -> dict[str, int]:
-    report = {"total": len(probes), "caught": 0, "survived": 0, "stale": 0}
+def run_all(
+    repo: Path, probes: list[dict[str, Any]], scope: str = "all"
+) -> dict[str, Any]:
+    report: dict[str, Any] = {
+        "scope": scope,
+        "total": len(probes),
+        "caught": 0,
+        "survived": 0,
+        "stale": 0,
+    }
     if not probes:
         raise ProbeError("no probes to run, so nothing is proven")
-    with tempfile.TemporaryDirectory(prefix="szejo-probe-") as folder:
-        tree = Path(folder) / "tree"
-        git(repo, "worktree", "add", "--quiet", "--detach", str(tree), "HEAD")
-        try:
-            clean: dict[str, str] = {}
-            for probe in probes:
-                started = time.monotonic()
-                outcome, detail = run_probe(probe, tree, clean)
-                git(tree, "checkout", "--quiet", "--", ".")
-                git(tree, "clean", "--quiet", "-fd")
-                report[outcome.lower()] += 1
-                seconds = time.monotonic() - started
-                print(f"{outcome:<8} {probe['name']} ({seconds:.0f}s): {detail}", flush=True)
-                if outcome != CAUGHT:
-                    break
-        finally:
-            git(repo, "worktree", "remove", "--force", str(tree))
-    report["total"] = report["caught"] + report["survived"] + report["stale"]
+
+    def on_terminate(_signum: int, _frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    previous_handler = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, on_terminate)
+    completed = 0
+    try:
+        with tempfile.TemporaryDirectory(prefix="szejo-probe-") as folder:
+            tree = Path(folder) / "tree"
+            git(repo, "worktree", "add", "--quiet", "--detach", str(tree), "HEAD")
+            try:
+                clean: dict[str, str] = {}
+                for probe in probes:
+                    started = time.monotonic()
+                    outcome, detail = run_probe(probe, tree, clean)
+                    git(tree, "checkout", "--quiet", "--", ".")
+                    git(tree, "clean", "--quiet", "-fd")
+                    report[outcome.lower()] += 1
+                    completed += 1
+                    seconds = time.monotonic() - started
+                    print(f"{outcome:<8} {probe['name']} ({seconds:.0f}s): {detail}", flush=True)
+                    if outcome != CAUGHT:
+                        break
+            except KeyboardInterrupt:
+                pass
+            finally:
+                git(repo, "worktree", "remove", "--force", str(tree))
+    finally:
+        signal.signal(signal.SIGTERM, previous_handler)
+    unrun = len(probes) - completed
+    if unrun > 0:
+        report["stale"] += unrun
+    report["total"] = len(probes)
     return report
 
 
@@ -956,6 +1010,10 @@ def main(argv: list[str]) -> int:
     scope = parser.add_mutually_exclusive_group(required=True)
     scope.add_argument("--all", action="store_true", help="run every probe")
     scope.add_argument(
+        "--affected",
+        help="inner-loop mode: run probes affected since this ref (NOT merge evidence)",
+    )
+    scope.add_argument(
         "--base", help="run the probes for the files changed since this ref, or all if none match"
     )
     scope.add_argument("--only", help="run the probes whose name contains this text")
@@ -964,20 +1022,37 @@ def main(argv: list[str]) -> int:
     try:
         repo = Path(git(Path.cwd(), "rev-parse", "--show-toplevel").strip())
         probes, full_on = load(repo)
-        if args.base:
+        if args.affected:
+            if args.report:
+                validate_affected_report_path(repo, Path(args.report))
+            probes = select(
+                probes, full_on, changed_files(repo, args.affected), full_on_tests=False
+            )
+            run_scope = "affected"
+            print("SCOPE: affected (inner loop only — NOT merge evidence)", flush=True)
+        elif args.base:
             probes = select(probes, full_on, changed_files(repo, args.base))
+            run_scope = "base"
         elif args.only:
             probes = [p for p in probes if args.only.lower() in p["name"].lower()]
             if not probes:
                 raise ProbeError(f"no probe name contains {args.only!r}")
-        report = run_all(repo, probes)
+            run_scope = "only"
+        else:
+            run_scope = "all"
+        report = run_all(repo, probes, scope=run_scope)
     except ProbeError as exc:
         print(f"probe: {exc}", file=sys.stderr)
         return 2
     if args.report:
         Path(args.report).write_text(json.dumps(report) + "\n", encoding="utf-8")
     print(f"{report['total']} probes, {report['survived']} survived, {report['stale']} stale")
-    return 1 if report["survived"] or report["stale"] else 0
+    passed = (
+        report["caught"] == report["total"]
+        and report["survived"] == 0
+        and report["stale"] == 0
+    )
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":

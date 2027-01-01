@@ -598,7 +598,6 @@ def test_gate_protected_flags_verification_skills_and_merge_class(history: Path,
 
 GH_STUB = """#!/usr/bin/env python3
 import json
-import json
 import os
 import sys
 from pathlib import Path
@@ -607,7 +606,7 @@ state = Path(os.environ["GH_STUB_STATE"])
 world = json.loads((state / "world.json").read_text())
 args = sys.argv[1:]
 with (state / "calls.log").open("a") as log:
-    log.write(" ".join(args) + "\\n")
+    log.write(f"GH_HOST={os.environ.get('GH_HOST', '')} " + " ".join(args) + "\\n")
 line = " ".join(args)
 jq = args[args.index("--jq") + 1] if "--jq" in args else ""
 if args[:2] == ["pr", "ready"] or "ready_for_review" in line:
@@ -615,8 +614,31 @@ if args[:2] == ["pr", "ready"] or "ready_for_review" in line:
 if "/check-runs" in line:
     if world["checks"] is None:
         sys.exit(1)
-    for run in world["checks"]:
-        print("\\t".join(run))
+    if "pages" in world:
+        for page in world["pages"]:
+            print(json.dumps(page))
+    else:
+        runs = []
+        for run in world["checks"]:
+            if isinstance(run, dict):
+                runs.append(run)
+            else:
+                app = {"slug": run[1]}
+                if len(run) > 5 and run[5] is not None:
+                    app["id"] = run[5]
+                elif run[1] == "cursor":
+                    app["id"] = 1210556
+                runs.append(
+                    {
+                        "name": run[0],
+                        "app": app,
+                        "status": run[2],
+                        "conclusion": None if run[3] == "none" else run[3],
+                        "output": {"title": run[4]},
+                    }
+                )
+        total = world.get("total_count", len(runs))
+        print(json.dumps({"total_count": total, "check_runs": runs}))
 elif "/statuses" in line:
     print("success")
 elif "/merge" in line:
@@ -633,7 +655,12 @@ else:
 """
 
 CHECK_WAIT = "interval=15 timeout=1800"
-PROBE_STUB = '#!/bin/sh\necho \'{"total": 1, "caught": 1, "survived": 0, "stale": 0}\' > "$4"\n'
+PROBE_STUB = (
+    "#!/bin/sh\n"
+    'while [ $# -gt 0 ]; do [ "$1" = --report ] && '
+    'echo \'{"scope": "all", "total": 1, "caught": 1, "survived": 0, "stale": 0}\' > "$2"; '
+    "shift; done\n"
+)
 PASSING_GATE_CHECKS = (
     "gate-checks:\n"
     '\t@echo \'<testsuite tests="1" skipped="0"/>\''
@@ -704,23 +731,33 @@ class MergeRun:
 
     def merge(
         self,
-        checks: list[list[str]] | None,
+        checks: list[object] | None,
         sha_at_merge: str | None = None,
         gate: str = "scripts/gate",
+        extra_world: dict[str, object] | None = None,
+        extra_env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        world = {"sha": self.sha, "sha_at_merge": sha_at_merge or self.sha, "checks": checks}
+        world: dict[str, object] = {
+            "sha": self.sha,
+            "sha_at_merge": sha_at_merge or self.sha,
+            "checks": checks,
+        }
+        if extra_world:
+            world.update(extra_world)
         (self.state / "world.json").write_text(json.dumps(world))
         inherited = {
             k: v for k, v in os.environ.items() if not k.startswith(("MAKE", "MFLAGS", "GIT_"))
         }
+        env = inherited | {
+            "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
+            "GH_STUB_STATE": str(self.state),
+        }
+        if extra_env:
+            env.update(extra_env)
         return subprocess.run(
             [gate, "merge", "7"],
             cwd=self.work,
-            env=inherited
-            | {
-                "PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}",
-                "GH_STUB_STATE": str(self.state),
-            },
+            env=env,
             capture_output=True,
             text=True,
             check=False,
@@ -884,3 +921,71 @@ def test_every_gate_protected_file_is_also_sy_only_for_merge_class() -> None:
     categories = merge["load_categories"](MERGE_CONFIG)
     waiting = {path for _, path, _ in merge["classify"](sorted(protected), categories)}
     assert sorted(protected - waiting) == []
+
+
+@pytest.mark.parametrize("bad_app_id", [999999, None])
+def test_gate_merge_refuses_wrong_or_missing_cursor_app_id(
+    ordinary_pr: MergeRun, bad_app_id: int | None
+) -> None:
+    ordinary_pr.check_wait(0, 1)
+    spoofed = {
+        "name": "Cursor Bugbot",
+        "app": {"slug": "cursor"} | ({} if bad_app_id is None else {"id": bad_app_id}),
+        "status": "completed",
+        "conclusion": "success",
+        "output": {"title": ""},
+    }
+    result = ordinary_pr.merge([PASSED, spoofed, SECURITY])
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "required review Cursor Bugbot from app cursor has not reported" in result.stderr
+    assert ordinary_pr.merge_calls() == []
+
+
+def test_gate_merge_refuses_check_runs_total_count_mismatch(ordinary_pr: MergeRun) -> None:
+    result = ordinary_pr.merge([PASSED, *REVIEWS], extra_world={"total_count": 99})
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "total_count mismatch" in result.stderr
+    assert ordinary_pr.merge_calls() == []
+
+
+def test_gate_merge_paginates_check_runs_and_pins_gh_host(ordinary_pr: MergeRun) -> None:
+    page1 = {
+        "total_count": 3,
+        "check_runs": [
+            {
+                "name": "build",
+                "app": {"slug": "github-actions", "id": 15368},
+                "status": "completed",
+                "conclusion": "success",
+                "output": {"title": ""},
+            },
+            {
+                "name": "Cursor Bugbot",
+                "app": {"slug": "cursor", "id": 1210556},
+                "status": "completed",
+                "conclusion": "success",
+                "output": {"title": ""},
+            },
+        ],
+    }
+    page2 = {
+        "total_count": 3,
+        "check_runs": [
+            {
+                "name": "Cursor Security Agent: Security Reviewer",
+                "app": {"slug": "cursor", "id": 1210556},
+                "status": "completed",
+                "conclusion": "success",
+                "output": {"title": ""},
+            }
+        ],
+    }
+    result = ordinary_pr.merge(
+        [],
+        extra_world={"pages": [page1, page2]},
+        extra_env={"GH_HOST": "evil.example.com"},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert ordinary_pr.calls()
+    assert all(call.startswith("GH_HOST=github.com ") for call in ordinary_pr.calls())
+    assert any("--paginate" in call and "/check-runs" in call for call in ordinary_pr.calls())

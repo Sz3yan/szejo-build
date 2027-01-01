@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -13,9 +14,11 @@ SCHEMA = "szejo.merge-verdict"
 VERSION = 1
 HEX_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 REQUIRED_GATE_STEPS = ("gate-checks", "secrets", "probes")
-DEFAULT_REQUIRED_CHECKS = (
-    {"name": "Cursor Bugbot", "app": "cursor"},
-    {"name": "Cursor Security Agent: Security Reviewer", "app": "cursor"},
+GH_HOST = "github.com"
+CURSOR_APP_ID = 1210556
+DEFAULT_REQUIRED_CHECKS: tuple[dict[str, Any], ...] = (
+    {"name": "Cursor Bugbot", "app": "cursor", "app_id": CURSOR_APP_ID},
+    {"name": "Cursor Security Agent: Security Reviewer", "app": "cursor", "app_id": CURSOR_APP_ID},
 )
 AUTO = "auto-mergeable"
 SY_ONLY = "sy-only"
@@ -39,6 +42,47 @@ def load_json(path: Path) -> Any:
         raise MergeVerdictError(f"cannot read {path}: {exc}") from exc
 
 
+def decode_paginated_check_runs(text: str) -> list[dict[str, Any]]:
+    decoder = json.JSONDecoder()
+    pos = 0
+    size = len(text)
+    runs: list[dict[str, Any]] = []
+    expected_total: int | None = None
+    pages = 0
+    while pos < size:
+        while pos < size and text[pos].isspace():
+            pos += 1
+        if pos >= size:
+            break
+        try:
+            page, pos = decoder.raw_decode(text, pos)
+        except ValueError as exc:
+            raise MergeVerdictError(f"invalid check-runs JSON: {exc}") from exc
+        if not isinstance(page, dict):
+            raise MergeVerdictError("each check-runs page must be a JSON object")
+        total = page.get("total_count")
+        chunk = page.get("check_runs")
+        if type(total) is not int or total < 0:
+            raise MergeVerdictError(f"check-runs page missing valid total_count: {total!r}")
+        if not isinstance(chunk, list):
+            raise MergeVerdictError("check-runs page missing check_runs list")
+        if expected_total is None:
+            expected_total = total
+        elif total != expected_total:
+            raise MergeVerdictError(
+                f"inconsistent check-runs total_count across pages: {expected_total} vs {total}"
+            )
+        runs.extend(chunk)
+        pages += 1
+    if pages == 0 or expected_total is None:
+        raise MergeVerdictError("empty check-runs response from GitHub")
+    if len(runs) != expected_total:
+        raise MergeVerdictError(
+            f"check-runs total_count mismatch: expected {expected_total}, got {len(runs)}"
+        )
+    return runs
+
+
 def fetch_check_runs(repo: str, head: str) -> list[dict[str, Any]]:
     result = subprocess.run(
         [
@@ -46,24 +90,17 @@ def fetch_check_runs(repo: str, head: str) -> list[dict[str, Any]]:
             "api",
             "--paginate",
             f"repos/{repo}/commits/{head}/check-runs?per_page=100",
-            "--jq",
-            ".check_runs",
         ],
         capture_output=True,
         text=True,
         check=False,
+        env=os.environ | {"GH_HOST": GH_HOST},
     )
     if result.returncode != 0:
-        raise MergeVerdictError(f"cannot fetch check runs for {repo}@{head[:7]}: {result.stderr.strip()}")
-    runs: list[dict[str, Any]] = []
-    for line in result.stdout.splitlines():
-        line = line.strip()
-        if not line:
-            continue
-        chunk = json.loads(line)
-        if isinstance(chunk, list):
-            runs.extend(chunk)
-    return runs
+        raise MergeVerdictError(
+            f"cannot fetch check runs for {repo}@{head[:7]}: {result.stderr.strip()}"
+        )
+    return decode_paginated_check_runs(result.stdout)
 
 
 def evaluate_gate(doc: Any, head: str) -> tuple[str, list[str], dict[str, Any]]:
@@ -90,11 +127,17 @@ def evaluate_gate(doc: Any, head: str) -> tuple[str, list[str], dict[str, Any]]:
     if not isinstance(probes, dict):
         reasons.append("gate verdict is missing probes summary")
     else:
+        scope = probes.get("scope")
+        if scope != "all":
+            reasons.append(f"gate probes.scope must be 'all', got {scope!r}")
         total = probes.get("total", 0)
+        caught = probes.get("caught", 0)
         survived = probes.get("survived", 0)
         stale = probes.get("stale", 0)
-        if not isinstance(total, int) or total <= 0:
+        if type(total) is not int or total <= 0:
             reasons.append("gate probes.total must be > 0")
+        elif type(caught) is not int or caught != total:
+            reasons.append(f"gate probes.caught ({caught}) must equal probes.total ({total})")
         if survived != 0 or stale != 0:
             reasons.append(f"gate probes had survived={survived}, stale={stale}")
     verdict = doc.get("verdict")
@@ -116,12 +159,13 @@ def evaluate_gate(doc: Any, head: str) -> tuple[str, list[str], dict[str, Any]]:
 
 def evaluate_checks(
     runs: list[dict[str, Any]],
-    required: list[dict[str, str]],
-) -> tuple[str, list[str], list[dict[str, str]]]:
+    required: list[dict[str, Any]],
+) -> tuple[str, list[str], list[dict[str, Any]]]:
     blocked_reasons: list[str] = []
     pending_reasons: list[str] = []
-    latest: dict[tuple[str, str], tuple[tuple[int, bool], dict[str, str]]] = {}
-    normalized: list[dict[str, str]] = []
+    latest_by_app: dict[tuple[str, str], tuple[tuple[int, bool], dict[str, Any]]] = {}
+    latest_with_id: dict[tuple[str, str, int | None], tuple[tuple[int, bool], dict[str, Any]]] = {}
+    normalized: list[dict[str, Any]] = []
     for run in runs:
         if not isinstance(run, dict):
             continue
@@ -130,17 +174,32 @@ def evaluate_checks(
         conclusion = str(run.get("conclusion") or "none")
         app_obj = run.get("app")
         app = str(app_obj.get("slug") if isinstance(app_obj, dict) else (app_obj or "-"))
-        entry = {"name": name, "app": app, "status": status, "conclusion": conclusion}
+        raw_app_id = app_obj.get("id") if isinstance(app_obj, dict) else None
+        app_id = raw_app_id if type(raw_app_id) is int else None
+        entry: dict[str, Any] = {
+            "name": name,
+            "app": app,
+            "app_id": app_id,
+            "status": status,
+            "conclusion": conclusion,
+        }
         normalized.append(entry)
         run_id = run.get("id")
         rank = (run_id if isinstance(run_id, int) else 0, (status, conclusion) != ("completed", "success"))
-        if (name, app) not in latest or rank >= latest[(name, app)][0]:
-            latest[(name, app)] = (rank, entry)
+        if (name, app) not in latest_by_app or rank >= latest_by_app[(name, app)][0]:
+            latest_by_app[(name, app)] = (rank, entry)
+        id_key = (name, app, app_id)
+        if id_key not in latest_with_id or rank >= latest_with_id[id_key][0]:
+            latest_with_id[id_key] = (rank, entry)
     if not normalized:
         pending_reasons.append("no check runs reported yet for HEAD")
     for req in required:
         label = f"required check {req['name']} from app {req['app']}"
-        found = latest.get((req["name"], req["app"]))
+        req_app_id = req.get("app_id")
+        if req_app_id is not None:
+            found = latest_with_id.get((req["name"], req["app"], req_app_id))
+        else:
+            found = latest_by_app.get((req["name"], req["app"]))
         if found is None:
             blocked_reasons.append(f"{label} has not reported on HEAD")
             continue
@@ -192,7 +251,7 @@ def evaluate(
     head: str,
     gate_doc: Any,
     checks: list[dict[str, Any]],
-    required_checks: list[dict[str, str]],
+    required_checks: list[dict[str, Any]],
     review: dict[str, Any] | None,
     require_review: bool,
 ) -> tuple[dict[str, Any], int]:
@@ -229,11 +288,18 @@ def evaluate(
     return document, code
 
 
-def parse_required_check(text: str) -> dict[str, str]:
-    name, _, app = text.partition("\t")
-    if not name or not app:
-        raise MergeVerdictError(f"a required check is NAME<tab>APP, as kit-config prints it: {text!r}")
-    return {"name": name, "app": app}
+def parse_required_check(text: str) -> dict[str, Any]:
+    parts = text.split("\t")
+    if len(parts) not in (2, 3) or not parts[0] or not parts[1]:
+        raise MergeVerdictError(
+            f"a required check is NAME<tab>APP[<tab>APP_ID], as kit-config prints it: {text!r}"
+        )
+    req: dict[str, Any] = {"name": parts[0], "app": parts[1]}
+    if len(parts) == 3 and parts[2]:
+        if not parts[2].isdigit():
+            raise MergeVerdictError(f"required check app_id must be digits: {parts[2]!r}")
+        req["app_id"] = int(parts[2])
+    return req
 
 
 def main(argv: list[str]) -> int:
@@ -262,8 +328,19 @@ def main(argv: list[str]) -> int:
         gate_doc = load_json(Path(args.gate_verdict))
         if args.checks_json:
             raw_checks = load_json(Path(args.checks_json))
-            checks = raw_checks.get("check_runs", raw_checks) if isinstance(raw_checks, dict) else raw_checks
-            if not isinstance(checks, list):
+            if isinstance(raw_checks, dict):
+                checks = raw_checks.get("check_runs")
+                if not isinstance(checks, list):
+                    raise MergeVerdictError("checks JSON must be a list or {check_runs: [...]}")
+                if "total_count" in raw_checks:
+                    total_count = raw_checks["total_count"]
+                    if type(total_count) is not int or total_count != len(checks):
+                        raise MergeVerdictError(
+                            f"check-runs total_count mismatch: expected {total_count!r}, got {len(checks)}"
+                        )
+            elif isinstance(raw_checks, list):
+                checks = raw_checks
+            else:
                 raise MergeVerdictError("checks JSON must be a list or {check_runs: [...]}")
         else:
             checks = fetch_check_runs(args.repo, args.head)

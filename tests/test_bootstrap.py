@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -220,3 +221,132 @@ def test_cloud_setup_checks_downloads_with_shasum(tmp_path, name):
     assert result.returncode != 0
     assert "-a 256 -c -" in setup.calls.read_text()
     assert "did NOT match" in result.stderr
+
+
+ARCHIVE_SUMS = (
+    "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+    "e4a487ee7ccd7d3a7f7ec08657610aa3606637dab924210b3aee62570fb4b080",
+    "dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709",
+    "b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5",
+)
+BINARY_SUMS = (
+    "88f91962aa2f93ac6ab281d553b9e125f5197bbbce38f9f2437f7299c32e5509",
+    "00e91bbe655bd7c47753e8cfe61cb76ea1a5d7e7702fe161ee40102b46b3823b",
+    "cee01fea7173f1b779dff188e1c26ecbcb4027d394acc573b23aaf0be260e291",
+    "ba52fb1bfabbcde42f032afad3d6e0b19dff8ed105229a16e7caa338bbc0e84f",
+)
+
+
+def fixture_gitleaks_archive(directory: Path) -> tuple[Path, str, str]:
+    binary = directory / "gitleaks"
+    binary.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    binary.chmod(0o755)
+    archive = directory / "gitleaks.tar.gz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(binary, arcname="gitleaks")
+    return (
+        archive,
+        hashlib.sha256(archive.read_bytes()).hexdigest(),
+        hashlib.sha256(binary.read_bytes()).hexdigest(),
+    )
+
+
+def pin_fixture_gitleaks(gate: Path, archive_sum: str, binary_sum: str) -> None:
+    text = gate.read_text(encoding="utf-8")
+    for old in ARCHIVE_SUMS:
+        assert old in text
+        text = text.replace(old, archive_sum)
+    for old in BINARY_SUMS:
+        assert old in text
+        text = text.replace(old, binary_sum)
+    gate.write_text(text, encoding="utf-8")
+
+
+def test_gitleaks_download_installs_verifies_prints_path_and_leaves_path_alone(
+    tmp_path: Path,
+) -> None:
+    gitleaks = Gitleaks(tmp_path)
+    (gitleaks.bin / "gitleaks").unlink()
+    archive, archive_sum, binary_sum = fixture_gitleaks_archive(tmp_path)
+    pin_fixture_gitleaks(gitleaks.gate, archive_sum, binary_sum)
+    local = gitleaks.home / ".local" / "bin"
+    local.mkdir(parents=True)
+    executable(local / "python3", "#!/bin/sh\necho shadowed\nexit 99\n")
+    executable(
+        gitleaks.bin / "curl",
+        "#!/bin/sh\n"
+        'out=""\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in\n'
+        "    -o) out=$2; shift 2 ;;\n"
+        "    *) shift ;;\n"
+        "  esac\n"
+        "done\n"
+        f'cp "{archive}" "$out"\n',
+    )
+    path = f"{gitleaks.bin}{os.pathsep}/usr/bin{os.pathsep}/bin"
+    done = subprocess.run(
+        ["bash", "-c", 'scripts/gate gitleaks; printf "%s\\n" "$PATH"'],
+        cwd=gitleaks.repo,
+        env=clean_env(PATH=path, HOME=str(gitleaks.home)),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    lines = done.stdout.strip().splitlines()
+    installed = Path(lines[0])
+    assert installed.is_absolute()
+    assert installed.resolve() == (local / "gitleaks").resolve()
+    assert str(local) not in lines[-1]
+
+
+def test_gitleaks_uses_pinned_venv_binary_without_downloading(tmp_path: Path) -> None:
+    gitleaks = Gitleaks(tmp_path)
+    (gitleaks.bin / "gitleaks").unlink()
+    venv_bin = gitleaks.repo / ".venv" / "bin" / "gitleaks"
+    executable(venv_bin, STUB)
+    pin_gitleaks(gitleaks.gate, venv_bin)
+    result = gitleaks.ensure()
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert Path(result.stdout.strip().splitlines()[-1]).resolve() == venv_bin.resolve()
+
+
+def test_ensure_gitleaks_fails_closed_when_called_under_set_plus_e(tmp_path: Path) -> None:
+    gitleaks = Gitleaks(tmp_path)
+    (gitleaks.bin / "gitleaks").unlink()
+    archive, archive_sum, binary_sum = fixture_gitleaks_archive(tmp_path)
+    pin_fixture_gitleaks(gitleaks.gate, archive_sum, binary_sum)
+    executable(
+        gitleaks.bin / "curl",
+        "#!/bin/sh\n"
+        'out=""\n'
+        "while [ $# -gt 0 ]; do\n"
+        '  case "$1" in\n'
+        "    -o) out=$2; shift 2 ;;\n"
+        "    *) shift ;;\n"
+        "  esac\n"
+        "done\n"
+        'printf "corrupt" > "$out"\n',
+    )
+    gate_text = gitleaks.gate.read_text(encoding="utf-8")
+    snippet = gate_text.split("\nsha256() {\n")[1].split("\nonly_the_base_gitleaksignore() {\n")[0]
+    script = (
+        "set +e\n"
+        "GITLEAKS_VERSION=8.30.1\n"
+        f'root="{gitleaks.repo}"\n'
+        f"sha256() {{\n{snippet}\n"
+        "ensure_gitleaks\n"
+        "exit $?\n"
+    )
+    path = f"{gitleaks.bin}{os.pathsep}/usr/bin{os.pathsep}/bin"
+    done = subprocess.run(
+        ["bash", "-c", script],
+        cwd=gitleaks.repo,
+        env=clean_env(PATH=path, HOME=str(gitleaks.home)),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0, done.stdout + done.stderr
+    assert not (gitleaks.home / ".local" / "bin" / "gitleaks").exists()

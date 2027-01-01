@@ -281,13 +281,18 @@ def test_a_passing_gate_writes_a_verdict_for_the_head(planted: Path) -> None:
 @pytest.mark.parametrize(
     ("report", "code"),
     [
-        ('{"total": 1, "caught": 0, "survived": 1, "stale": 0}', 1),
-        ('{"total": 1, "caught": 0, "survived": 0, "stale": 1}', 1),
+        ('{"scope": "all", "total": 1, "caught": 0, "survived": 1, "stale": 0}', 1),
+        ('{"scope": "all", "total": 1, "caught": 0, "survived": 0, "stale": 1}', 1),
     ],
 )
 def test_a_survived_or_stale_probe_fails_the_gate(planted: Path, report: str, code: int) -> None:
     (planted / "tests" / "test_planted.py").write_text(PASSING)
-    executable(planted / "scripts" / "probe", f"#!/bin/sh\necho '{report}' > \"$4\"\nexit {code}\n")
+    executable(
+        planted / "scripts" / "probe",
+        "#!/bin/sh\n"
+        'while [ $# -gt 0 ]; do [ "$1" = --report ] && '
+        f"echo '{report}' > \"$2\"; shift; done\nexit {code}\n",
+    )
     commit(planted)
     result = run(planted, ["make", "gate"], {})
     assert result.returncode != 0, result.stdout + result.stderr
@@ -306,8 +311,13 @@ def test_a_probe_step_that_reports_nothing_fails_the_gate(planted: Path) -> None
 
 def test_a_gate_run_with_zero_probes_does_not_pass(planted: Path) -> None:
     (planted / "tests" / "test_planted.py").write_text(PASSING)
-    report = '{"total": 0, "caught": 0, "survived": 0, "stale": 0}'
-    executable(planted / "scripts" / "probe", f"#!/bin/sh\necho '{report}' > \"$4\"\n")
+    report = '{"scope": "all", "total": 0, "caught": 0, "survived": 0, "stale": 0}'
+    executable(
+        planted / "scripts" / "probe",
+        "#!/bin/sh\n"
+        'while [ $# -gt 0 ]; do [ "$1" = --report ] && '
+        f"echo '{report}' > \"$2\"; shift; done\n",
+    )
     commit(planted)
     result = run(planted, ["make", "gate"], {})
     assert result.returncode != 0, result.stdout + result.stderr

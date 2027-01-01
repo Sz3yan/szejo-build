@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -102,30 +103,55 @@ def protected(path: str) -> bool:
     )
 
 
-def kit_extras(base: str) -> tuple[set[str], tuple[str, ...], set[str], str]:
+WORD_RE = re.compile(r"^[a-z0-9_-]+$")
+
+
+def compile_sy_only_words(words: list[str]) -> re.Pattern[str] | None:
+    if not words:
+        return None
+    for word in words:
+        if not isinstance(word, str) or not WORD_RE.match(word):
+            raise ValueError(f"sy_only_words entries must be valid words, got {word!r}")
+    return re.compile("|".join(re.escape(word) for word in words), re.IGNORECASE)
+
+
+def kit_extras(base: str) -> tuple[set[str], tuple[str, ...], set[str], re.Pattern[str] | None]:
     raw = show(base, ".szejo/kit.json")
     if not raw:
-        return set(), (), set(), ""
+        return set(), (), set(), None
     data = json.loads(raw)
     if not isinstance(data, dict):
-        return set(), (), set(), ""
+        return set(), (), set(), None
     files = {str(p).lower() for p in data.get("protected_files", []) if isinstance(p, str)}
     prefixes = tuple(str(p).lower() for p in data.get("protected_prefixes", []) if isinstance(p, str))
     sy_dirs = {str(d).lower() for d in data.get("sy_only_dirs", []) if isinstance(d, str)}
-    sy_word = str(data.get("sy_only_word", "")).lower()
-    return files, prefixes, sy_dirs, sy_word
+    words: list[str] = []
+    sy_word = data.get("sy_only_word")
+    if isinstance(sy_word, str) and sy_word:
+        words.append(sy_word)
+    raw_words = data.get("sy_only_words")
+    if raw_words is not None:
+        if not isinstance(raw_words, list):
+            raise ValueError("sy_only_words must be a list of non-empty strings")
+        for item in raw_words:
+            if not isinstance(item, str) or not WORD_RE.match(item):
+                raise ValueError(f"sy_only_words entries must be valid words, got {item!r}")
+            words.append(item)
+    return files, prefixes, sy_dirs, compile_sy_only_words(words)
 
 
 def findings(base: str, head: str) -> list[str]:
     found: list[str] = []
-    extra_files, extra_prefixes, sy_dirs, sy_word = kit_extras(base)
+    extra_files, extra_prefixes, sy_dirs, sy_words_pattern = kit_extras(base)
     fields = git("diff", "--name-status", "--no-renames", "-z", f"{base}...{head}").split("\0")
     for status, path in zip(fields[::2], fields[1::2]):
         lowered = path.lower()
         if protected(path) or lowered in extra_files or (extra_prefixes and lowered.startswith(extra_prefixes)):
             found.append(f"gate machinery changed: {path}")
         directories = set(lowered.split("/")[:-1])
-        if (sy_dirs and directories & sy_dirs) or (sy_word and sy_word in lowered):
+        if (sy_dirs and directories & sy_dirs) or (
+            sy_words_pattern is not None and sy_words_pattern.search(path) is not None
+        ):
             found.append(f"sy-only path changed: {path}")
         if path.lower().startswith("tests/"):
             change = "deleted" if status == "D" else "changed"

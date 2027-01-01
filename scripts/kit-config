@@ -31,6 +31,7 @@ ALLOWED_KEYS = {
     "protected_prefixes",
     "sy_only_dirs",
     "sy_only_word",
+    "sy_only_words",
     "run_pins_before_bootstrap",
     "bootstrap_passes_venv",
     "ensure_gitleaks_in_verify",
@@ -48,6 +49,7 @@ DEFAULTS: dict[str, Any] = {
     "protected_prefixes": [],
     "sy_only_dirs": [],
     "sy_only_word": "",
+    "sy_only_words": [],
     "run_pins_before_bootstrap": False,
     "bootstrap_passes_venv": True,
     "ensure_gitleaks_in_verify": False,
@@ -158,6 +160,8 @@ def parse_config(raw: Any) -> dict[str, Any]:
         if not isinstance(word, str) or (word and not WORD_RE.match(word)):
             raise KitConfigError(f"invalid sy_only_word: {word!r}")
         cfg["sy_only_word"] = word
+    if "sy_only_words" in raw:
+        cfg["sy_only_words"] = string_list(raw["sy_only_words"], "sy_only_words", path=False)
     for key in (
         "run_pins_before_bootstrap",
         "bootstrap_passes_venv",

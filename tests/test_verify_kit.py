@@ -137,7 +137,7 @@ def test_szb_check_does_not_verify_an_uncommitted_tree(repo: Path, tmp_path: Pat
     write(repo / "notes.md", "")
     write(
         repo / ".git" / "gate-probes.json",
-        '{"total": 1, "caught": 1, "survived": 0, "stale": 0}',
+        '{"scope": "all", "total": 1, "caught": 1, "survived": 0, "stale": 0}',
     )
     done, path = check(repo, tmp_path)
     assert done.returncode == 0, done.stdout + done.stderr
