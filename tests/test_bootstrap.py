@@ -315,8 +315,9 @@ def test_gitleaks_uses_pinned_venv_binary_without_downloading(tmp_path: Path) ->
 def test_ensure_gitleaks_fails_closed_when_called_under_set_plus_e(tmp_path: Path) -> None:
     gitleaks = Gitleaks(tmp_path)
     (gitleaks.bin / "gitleaks").unlink()
-    archive, archive_sum, binary_sum = fixture_gitleaks_archive(tmp_path)
-    pin_fixture_gitleaks(gitleaks.gate, archive_sum, binary_sum)
+    archive, _archive_sum, binary_sum = fixture_gitleaks_archive(tmp_path)
+    wrong_archive_sum = "0" * 64
+    pin_fixture_gitleaks(gitleaks.gate, wrong_archive_sum, binary_sum)
     executable(
         gitleaks.bin / "curl",
         "#!/bin/sh\n"
@@ -327,7 +328,7 @@ def test_ensure_gitleaks_fails_closed_when_called_under_set_plus_e(tmp_path: Pat
         "    *) shift ;;\n"
         "  esac\n"
         "done\n"
-        'printf "corrupt" > "$out"\n',
+        f'cp "{archive}" "$out"\n',
     )
     gate_text = gitleaks.gate.read_text(encoding="utf-8")
     snippet = gate_text.split("\nsha256() {\n")[1].split("\nonly_the_base_gitleaksignore() {\n")[0]
