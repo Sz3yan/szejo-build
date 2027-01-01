@@ -31,6 +31,7 @@ ALLOWED_KEYS = {
     "protected_prefixes",
     "sy_only_dirs",
     "sy_only_word",
+    "sy_only_words",
     "run_pins_before_bootstrap",
     "bootstrap_passes_venv",
     "ensure_gitleaks_in_verify",
@@ -48,6 +49,7 @@ DEFAULTS: dict[str, Any] = {
     "protected_prefixes": [],
     "sy_only_dirs": [],
     "sy_only_word": "",
+    "sy_only_words": [],
     "run_pins_before_bootstrap": False,
     "bootstrap_passes_venv": True,
     "ensure_gitleaks_in_verify": False,
@@ -98,23 +100,26 @@ def validate_kit_pin(value: Any) -> dict[str, str]:
     return {"version": version, "sha256": sha256, "repo": repo}
 
 
-def validate_required_checks(value: Any) -> list[dict[str, str]]:
+def validate_required_checks(value: Any) -> list[dict[str, Any]]:
     if not isinstance(value, list):
         raise KitConfigError("required_checks must be a list")
-    out: list[dict[str, str]] = []
+    out: list[dict[str, Any]] = []
     for item in value:
         if not isinstance(item, dict):
             raise KitConfigError("each required_checks entry must be an object")
-        unknown = set(item) - {"name", "app"}
+        unknown = set(item) - {"name", "app", "app_id"}
         if unknown:
             raise KitConfigError(f"required_checks entry has unknown keys: {sorted(unknown)}")
         name = item.get("name")
-        app = item.get("app", "")
+        app = item.get("app")
+        app_id = item.get("app_id")
         if not isinstance(name, str) or not name or "\t" in name or "\n" in name:
             raise KitConfigError("required_checks.name must be a clean non-empty string")
-        if not isinstance(app, str) or "\t" in app or "\n" in app:
-            raise KitConfigError("required_checks.app must be a clean string")
-        out.append({"name": name, "app": app})
+        if not isinstance(app, str) or not app or "\t" in app or "\n" in app:
+            raise KitConfigError("required_checks.app must be a clean non-empty string")
+        if type(app_id) is not int or app_id <= 0:
+            raise KitConfigError("required_checks.app_id must be a positive integer")
+        out.append({"name": name, "app": app, "app_id": app_id})
     return out
 
 
@@ -158,6 +163,8 @@ def parse_config(raw: Any) -> dict[str, Any]:
         if not isinstance(word, str) or (word and not WORD_RE.match(word)):
             raise KitConfigError(f"invalid sy_only_word: {word!r}")
         cfg["sy_only_word"] = word
+    if "sy_only_words" in raw:
+        cfg["sy_only_words"] = string_list(raw["sy_only_words"], "sy_only_words", path=False)
     for key in (
         "run_pins_before_bootstrap",
         "bootstrap_passes_venv",
@@ -206,7 +213,7 @@ def format_field(cfg: dict[str, Any], field: str) -> str:
         raise KitConfigError(f"unknown field: {field}")
     value = cfg[field]
     if field == "required_checks":
-        return "\n".join(f"{item['name']}\t{item['app']}" for item in value)
+        return "\n".join(f"{item['name']}\t{item['app']}\t{item['app_id']}" for item in value)
     if field == "kit":
         return json.dumps(value) if value is not None else ""
     if isinstance(value, bool):

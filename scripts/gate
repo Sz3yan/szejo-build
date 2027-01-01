@@ -2,6 +2,7 @@
 set -euo pipefail
 unset MAKEFLAGS MAKEOVERRIDES MFLAGS GNUMAKEFLAGS MAKEFILES
 export PYTHONSAFEPATH=1
+export GH_HOST=github.com
 
 GITLEAKS_VERSION=8.30.1
 CONTEXT=local-gate
@@ -62,7 +63,7 @@ pinned_gitleaks() {
 
 ensure_gitleaks() {
   local found
-  for found in "$(command -v gitleaks || true)" "$HOME/.local/bin/gitleaks"; do
+  for found in "$root/.venv/bin/gitleaks" "$(command -v gitleaks || true)" "$HOME/.local/bin/gitleaks"; do
     if pinned_gitleaks "$found"; then
       gitleaks_bin=$(cd "$(dirname "$found")" && pwd)/gitleaks
       return
@@ -77,12 +78,12 @@ ensure_gitleaks() {
     darwin_x64) sum=dfe101a4db2255fc85120ac7f3d25e4342c3c20cf749f2c20a18081af1952709 ;;
     darwin_arm64) sum=b40ab0ae55c505963e365f271a8d3846efbc170aa17f2607f13df610a9aeb6a5 ;;
   esac
-  dir=$(mktemp -d)
-  curl -fsSL -o "$dir/g.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${os}_${arch}.tar.gz"
-  echo "$sum  $dir/g.tgz" | sha256 -c - >/dev/null
-  tar -xzf "$dir/g.tgz" -C "$dir" gitleaks
-  mkdir -p "$HOME/.local/bin"
-  install -m 0755 "$dir/gitleaks" "$HOME/.local/bin/gitleaks"
+  dir=$(mktemp -d) || return 1
+  curl -fsSL -o "$dir/g.tgz" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_${os}_${arch}.tar.gz" || { local c=$?; rm -rf "$dir"; return "$c"; }
+  echo "$sum  $dir/g.tgz" | sha256 -c - >/dev/null || { rm -rf "$dir"; return 1; }
+  tar -xzf "$dir/g.tgz" -C "$dir" gitleaks || { rm -rf "$dir"; return 1; }
+  mkdir -p "$HOME/.local/bin" || { rm -rf "$dir"; return 1; }
+  install -m 0755 "$dir/gitleaks" "$HOME/.local/bin/gitleaks" || { rm -rf "$dir"; return 1; }
   rm -rf "$dir"
   if ! pinned_gitleaks "$HOME/.local/bin/gitleaks"; then
     echo "gate: the downloaded gitleaks binary does not have the pinned sha256" >&2
@@ -206,8 +207,11 @@ merge_class_of_head() {
 write_verdict() {
   local class probes=()
   class=$(merge_class_of_head) || return 1
-  if [ -f "$report" ] || [[ " ${steps[*]} " == *" probes=passed "* ]]; then
-    probes=(--probes "$report")
+  if [ -f "$fresh_report" ] || [[ " ${steps[*]} " == *" probes=passed "* ]]; then
+    if [ -f "$fresh_report" ]; then
+      cp "$fresh_report" "$report"
+    fi
+    probes=(--probes "$fresh_report")
   fi
   scripts/verdict write --out "$verdict_file" --base "origin/${default_branch}" --head "$head" \
     --junit "$junit" --merge-class "$class" "${probes[@]}" "${steps[@]}"
@@ -223,23 +227,38 @@ gate_step() {
   if [ "$code" -ne 0 ]; then
     steps+=(--step "${name}=failed")
     write_verdict || echo "gate: could not write ${verdict_file}" >&2
+    rm -rf "${gate_work:-}"
     exit "$code"
   fi
   steps+=(--step "${name}=passed")
 }
 
+hermetic_test_env() {
+  env \
+    GIT_CONFIG_GLOBAL=/dev/null \
+    GIT_CONFIG_NOSYSTEM=1 \
+    GIT_AUTHOR_NAME=szejo-test \
+    GIT_AUTHOR_EMAIL=szejo-test@example.com \
+    GIT_COMMITTER_NAME=szejo-test \
+    GIT_COMMITTER_EMAIL=szejo-test@example.com \
+    "$@"
+}
+
 run_gate() {
-  local head report junit steps=()
+  local head report junit gate_work fresh_report steps=()
   report=$(git rev-parse --git-path gate-probes.json)
   junit=$(git rev-parse --git-path gate-junit.xml)
   rm -f "$stamp" "$verdict_file" "$report" "$junit"
   no_stray_makefile || exit 1
   require_clean
+  gate_work=$(mktemp -d) || exit 1
+  fresh_report="$gate_work/probes.json"
   head=$(git rev-parse HEAD)
-  gate_step gate-checks make -f Makefile gate-checks
+  gate_step gate-checks hermetic_test_env make -f Makefile gate-checks
   gate_step secrets scan_secrets
-  gate_step probes scripts/probe --base "origin/${default_branch}" --report "$report"
-  write_verdict
+  gate_step probes scripts/probe --all --report "$fresh_report"
+  write_verdict || { rm -rf "$gate_work"; exit 1; }
+  rm -rf "$gate_work"
   stamp_value > "$stamp"
   echo "gate: passed at $(git rev-parse --short HEAD)"
 }
@@ -384,7 +403,7 @@ verify_in_clone() {
       git checkout --quiet "$base" -- "$restore_path" || return 1
     fi
   done <<<"$restore_paths"
-  git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am "verify: trusted gate from ${default_branch}" || return 1
+  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am "verify: trusted gate from ${default_branch}" || return 1
   unset PYTHONPATH PYTHONHOME
   if [ "$run_pins" = "true" ]; then
     make -f Makefile pins || return 1
@@ -402,96 +421,143 @@ verify_in_clone() {
 }
 
 check_runs() {
-  gh api --paginate "repos/${repo}/commits/$1/check-runs?per_page=100" \
-    --jq '.check_runs[] | [.name, (.app.slug // "-"), .status, (.conclusion // "none"), (.output.title // "")] | @tsv'
+  gh api --paginate "repos/${repo}/commits/$1/check-runs?per_page=100"
 }
 
-required_review_checks() {
-  printf '%s\n' $'Cursor Bugbot\tcursor' $'Cursor Security Agent: Security Reviewer\tcursor'
-}
+evaluate_check_runs() {
+  local sha=$1 mode=${2:-poll} timeout=${3:-1800}
+  python3 -I -c '
+import json
+import sys
 
-required_review_state() {
-  local runs=$1 want_name=$2 want_app=$3
-  local name app status conclusion title seen=no failed=""
-  while IFS=$'\t' read -r name app status conclusion title; do
-    [ "$name" = "$want_name" ] && [ "$app" = "$want_app" ] || continue
-    seen=yes
-    if [ "$status" != "completed" ]; then
-      echo "is ${status}"
-      return
-    fi
-    if [ "$conclusion" != "success" ]; then
-      failed="ended ${conclusion}"
-    fi
-  done <<<"$runs"
-  if [ "$seen" = no ]; then
-    echo missing
-  elif [ -n "$failed" ]; then
-    echo "$failed"
-  else
-    echo success
-  fi
-}
+sha, mode, timeout = sys.argv[1], sys.argv[2], sys.argv[3]
+text = sys.stdin.read()
+decoder = json.JSONDecoder()
+pos, size = 0, len(text)
+runs: list[dict[str, object]] = []
+expected: int | None = None
+pages = 0
+while pos < size:
+    while pos < size and text[pos].isspace():
+        pos += 1
+    if pos >= size:
+        break
+    try:
+        page, pos = decoder.raw_decode(text, pos)
+    except ValueError as exc:
+        print(f"gate: invalid check-runs JSON on {sha[:7]}: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if not isinstance(page, dict):
+        print(f"gate: check-runs page is not an object on {sha[:7]}", file=sys.stderr)
+        sys.exit(1)
+    total = page.get("total_count")
+    chunk = page.get("check_runs")
+    if type(total) is not int or total < 0 or not isinstance(chunk, list):
+        print(f"gate: check-runs page missing valid total_count or check_runs on {sha[:7]}", file=sys.stderr)
+        sys.exit(1)
+    if expected is None:
+        expected = total
+    elif total != expected:
+        print(f"gate: inconsistent check-runs total_count on {sha[:7]}: {expected} vs {total}", file=sys.stderr)
+        sys.exit(1)
+    runs.extend(chunk)
+    pages += 1
+if pages == 0 or expected is None:
+    print(f"gate: empty check-runs response on {sha[:7]}", file=sys.stderr)
+    sys.exit(1)
+if len(runs) != expected:
+    print(f"gate: check-runs total_count mismatch on {sha[:7]}: expected {expected}, got {len(runs)}", file=sys.stderr)
+    sys.exit(1)
 
-require_review_checks() {
-  local sha=$1 runs=$2 name app state
-  while IFS=$'\t' read -r name app; do
-    [ -n "$name" ] || continue
-    state=$(required_review_state "$runs" "$name" "$app")
-    if [ "$state" = success ]; then
-      continue
-    fi
-    if [ "$state" = missing ]; then
-      echo "gate: required review ${name} from app ${app} has not reported on ${sha:0:7}; not merging" >&2
-      return 1
-    fi
-    echo "gate: required review ${name} from app ${app} ${state} on ${sha:0:7}; not merging" >&2
-    return 1
-  done < <(required_review_checks)
+REQUIRED_REVIEWS = (
+    ("Cursor Bugbot", "cursor", 1210556),
+    ("Cursor Security Agent: Security Reviewer", "cursor", 1210556),
+)
+
+pending: list[str] = []
+parsed: list[tuple[str, str, int | None, str, str]] = []
+for run in runs:
+    if not isinstance(run, dict):
+        print(f"gate: non-object check run on {sha[:7]}", file=sys.stderr)
+        sys.exit(1)
+    name = str(run.get("name") or "")
+    app = run.get("app") if isinstance(run.get("app"), dict) else {}
+    slug = str(app.get("slug") or "-")
+    raw_id = app.get("id")
+    app_id = raw_id if type(raw_id) is int else None
+    status = str(run.get("status") or "")
+    conclusion = str(run.get("conclusion") or "none")
+    parsed.append((name, slug, app_id, status, conclusion))
+    if status != "completed":
+        pending.append(name)
+        continue
+    if conclusion != "success":
+        print(f"gate: check run {name} ended {conclusion} on {sha[:7]}; not merging", file=sys.stderr)
+        sys.exit(1)
+
+if not parsed:
+    if mode == "final":
+        print(
+            f"gate: timed out after {timeout}s waiting for check runs on {sha[:7]} (0 check runs, pending: none); not merging",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+    sys.exit(2)
+
+review_problem = ""
+for want_name, want_app, want_app_id in REQUIRED_REVIEWS:
+    matched = [row for row in parsed if (row[0], row[1], row[2]) == (want_name, want_app, want_app_id)]
+    if not matched:
+        pending.append(want_name)
+        if not review_problem:
+            review_problem = f"gate: required review {want_name} from app {want_app} has not reported on {sha[:7]}; not merging"
+        continue
+    for _, _, _, status, conclusion in matched:
+        if status != "completed":
+            pending.append(want_name)
+            if not review_problem:
+                review_problem = f"gate: required review {want_name} from app {want_app} is {status} on {sha[:7]}; not merging"
+            break
+        if conclusion != "success":
+            print(f"gate: required review {want_name} from app {want_app} ended {conclusion} on {sha[:7]}; not merging", file=sys.stderr)
+            sys.exit(1)
+
+if pending:
+    if mode == "final":
+        if review_problem:
+            print(review_problem, file=sys.stderr)
+        else:
+            joined = ", ".join(pending)
+            print(
+                f"gate: timed out after {timeout}s waiting for check runs on {sha[:7]} ({len(parsed)} check runs, pending: {joined}); not merging",
+                file=sys.stderr,
+            )
+        sys.exit(1)
+    sys.exit(2)
+sys.exit(0)
+' "$sha" "$mode" "$timeout"
 }
 
 wait_for_checks() {
   local sha=$1 interval=15 timeout=1800
-  local polls=0 started=$SECONDS runs pending name app status conclusion title found state
+  local polls=0 started=$SECONDS runs code
   while :; do
     runs=$(check_runs "$sha") || { echo "gate: could not read the check runs on ${sha:0:7}" >&2; return 1; }
     polls=$((polls + 1))
-    pending=""
-    found=0
-    while IFS=$'\t' read -r name app status conclusion title; do
-      [ -n "$name" ] || continue
-      found=$((found + 1))
-      if [ "$status" != "completed" ]; then
-        pending+="${pending:+, }${name}"
-        continue
-      fi
-      case "$conclusion" in
-        success) ;;
-        *) echo "gate: check run ${name} ended ${conclusion} on ${sha:0:7}; not merging" >&2; return 1 ;;
-      esac
-    done <<<"$runs"
-    if [ "$found" -gt 0 ]; then
-      while IFS=$'\t' read -r name app; do
-        [ -n "$name" ] || continue
-        state=$(required_review_state "$runs" "$name" "$app")
-        if [ "$state" = missing ] || [[ $state == is\ * ]]; then
-          pending+="${pending:+, }${name}"
-        fi
-      done < <(required_review_checks)
+    code=0
+    evaluate_check_runs "$sha" poll "$timeout" <<<"$runs" || code=$?
+    if [ "$code" -eq 1 ]; then
+      return 1
     fi
-    if [ "$found" -gt 0 ] && [ -z "$pending" ] && [ "$polls" -ge "$CHECK_SETTLE_POLLS" ]; then
-      break
+    if [ "$code" -eq 0 ] && [ "$polls" -ge "$CHECK_SETTLE_POLLS" ]; then
+      return 0
     fi
     if [ $((SECONDS - started)) -ge $timeout ]; then
-      if [ "$found" -gt 0 ]; then
-        require_review_checks "$sha" "$runs" || return 1
-      fi
-      echo "gate: timed out after ${timeout}s waiting for check runs on ${sha:0:7} (${found} check runs, pending: ${pending:-none}); not merging" >&2
+      evaluate_check_runs "$sha" final "$timeout" <<<"$runs" || return 1
       return 1
     fi
     sleep "$interval"
   done
-  require_review_checks "$sha" "$runs"
 }
 
 classify_pr() {
@@ -588,7 +654,10 @@ ship_pr() {
 case "${1:-}" in
   run) run_gate ;;
   secrets) scan_secrets ;;
-  gitleaks) ensure_gitleaks ;;
+  gitleaks)
+    ensure_gitleaks || exit $?
+    printf '%s\n' "$gitleaks_bin"
+    ;;
   status) post_status ;;
   verify) verify_pr "${2:?usage: gate verify <pr-number>}" ;;
   merge) merge_pr "${2:?usage: gate merge <pr-number>}" ;;

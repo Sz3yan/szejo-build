@@ -42,7 +42,7 @@ def remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (repo / "Dockerfile").write_text(DOCKERFILE, encoding="utf-8")
     (repo / "hello.txt").write_text("hello\n", encoding="utf-8")
     _git(repo, "add", ".")
-    _git(repo, "commit", "-q", "-m", "v1")
+    _git(repo, "commit", "-q", "--author=t <t@example.com>", "-m", "v1")
     monkeypatch.setenv(apps.GIT_BASE_ENV, base.as_uri())
     return repo
 

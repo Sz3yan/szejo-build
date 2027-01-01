@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from importlib.machinery import SourceFileLoader
@@ -66,7 +67,7 @@ def counts(repo: Path, *args: str) -> tuple[int, dict[str, int], str]:
 def test_a_planted_defect_a_test_notices_is_caught(repo: Path) -> None:
     code, report, output = counts(repo, "--all")
     assert code == 0, output
-    assert report == {"total": 1, "caught": 1, "survived": 0, "stale": 0}
+    assert report == {"scope": "all", "total": 1, "caught": 1, "survived": 0, "stale": 0}
     assert "1 probes, 0 survived, 0 stale" in output
     assert git(repo, "status", "--porcelain") == ""
     assert git(repo, "worktree", "list").count("\n") == 0
@@ -76,7 +77,7 @@ def test_a_survived_probe_fails(repo: Path) -> None:
     publish(repo, [CAUGHT, SURVIVOR])
     code, report, output = counts(repo, "--all")
     assert code == 1, output
-    assert report == {"total": 2, "caught": 1, "survived": 1, "stale": 0}
+    assert report == {"scope": "all", "total": 2, "caught": 1, "survived": 1, "stale": 0}
     assert "SURVIVED nobody checks spacing" in output
 
 
@@ -166,7 +167,7 @@ def test_a_diff_that_matches_no_probe_runs_them_all(repo: Path) -> None:
     commit(repo, "change")
     code, report, output = counts(repo, "--base", "base")
     assert code == 0, output
-    assert report == {"total": 1, "caught": 1, "survived": 0, "stale": 0}
+    assert report == {"scope": "base", "total": 1, "caught": 1, "survived": 0, "stale": 0}
 
 
 def load_probe_script() -> Any:
@@ -286,7 +287,7 @@ def test_a_survived_probe_stops_the_remaining_probes(repo: Path) -> None:
     publish(repo, [SURVIVOR, CAUGHT])
     code, report, output = counts(repo, "--all")
     assert code == 1, output
-    assert report == {"total": 1, "caught": 0, "survived": 1, "stale": 0}
+    assert report == {"scope": "all", "total": 2, "caught": 0, "survived": 1, "stale": 1}
     assert "SURVIVED nobody checks spacing" in output
     assert "anyone is allowed" not in output
 
@@ -296,7 +297,7 @@ def test_a_stale_probe_stops_the_remaining_probes(repo: Path) -> None:
     publish(repo, [stale, CAUGHT])
     code, report, output = counts(repo, "--all")
     assert code == 1, output
-    assert report == {"total": 1, "caught": 0, "survived": 0, "stale": 1}
+    assert report == {"scope": "all", "total": 2, "caught": 0, "survived": 0, "stale": 2}
     assert "STALE" in output
     assert "anyone is allowed" not in output
 
@@ -376,10 +377,16 @@ def test_an_early_stop_still_writes_a_failed_verdict(repo: Path) -> None:
     report = repo.parent / "report.json"
     result = run(repo, "--all", "--report", str(report))
     assert result.returncode == 1, result.stdout + result.stderr
-    assert json.loads(report.read_text()) == {"total": 1, "caught": 0, "survived": 1, "stale": 0}
+    assert json.loads(report.read_text()) == {
+        "scope": "all",
+        "total": 2,
+        "caught": 0,
+        "survived": 1,
+        "stale": 1,
+    }
     out = repo.parent / "verdict.json"
     written = verdict_for(repo, report, out)
-    assert written.returncode == 0, written.stdout + written.stderr
+    assert written.returncode == 0, written.stdout + result.stderr
     assert json.loads(out.read_text())["verdict"] == "FAILED"
 
 
@@ -389,7 +396,13 @@ def test_an_early_stale_stop_still_writes_a_failed_verdict(repo: Path) -> None:
     report = repo.parent / "report.json"
     result = run(repo, "--all", "--report", str(report))
     assert result.returncode == 1, result.stdout + result.stderr
-    assert json.loads(report.read_text()) == {"total": 1, "caught": 0, "survived": 0, "stale": 1}
+    assert json.loads(report.read_text()) == {
+        "scope": "all",
+        "total": 2,
+        "caught": 0,
+        "survived": 0,
+        "stale": 2,
+    }
     out = repo.parent / "verdict.json"
     written = verdict_for(repo, report, out)
     assert written.returncode == 0, written.stdout + written.stderr
@@ -398,7 +411,9 @@ def test_an_early_stale_stop_still_writes_a_failed_verdict(repo: Path) -> None:
 
 def test_a_partial_report_never_passes(repo: Path) -> None:
     report = repo.parent / "report.json"
-    report.write_text(json.dumps({"total": 3, "caught": 1, "survived": 0, "stale": 0}))
+    report.write_text(
+        json.dumps({"scope": "all", "total": 3, "caught": 1, "survived": 0, "stale": 0})
+    )
     out = repo.parent / "verdict.json"
     written = verdict_for(repo, report, out)
     assert written.returncode == 1, written.stdout + written.stderr
@@ -410,7 +425,7 @@ def test_a_caught_prefix_does_not_stop_the_run(repo: Path) -> None:
     publish(repo, [CAUGHT, SURVIVOR])
     code, report, output = counts(repo, "--all")
     assert code == 1, output
-    assert report == {"total": 2, "caught": 1, "survived": 1, "stale": 0}
+    assert report == {"scope": "all", "total": 2, "caught": 1, "survived": 1, "stale": 0}
 
 
 UNTARGETED = [
@@ -898,3 +913,116 @@ def test_an_interpreter_flag_before_the_runner_is_accepted(command: str) -> None
 @pytest.mark.parametrize("command", INTERPRETER_FLAG_WHOLE_SUITE_OR_SPOOFS)
 def test_an_interpreter_flag_never_hides_a_whole_suite_or_unknown_flag(command: str) -> None:
     assert not load_probe_script().is_targeted(command)
+
+
+def test_affected_runs_only_probes_watching_a_changed_test_file(repo: Path) -> None:
+    second = probe("x stays one", "X = 1", "X = 2", "grep -qx 'X = 1' third.py", "third.py")
+    write(repo, "third.py", "X = 1\n")
+    publish(repo, [CAUGHT, second], full_on=("Makefile", "tests/conftest.py", "*conftest.py"))
+    git(repo, "branch", "--force", "base")
+    write(repo, "tests/test_guard.py", TEST + "\n")
+    commit(repo, "touch test")
+    code, report, output = counts(repo, "--affected", "base")
+    assert code == 0, output
+    assert report == {"scope": "affected", "total": 1, "caught": 1, "survived": 0, "stale": 0}
+    assert "NOT merge evidence" in output
+    assert not (repo / ".git" / "local-gate-pass").exists()
+    assert not (repo / ".git" / "verdict.json").exists()
+    assert not (repo / ".git" / "gate-probes.json").exists()
+
+
+def test_affected_still_runs_all_probes_when_conftest_changes(repo: Path) -> None:
+    second = probe("x stays one", "X = 1", "X = 2", "grep -qx 'X = 1' third.py", "third.py")
+    write(repo, "third.py", "X = 1\n")
+    publish(repo, [CAUGHT, second], full_on=("Makefile", "tests/conftest.py", "*conftest.py"))
+    git(repo, "branch", "--force", "base")
+    write(repo, "tests/conftest.py", "X = 1\n")
+    commit(repo, "touch conftest")
+    code, report, output = counts(repo, "--affected", "base")
+    assert code == 0, output
+    assert report == {"scope": "affected", "total": 2, "caught": 2, "survived": 0, "stale": 0}
+
+
+@pytest.mark.parametrize(
+    "bad_report",
+    [
+        ".git/gate-probes.json",
+        ".git/verdict.json",
+        ".git/local-gate-pass",
+        ".git/custom.json",
+        "verdict.json",
+        "local-gate-pass",
+        "gate-probes.json",
+    ],
+)
+def test_affected_refuses_gate_report_and_stamp_paths(repo: Path, bad_report: str) -> None:
+    target = repo / bad_report
+    result = run(repo, "--affected", "base", "--report", str(target))
+    assert result.returncode == 2, result.stdout + result.stderr
+    assert "may not write" in result.stderr
+    assert not target.exists()
+
+
+def test_cancellation_counts_unexecuted_probes_as_stale(repo: Path) -> None:
+    script = load_probe_script()
+    publish(repo, [CAUGHT, SURVIVOR])
+    original = script.run_probe
+    calls = {"n": 0}
+
+    def interrupted(*args: Any, **kwargs: Any) -> tuple[str, str]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return original(*args, **kwargs)
+        raise KeyboardInterrupt
+
+    script.run_probe = interrupted
+    probes, _ = script.load(repo)
+    report = script.run_all(repo, probes, scope="all")
+    assert report == {"scope": "all", "total": 2, "caught": 1, "survived": 0, "stale": 1}
+
+
+def test_clean_env_isolates_global_git_config() -> None:
+    env = load_probe_script().clean_env()
+    assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
+    assert env["GIT_CONFIG_NOSYSTEM"] == "1"
+    assert env["GIT_AUTHOR_NAME"] == "szejo-test"
+    assert env["GIT_AUTHOR_EMAIL"] == "szejo-test@example.com"
+    assert env["GIT_COMMITTER_NAME"] == "szejo-test"
+    assert env["GIT_COMMITTER_EMAIL"] == "szejo-test@example.com"
+
+
+def test_probe_runs_with_hermetic_git_env(repo: Path, tmp_path: Path) -> None:
+    write(
+        repo,
+        "tests/test_git_hermetic.py",
+        "import subprocess\n"
+        "from guard import allowed\n\n\n"
+        "def test_temp_repo_commit(tmp_path):\n"
+        "    subprocess.run(['git', 'init', '-q'], cwd=tmp_path, check=True)\n"
+        "    subprocess.run(\n"
+        "        ['git', 'commit', '-q', '--allow-empty', '-m', 'x'], cwd=tmp_path, check=True\n"
+        "    )\n"
+        "    assert allowed('sy') and not allowed('x')\n",
+    )
+    entry = probe(
+        "hermetic git",
+        "return user == 'sy'",
+        "return True",
+        "{python} -m pytest -q -p no:cacheprovider tests/test_git_hermetic.py",
+    )
+    publish(repo, [entry])
+    home = tmp_path / "hostile-home"
+    home.mkdir()
+    gitconfig = home / ".gitconfig"
+    hostile = "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n"
+    gitconfig.write_text(hostile)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--all"],
+        cwd=repo,
+        env=os.environ | {"HOME": str(home), "GIT_CONFIG_GLOBAL": str(gitconfig)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert gitconfig.read_text() == hostile
