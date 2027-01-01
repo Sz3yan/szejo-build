@@ -1120,6 +1120,7 @@ def test_verify_commits_the_restored_paths_before_the_gate_runs(tmp_path: Path) 
     assert "head-fixture" not in result.stdout
 
 
+@pytest.mark.usefixtures("no_identity_env")
 def test_kit_rollout_commits_with_the_consumer_s_own_identity(tmp_path: Path) -> None:
     origin, repo, bin_dir = tmp_path / "origin.git", tmp_path / "szejo-atlas", tmp_path / "bin"
     git(tmp_path, "init", "-q", "--bare", "-b", "main", str(origin))

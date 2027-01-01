@@ -210,6 +210,10 @@ def clean_env() -> dict[str, str]:
         "PYTHONDONTWRITEBYTECODE": "1",
         "GIT_CONFIG_GLOBAL": "/dev/null",
         "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_AUTHOR_NAME": "szejo-test",
+        "GIT_AUTHOR_EMAIL": "szejo-test@example.com",
+        "GIT_COMMITTER_NAME": "szejo-test",
+        "GIT_COMMITTER_EMAIL": "szejo-test@example.com",
     }
 
 

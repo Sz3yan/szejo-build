@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 from importlib.machinery import SourceFileLoader
@@ -984,3 +985,44 @@ def test_clean_env_isolates_global_git_config() -> None:
     env = load_probe_script().clean_env()
     assert env["GIT_CONFIG_GLOBAL"] == "/dev/null"
     assert env["GIT_CONFIG_NOSYSTEM"] == "1"
+    assert env["GIT_AUTHOR_NAME"] == "szejo-test"
+    assert env["GIT_AUTHOR_EMAIL"] == "szejo-test@example.com"
+    assert env["GIT_COMMITTER_NAME"] == "szejo-test"
+    assert env["GIT_COMMITTER_EMAIL"] == "szejo-test@example.com"
+
+
+def test_probe_runs_with_hermetic_git_env(repo: Path, tmp_path: Path) -> None:
+    write(
+        repo,
+        "tests/test_git_hermetic.py",
+        "import subprocess\n"
+        "from guard import allowed\n\n\n"
+        "def test_temp_repo_commit(tmp_path):\n"
+        "    subprocess.run(['git', 'init', '-q'], cwd=tmp_path, check=True)\n"
+        "    subprocess.run(\n"
+        "        ['git', 'commit', '-q', '--allow-empty', '-m', 'x'], cwd=tmp_path, check=True\n"
+        "    )\n"
+        "    assert allowed('sy') and not allowed('x')\n",
+    )
+    entry = probe(
+        "hermetic git",
+        "return user == 'sy'",
+        "return True",
+        "{python} -m pytest -q -p no:cacheprovider tests/test_git_hermetic.py",
+    )
+    publish(repo, [entry])
+    home = tmp_path / "hostile-home"
+    home.mkdir()
+    gitconfig = home / ".gitconfig"
+    hostile = "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n"
+    gitconfig.write_text(hostile)
+    result = subprocess.run(
+        [sys.executable, str(SCRIPT), "--all"],
+        cwd=repo,
+        env=os.environ | {"HOME": str(home), "GIT_CONFIG_GLOBAL": str(gitconfig)},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert gitconfig.read_text() == hostile

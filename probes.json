@@ -891,13 +891,13 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "  git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am \"verify: trusted gate from ${default_branch}\" || return 1\n",
+          "old": "  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am \"verify: trusted gate from ${default_branch}\" || return 1\n",
           "new": ""
         },
         {
           "file": "scripts/gate",
           "old": "  while IFS= read -r restore_path; do\n",
-          "new": "  git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am \"verify: trusted gate from ${default_branch}\" || return 1\n  while IFS= read -r restore_path; do\n"
+          "new": "  GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c user.name=verifier -c user.email=verifier@example.com commit --quiet --allow-empty -am \"verify: trusted gate from ${default_branch}\" || return 1\n  while IFS= read -r restore_path; do\n"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_verify_commits_the_restored_paths_before_the_gate_runs"
@@ -1478,6 +1478,28 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_bootstrap.py::test_ensure_gitleaks_fails_closed_when_called_under_set_plus_e"
+    },
+    {
+      "name": "gate checks inherit caller global git config",
+      "edits": [
+        {
+          "file": "scripts/gate",
+          "old": "    GIT_CONFIG_GLOBAL=/dev/null \\\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_gate_checks_run_with_hermetic_git_env"
+    },
+    {
+      "name": "probe runs inherit caller global git config",
+      "edits": [
+        {
+          "file": "scripts/probe",
+          "old": "        \"GIT_CONFIG_GLOBAL\": \"/dev/null\",\n",
+          "new": ""
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_probe.py::test_probe_runs_with_hermetic_git_env"
     }
   ]
 }

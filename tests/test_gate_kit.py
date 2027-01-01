@@ -435,6 +435,40 @@ def test_gate_run_uses_a_fresh_probe_report_not_a_stale_file(planted):
     assert not (planted / ".git" / "local-gate-pass").exists()
 
 
+def test_gate_checks_run_with_hermetic_git_env(planted: Path, tmp_path: Path) -> None:
+    (planted / "tests" / "test_planted.py").write_text(
+        "import subprocess\n\n\n"
+        "def test_temp_repo_commit(tmp_path):\n"
+        "    subprocess.run(['git', 'init', '-q'], cwd=tmp_path, check=True)\n"
+        "    subprocess.run(\n"
+        "        ['git', 'commit', '-q', '--allow-empty', '-m', 'x'], cwd=tmp_path, check=True\n"
+        "    )\n"
+        "    who = subprocess.run(\n"
+        "        ['git', 'log', '-1', '--format=%an <%ae>|%cn <%ce>'],\n"
+        "        cwd=tmp_path,\n"
+        "        capture_output=True,\n"
+        "        text=True,\n"
+        "        check=True,\n"
+        "    ).stdout.strip()\n"
+        "    assert who == (\n"
+        "        'szejo-test <szejo-test@example.com>|szejo-test <szejo-test@example.com>'\n"
+        "    )\n"
+    )
+    commit(planted)
+    home = tmp_path / "hostile-home"
+    home.mkdir()
+    gitconfig = home / ".gitconfig"
+    hostile = "[commit]\n\tgpgsign = true\n[gpg]\n\tprogram = false\n"
+    gitconfig.write_text(hostile)
+    result = run(
+        planted,
+        ["make", "gate"],
+        {"HOME": str(home), "GIT_CONFIG_GLOBAL": str(gitconfig)},
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert gitconfig.read_text() == hostile
+
+
 @pytest.mark.parametrize(
     "path",
     [
