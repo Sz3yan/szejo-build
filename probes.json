@@ -1341,8 +1341,8 @@
       "edits": [
         {
           "file": "scripts/gate-protected",
-          "old": "            if not isinstance(item, str) or not WORD_RE.match(item):\n                raise ValueError(f\"sy_only_words entries must be valid words, got {item!r}\")\n",
-          "new": "            if not isinstance(item, str):\n                continue\n"
+          "old": "        if not isinstance(word, str) or not WORD_RE.match(word):\n            raise ValueError(f\"sy_only_words entries must be valid words, got {word!r}\")\n",
+          "new": "        if not isinstance(word, str):\n            continue\n"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_sy_only_words_rejects_empty_and_invalid_entries"

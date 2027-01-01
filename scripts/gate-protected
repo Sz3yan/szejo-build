@@ -133,10 +133,7 @@ def kit_extras(base: str) -> tuple[set[str], tuple[str, ...], set[str], re.Patte
     if raw_words is not None:
         if not isinstance(raw_words, list):
             raise ValueError("sy_only_words must be a list of non-empty strings")
-        for item in raw_words:
-            if not isinstance(item, str) or not WORD_RE.match(item):
-                raise ValueError(f"sy_only_words entries must be valid words, got {item!r}")
-            words.append(item)
+        words.extend(raw_words)
     return files, prefixes, sy_dirs, compile_sy_only_words(words)
 
 
