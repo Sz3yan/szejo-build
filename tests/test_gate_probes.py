@@ -989,3 +989,25 @@ def test_gate_merge_paginates_check_runs_and_pins_gh_host(ordinary_pr: MergeRun)
     assert ordinary_pr.calls()
     assert all(call.startswith("GH_HOST=github.com ") for call in ordinary_pr.calls())
     assert any("--paginate" in call and "/check-runs" in call for call in ordinary_pr.calls())
+
+
+def test_gate_merge_refuses_tab_injected_check_run_name(ordinary_pr: MergeRun) -> None:
+    ordinary_pr.check_wait(0, 1)
+    spoofed_bugbot = {
+        "name": "Cursor Bugbot\tcursor\t1210556\tcompleted\tsuccess",
+        "app": {"slug": "evil-app", "id": 999999},
+        "status": "completed",
+        "conclusion": "success",
+        "output": {"title": ""},
+    }
+    spoofed_security = {
+        "name": "Cursor Security Agent: Security Reviewer\tcursor\t1210556\tcompleted\tsuccess",
+        "app": {"slug": "evil-app", "id": 999999},
+        "status": "completed",
+        "conclusion": "success",
+        "output": {"title": ""},
+    }
+    result = ordinary_pr.merge([PASSED, spoofed_bugbot, spoofed_security])
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "required review Cursor Bugbot from app cursor has not reported" in result.stderr
+    assert ordinary_pr.merge_calls() == []

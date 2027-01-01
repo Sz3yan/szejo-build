@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -342,6 +343,21 @@ def test_ordinary_ignored_leftovers_do_not_fail_the_gate(planted):
     assert result.returncode == 0, result.stdout + result.stderr
 
 
+def run_check_wait(check_runs_payload: list[dict[str, object]]) -> subprocess.CompletedProcess[str]:
+    gate = (ROOT / "scripts" / "gate").read_text()
+    evaluate = gate.split("\nevaluate_check_runs() {\n")[1].split("\nwait_for_checks() {\n")[0]
+    body = gate.split("\nwait_for_checks() {\n")[1].split("\n}\n")[0]
+    payload = json.dumps({"total_count": len(check_runs_payload), "check_runs": check_runs_payload})
+    script = (
+        "set -euo pipefail\nCHECK_SETTLE_POLLS=1\n"
+        f"evaluate_check_runs() {{\n{evaluate}\n"
+        f"check_runs() {{ cat <<'JSON'\n{payload}\nJSON\n}}\n"
+        "sleep() { SECONDS=$((SECONDS + 1800)); }\n"
+        f"wait_for_checks() {{\n{body}\n}}\nwait_for_checks 0123456789\n"
+    )
+    return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+
+
 @pytest.mark.parametrize(
     ("name", "conclusion", "code"),
     [
@@ -359,25 +375,33 @@ def test_ordinary_ignored_leftovers_do_not_fail_the_gate(planted):
     ],
 )
 def test_the_check_wait_accepts_only_success(name, conclusion, code):
-    gate = (ROOT / "scripts" / "gate").read_text()
-    required = gate.split("\nrequired_review_checks() {\n")[1].split("\n}\n")[0]
-    state = gate.split("\nrequired_review_state() {\n")[1].split("\n}\n")[0]
-    require = gate.split("\nrequire_review_checks() {\n")[1].split("\n}\n")[0]
-    body = gate.split("\nwait_for_checks() {\n")[1].split("\n}\n")[0]
-    row = f"{name}\\tapp\\t1\\tcompleted\\t{conclusion}\\t\\n"
-    reviews = (
-        "Cursor Bugbot\\tcursor\\t1210556\\tcompleted\\tsuccess\\t\\n"
-        "Cursor Security Agent: Security Reviewer\\tcursor\\t1210556\\tcompleted\\tsuccess\\t\\n"
-    )
-    script = (
-        "set -euo pipefail\nCHECK_SETTLE_POLLS=1\n"
-        f"required_review_checks() {{\n{required}\n}}\n"
-        f"required_review_state() {{\n{state}\n}}\n"
-        f"require_review_checks() {{\n{require}\n}}\n"
-        f"check_runs() {{ printf 'ok\\tapp\\t1\\tcompleted\\tsuccess\\t\\n{reviews}{row}'; }}\n"
-        f"wait_for_checks() {{\n{body}\n}}\nwait_for_checks 0123456789\n"
-    )
-    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+    runs: list[dict[str, object]] = [
+        {
+            "name": "ok",
+            "app": {"slug": "app", "id": 1},
+            "status": "completed",
+            "conclusion": "success",
+        },
+        {
+            "name": "Cursor Bugbot",
+            "app": {"slug": "cursor", "id": 1210556},
+            "status": "completed",
+            "conclusion": "success",
+        },
+        {
+            "name": "Cursor Security Agent: Security Reviewer",
+            "app": {"slug": "cursor", "id": 1210556},
+            "status": "completed",
+            "conclusion": "success",
+        },
+        {
+            "name": name,
+            "app": {"slug": "app", "id": 1},
+            "status": "completed",
+            "conclusion": conclusion,
+        },
+    ]
+    result = run_check_wait(runs)
     assert result.returncode == code, result.stderr
 
 
@@ -390,36 +414,81 @@ def test_the_check_wait_accepts_only_success(name, conclusion, code):
     "case", ["missing", "wrong-app", "wrong-app-id", "neutral", "skipped", "failure"]
 )
 def test_a_required_review_must_succeed(name, case):
-    gate = (ROOT / "scripts" / "gate").read_text()
-    required = gate.split("\nrequired_review_checks() {\n")[1].split("\n}\n")[0]
-    state = gate.split("\nrequired_review_state() {\n")[1].split("\n}\n")[0]
-    require = gate.split("\nrequire_review_checks() {\n")[1].split("\n}\n")[0]
-    body = gate.split("\nwait_for_checks() {\n")[1].split("\n}\n")[0]
     other = (
         "Cursor Security Agent: Security Reviewer" if name == "Cursor Bugbot" else "Cursor Bugbot"
     )
-    rows = (
-        "ci\\tapp\\t1\\tcompleted\\tsuccess\\t\\n"
-        f"{other}\\tcursor\\t1210556\\tcompleted\\tsuccess\\t\\n"
-    )
+    runs: list[dict[str, object]] = [
+        {
+            "name": "ci",
+            "app": {"slug": "app", "id": 1},
+            "status": "completed",
+            "conclusion": "success",
+        },
+        {
+            "name": other,
+            "app": {"slug": "cursor", "id": 1210556},
+            "status": "completed",
+            "conclusion": "success",
+        },
+    ]
     if case == "wrong-app":
-        rows += f"{name}\\tother\\t1210556\\tcompleted\\tsuccess\\t\\n"
+        runs.append(
+            {
+                "name": name,
+                "app": {"slug": "other", "id": 1210556},
+                "status": "completed",
+                "conclusion": "success",
+            }
+        )
     elif case == "wrong-app-id":
-        rows += f"{name}\\tcursor\\t999999\\tcompleted\\tsuccess\\t\\n"
+        runs.append(
+            {
+                "name": name,
+                "app": {"slug": "cursor", "id": 999999},
+                "status": "completed",
+                "conclusion": "success",
+            }
+        )
     elif case != "missing":
-        rows += f"{name}\\tcursor\\t1210556\\tcompleted\\t{case}\\t\\n"
-    script = (
-        "set -euo pipefail\nCHECK_SETTLE_POLLS=1\n"
-        f"required_review_checks() {{\n{required}\n}}\n"
-        f"required_review_state() {{\n{state}\n}}\n"
-        f"require_review_checks() {{\n{require}\n}}\n"
-        f"check_runs() {{ printf '{rows}'; }}\n"
-        "sleep() { SECONDS=$((SECONDS + 1800)); }\n"
-        f"wait_for_checks() {{\n{body}\n}}\nwait_for_checks 0123456789\n"
-    )
-    result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+        runs.append(
+            {
+                "name": name,
+                "app": {"slug": "cursor", "id": 1210556},
+                "status": "completed",
+                "conclusion": case,
+            }
+        )
+    result = run_check_wait(runs)
     assert result.returncode == 1, result.stderr
     assert name in result.stderr
+
+
+@pytest.mark.parametrize(
+    "spoofed_name",
+    [
+        "Cursor Bugbot\tcursor\t1210556\tcompleted\tsuccess",
+        "ci\nCursor Bugbot\tcursor\t1210556\tcompleted\tsuccess",
+    ],
+    ids=["tab-injection", "newline-injection"],
+)
+def test_tab_or_newline_in_check_run_name_cannot_spoof_required_review(spoofed_name: str) -> None:
+    runs: list[dict[str, object]] = [
+        {
+            "name": spoofed_name,
+            "app": {"slug": "evil-app", "id": 999999},
+            "status": "completed",
+            "conclusion": "success",
+        },
+        {
+            "name": "Cursor Security Agent: Security Reviewer",
+            "app": {"slug": "cursor", "id": 1210556},
+            "status": "completed",
+            "conclusion": "success",
+        },
+    ]
+    result = run_check_wait(runs)
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert "required review Cursor Bugbot from app cursor has not reported" in result.stderr
 
 
 def test_gate_run_uses_a_fresh_probe_report_not_a_stale_file(planted):

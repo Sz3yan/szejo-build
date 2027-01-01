@@ -113,8 +113,8 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "[ \"$found\" -gt 0 ] && ",
-          "new": ""
+          "old": "if not parsed:\n",
+          "new": "if not parsed:\n    sys.exit(0)\nif False:\n"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_hardening.py::test_gate_merge_refuses_a_head_with_no_check_runs"
@@ -124,8 +124,8 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "ended ${conclusion} on ${sha:0:7}; not merging\" >&2; return 1 ;;",
-          "new": "ended ${conclusion} on ${sha:0:7}\" >&2 ;;"
+          "old": "        print(f\"gate: check run {name} ended {conclusion} on {sha[:7]}; not merging\", file=sys.stderr)\n        sys.exit(1)",
+          "new": "        pass"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_probes.py::test_gate_merge_refuses_a_failed_check_run"
@@ -336,8 +336,8 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "        success) ;;\n",
-          "new": "        success|neutral) ;;\n"
+          "old": "    if conclusion != \"success\":\n        print(f\"gate: check run {name}",
+          "new": "    if conclusion not in (\"success\", \"neutral\"):\n        print(f\"gate: check run {name}"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_the_check_wait_accepts_only_success"
@@ -347,8 +347,8 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "      found=$((found + 1))\n",
-          "new": "      if [ \"$name\" = Graphify ] && [ \"$conclusion\" = neutral ]; then continue; fi\n      found=$((found + 1))\n"
+          "old": "    parsed.append((name, slug, app_id, status, conclusion))\n",
+          "new": "    if name == \"Graphify\" and conclusion == \"neutral\":\n        continue\n    parsed.append((name, slug, app_id, status, conclusion))\n"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_the_check_wait_accepts_only_success"
@@ -858,8 +858,8 @@
       "edits": [
         {
           "file": "scripts/merge-verdict",
-          "old": "        if req_app_id is not None:\n            found = latest_with_id.get((req[\"name\"], req[\"app\"], req_app_id))\n        else:\n            found = latest_by_app.get((req[\"name\"], req[\"app\"]))\n",
-          "new": "        found = next((v for k, v in latest_by_app.items() if k[0] == req[\"name\"]), None)\n"
+          "old": "        found = latest.get((req.name, req.app, req.app_id))\n",
+          "new": "        found = next((v for k, v in latest.items() if k[0] == req.name), None)\n"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_counts_a_required_check_only_from_its_app"
@@ -869,7 +869,7 @@
       "edits": [
         {
           "file": "scripts/merge-verdict",
-          "old": "rank >= latest_with_id[id_key][0]",
+          "old": "rank >= latest[key][0]",
           "new": "True"
         }
       ],
@@ -1270,8 +1270,8 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "    if [ \"$state\" = missing ]; then\n      echo \"gate: required review ${name} from app ${app} has not reported on ${sha:0:7}; not merging\" >&2\n      return 1\n    fi",
-          "new": "    if [ \"$state\" = missing ]; then\n      continue\n    fi"
+          "old": "    if not matched:\n        pending.append(want_name)\n        if not review_problem:\n            review_problem = f\"gate: required review {want_name} from app {want_app} has not reported on {sha[:7]}; not merging\"\n        continue",
+          "new": "    if not matched:\n        continue"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_probes.py::test_gate_merge_refuses_a_missing_required_review"
@@ -1281,13 +1281,13 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "        success) ;;\n        *) echo \"gate: check run ${name} ended ${conclusion} on ${sha:0:7}; not merging\" >&2; return 1 ;;",
-          "new": "        success|neutral) ;;\n        *) echo \"gate: check run ${name} ended ${conclusion} on ${sha:0:7}; not merging\" >&2; return 1 ;;"
+          "old": "    if conclusion != \"success\":\n        print(f\"gate: check run {name} ended {conclusion} on {sha[:7]}; not merging\", file=sys.stderr)\n        sys.exit(1)",
+          "new": "    if conclusion not in (\"success\", \"neutral\"):\n        print(f\"gate: check run {name} ended {conclusion} on {sha[:7]}; not merging\", file=sys.stderr)\n        sys.exit(1)"
         },
         {
           "file": "scripts/gate",
-          "old": "    if [ \"$conclusion\" != \"success\" ]; then\n      failed=\"ended ${conclusion}\"\n    fi",
-          "new": "    if [ \"$conclusion\" != \"success\" ] && [ \"$conclusion\" != \"neutral\" ]; then\n      failed=\"ended ${conclusion}\"\n    fi"
+          "old": "        if conclusion != \"success\":\n            print(f\"gate: required review {want_name} from app {want_app} ended {conclusion} on {sha[:7]}; not merging\", file=sys.stderr)\n            sys.exit(1)",
+          "new": "        if conclusion not in (\"success\", \"neutral\"):\n            print(f\"gate: required review {want_name} from app {want_app} ended {conclusion} on {sha[:7]}; not merging\", file=sys.stderr)\n            sys.exit(1)"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_probes.py::test_gate_merge_refuses_a_required_review_that_did_not_succeed"
@@ -1374,8 +1374,8 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "[ \"$name\" = \"$want_name\" ] && [ \"$app\" = \"$want_app\" ] && [ \"$app_id\" = \"$want_app_id\" ] || continue",
-          "new": "[ \"$name\" = \"$want_name\" ] && [ \"$app\" = \"$want_app\" ] || continue"
+          "old": "matched = [row for row in parsed if (row[0], row[1], row[2]) == (want_name, want_app, want_app_id)]",
+          "new": "matched = [row for row in parsed if (row[0], row[1]) == (want_name, want_app)]"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_kit.py::test_a_required_review_must_succeed"
@@ -1385,8 +1385,8 @@
       "edits": [
         {
           "file": "scripts/merge-verdict",
-          "old": "            found = latest_with_id.get((req[\"name\"], req[\"app\"], req_app_id))\n",
-          "new": "            found = latest_by_app.get((req[\"name\"], req[\"app\"]))\n"
+          "old": "        found = latest.get((req.name, req.app, req.app_id))\n",
+          "new": "        found = next((v for k, v in latest.items() if (k[0], k[1]) == (req.name, req.app)), None)\n"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_requires_cursor_app_id_1210556"
@@ -1396,8 +1396,8 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "if len(runs) != expected:\n    sys.exit(f\"check-runs total_count mismatch: expected {expected}, got {len(runs)}\")\n",
-          "new": "if False:\n    sys.exit(\"unused\")\n"
+          "old": "if len(runs) != expected:\n    print(f\"gate: check-runs total_count mismatch on {sha[:7]}: expected {expected}, got {len(runs)}\", file=sys.stderr)\n    sys.exit(1)\n",
+          "new": "if False:\n    sys.exit(1)\n"
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_gate_probes.py::test_gate_merge_refuses_check_runs_total_count_mismatch"
@@ -1418,7 +1418,7 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": "$'Cursor Bugbot\\tcursor\\t1210556' ",
+          "old": "    (\"Cursor Bugbot\", \"cursor\", 1210556),\n",
           "new": ""
         }
       ],
@@ -1429,7 +1429,7 @@
       "edits": [
         {
           "file": "scripts/gate",
-          "old": " $'Cursor Security Agent: Security Reviewer\\tcursor\\t1210556'",
+          "old": "    (\"Cursor Security Agent: Security Reviewer\", \"cursor\", 1210556),\n",
           "new": ""
         }
       ],
@@ -1500,6 +1500,39 @@
         }
       ],
       "test": "{python} -m pytest -q -p no:cacheprovider tests/test_probe.py::test_probe_runs_with_hermetic_git_env"
+    },
+    {
+      "name": "merge-verdict accepts a required check without app_id",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "    if len(parts) != 3 or not parts[0] or not parts[1] or not parts[2].isdigit():\n",
+          "new": "    if len(parts) == 2 and parts[0] and parts[1]:\n        return RequiredCheck(parts[0], parts[1], 1)\n    if len(parts) != 3 or not parts[0] or not parts[1] or not parts[2].isdigit():\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_honors_the_app_of_a_required_check_from_kit_config"
+    },
+    {
+      "name": "kit-config accepts a required check without app_id",
+      "edits": [
+        {
+          "file": "scripts/kit-config",
+          "old": "        if type(app_id) is not int or app_id <= 0:\n",
+          "new": "        if False:\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_kit_config_requires_positive_integer_app_id_on_required_checks"
+    },
+    {
+      "name": "merge-verdict accepts fewer probes than HEAD probes.json",
+      "edits": [
+        {
+          "file": "scripts/merge-verdict",
+          "old": "        elif total != expected_probes:\n",
+          "new": "        elif False:\n"
+        }
+      ],
+      "test": "{python} -m pytest -q -p no:cacheprovider tests/test_kit_phase3_4.py::test_merge_verdict_rejects_fewer_probes_than_head_probes_json"
     }
   ]
 }
