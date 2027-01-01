@@ -16,7 +16,7 @@ Make inner-loop iteration fast without changing any trust boundary. Hard invaria
 - **3. Carry-overs (`scripts/gate`, `scripts/merge-verdict`, `scripts/kit-config`)**:
   - Pin `GH_HOST=github.com`; match Bugbot and Security Reviewer on both `app.slug == "cursor"` and `app.id == 1210556`; fetch check-runs with `--paginate` and assert `len(collected) == total_count`.
   - Reject empty `sy_only_words` entries (non-empty `[a-z0-9_-]+` only) while compiling as `re.compile("|".join(re.escape(w) for w in sy_only_words), re.IGNORECASE)` with unit tests for Unicode folds `ſecret` and `oİdc`.
-- **Timing (measured on 4-vCPU host in `szejo-build`, 114 probes, static checks `4.3s`)**: inner-loop test edits drop from **~9–10 min** (forced full probes via `tests/**`) to an estimated **5–15s** (>95% saved per edit), and `GIT_CONFIG_GLOBAL=/dev/null` removes global `commit.gpgsign=true` stalls (9 probes dropped from 223.5s to ~38s). Full gate duration stays unchanged (**~9.5 min**). Nothing from line 23 onward is part of `kit-v0.2.1`.
+- **Timing (measured on 4-vCPU host in `szejo-build`, 129 probes, static checks `4.3s`)**: inner-loop `--affected` on a `tests/test_bootstrap.py` edit ran **8 matching probes in 18.0s** (vs. all 129 probes previously forced by `tests/**`), and `GIT_CONFIG_GLOBAL=/dev/null` removes global `commit.gpgsign=true` stalls (9 probes dropped from 223.5s to ~38s). Full gate duration stays unchanged. Nothing from line 23 onward is part of `kit-v0.2.1`.
 
 ---
 
